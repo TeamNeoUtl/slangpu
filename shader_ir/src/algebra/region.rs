@@ -25,26 +25,29 @@ pub enum Encoding {
 
 impl Encoding {
     /// Elements per 32-bit word.
-    pub fn per_word(self) -> i64 {
+    #[must_use]
+    pub const fn per_word(self) -> i64 {
         match self {
-            Encoding::F32 => 1,
-            Encoding::Bf16 => 2,
+            Self::F32 => 1,
+            Self::Bf16 => 2,
         }
     }
 
     /// Bytes one element occupies.
-    pub fn bytes(self) -> u64 {
+    #[must_use]
+    pub const fn bytes(self) -> u64 {
         match self {
-            Encoding::F32 => 4,
-            Encoding::Bf16 => 2,
+            Self::F32 => 4,
+            Self::Bf16 => 2,
         }
     }
 
     /// Element `e` of `words`, as f32.
+    #[must_use]
     pub fn decode(self, words: &[f32], e: usize) -> Option<f32> {
         match self {
-            Encoding::F32 => words.get(e).copied(),
-            Encoding::Bf16 => {
+            Self::F32 => words.get(e).copied(),
+            Self::Bf16 => {
                 let word = words.get(e / 2)?.to_bits();
                 Some(f32::from_bits((word >> (16 * (e % 2))) << 16))
             }
@@ -66,6 +69,7 @@ pub struct Storage {
 
 impl Storage {
     /// Packed row-major storage from element 0.
+    #[must_use]
     pub fn packed(parcel: ParcelId, shape: &[u32]) -> Self {
         let mut strides = vec![0i64; shape.len()];
         let mut acc = 1i64;
@@ -91,11 +95,13 @@ impl Storage {
     }
 
     /// The same elements, held as `encoding`.
+    #[must_use]
     pub fn encoded(self, encoding: Encoding) -> Self {
         Self { encoding, ..self }
     }
 
     /// The element an access at `index` touches.
+    #[must_use]
     pub fn element(&self, index: &[Affine]) -> Affine {
         index
             .iter()
@@ -183,20 +189,20 @@ pub enum RegionError {
 impl fmt::Display for RegionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RegionError::Storage { value } => write!(f, "`{value}` needs storage with one stride per axis"),
-            RegionError::StorageOffset { value } => {
+            Self::Storage { value } => write!(f, "`{value}` needs storage with one stride per axis"),
+            Self::StorageOffset { value } => {
                 write!(f, "the storage offset of `{value}` mentions an index variable")
             }
-            RegionError::DomainRank { value } => write!(f, "the domain of `{value}` does not match its rank"),
-            RegionError::Rebound { value, index } => write!(f, "`{value}` binds `{index}` where it is already bound"),
-            RegionError::Unbound { value, index } => write!(f, "`{value}` uses `{index}` where nothing binds it"),
-            RegionError::UndefinedRead { value } => {
+            Self::DomainRank { value } => write!(f, "the domain of `{value}` does not match its rank"),
+            Self::Rebound { value, index } => write!(f, "`{value}` binds `{index}` where it is already bound"),
+            Self::Unbound { value, index } => write!(f, "`{value}` uses `{index}` where nothing binds it"),
+            Self::UndefinedRead { value } => {
                 write!(f, "`{value}` reads a value that is eliminated or defined after it")
             }
-            RegionError::ReadRank { value, read } => {
+            Self::ReadRank { value, read } => {
                 write!(f, "`{value}` indexes `{read}` with the wrong number of indices")
             }
-            RegionError::OutOfBounds {
+            Self::OutOfBounds {
                 value,
                 read,
                 axis,
@@ -207,9 +213,9 @@ impl fmt::Display for RegionError {
                 "`{value}` reads `{read}` axis {axis} over {}..={}, outside 0..{extent}",
                 bounds.0, bounds.1
             ),
-            RegionError::EmptyParamRange { param } => write!(f, "index parameter `{param}` has an empty range"),
-            RegionError::ReduceOrder { value } => write!(f, "`{value}` names a malformed lane order"),
-            RegionError::EncodedOutput { value } => write!(f, "output `{value}` is stored as f32 words only"),
+            Self::EmptyParamRange { param } => write!(f, "index parameter `{param}` has an empty range"),
+            Self::ReduceOrder { value } => write!(f, "`{value}` names a malformed lane order"),
+            Self::EncodedOutput { value } => write!(f, "output `{value}` is stored as f32 words only"),
         }
     }
 }
@@ -217,6 +223,7 @@ impl fmt::Display for RegionError {
 impl std::error::Error for RegionError {}
 
 impl Region {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -299,6 +306,7 @@ impl Region {
     }
 
     /// Number of reads of `id` in live definitions.
+    #[must_use]
     pub fn readers(&self, id: ValueId) -> usize {
         let mut count = 0;
         for (_, value) in self.values() {
@@ -309,23 +317,28 @@ impl Region {
         count
     }
 
+    #[must_use]
     pub fn index_name(&self, v: IndexVar) -> &str {
         &self.index_names[v.0 as usize]
     }
 
     /// How many index variables the region has created.
-    pub fn index_count(&self) -> u32 {
+    #[must_use]
+    pub const fn index_count(&self) -> u32 {
         self.index_names.len() as u32
     }
 
+    #[must_use]
     pub fn param_name(&self, p: IndexParam) -> &str {
         &self.index_params[p.0 as usize].0
     }
 
+    #[must_use]
     pub fn param_range(&self, p: IndexParam) -> Range<i64> {
         self.index_params[p.0 as usize].1.clone()
     }
 
+    #[must_use]
     pub fn scalar_name(&self, s: ScalarParam) -> &str {
         &self.scalar_names[s.0 as usize]
     }
@@ -352,12 +365,14 @@ impl Region {
     }
 
     /// Formats `term` with this region's names.
+    #[must_use]
     pub fn show<'a>(&'a self, term: &'a Term) -> impl fmt::Display + 'a {
         Show { region: self, term }
     }
 
     /// Formats `id`'s definition as `name[domain] = body`, or `None` for inputs and
     /// eliminated values.
+    #[must_use]
     pub fn show_definition(&self, id: ValueId) -> Option<String> {
         let value = self.value(id)?;
         let def = value.definition.as_ref()?;
@@ -611,7 +626,7 @@ impl Check<'_> {
 
 /// The range of `d` implied by `d cmp 0` holding (`taken`) or failing, unbounded where
 /// `None`. `None` when the branch implies no single interval.
-fn relation(cmp: CmpOp, taken: bool) -> Option<(Option<i64>, Option<i64>)> {
+const fn relation(cmp: CmpOp, taken: bool) -> Option<(Option<i64>, Option<i64>)> {
     Some(match (cmp, taken) {
         (CmpOp::Lt, true) => (None, Some(-1)),
         (CmpOp::Lt, false) => (Some(0), None),

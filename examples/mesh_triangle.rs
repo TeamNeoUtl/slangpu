@@ -4,13 +4,12 @@
 //!
 //! Skips (exit 0) when `RuntimeCapabilities::mesh_shaders` is false.
 //!
-//! Run with: cargo run --example mesh_triangle --features examples
+//! Run with: cargo run --example `mesh_triangle` --features examples
 
 use goldy::{
-    Color, Instance, Lease, LeaseRenderTarget, MemoryExchange, MeshPipeline, RequestAdapterOptions, RuntimeDescriptor,
-    Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction,
+    Color, Instance, Lease, LeaseRenderTarget, MeshPipeline, RequestAdapterOptions, RuntimeDescriptor, Scheme,
+    ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -92,7 +91,7 @@ impl App {
         })
     }
 
-    fn fps_window_secs() -> f64 {
+    const fn fps_window_secs() -> f64 {
         5.0
     }
 

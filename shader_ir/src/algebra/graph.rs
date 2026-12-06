@@ -28,8 +28,8 @@ pub enum GraphError {
 impl fmt::Display for GraphError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            GraphError::Op(e) => e.fmt(f),
-            GraphError::Compose(e) => e.fmt(f),
+            Self::Op(e) => e.fmt(f),
+            Self::Compose(e) => e.fmt(f),
         }
     }
 }
@@ -54,6 +54,7 @@ pub struct Graph {
 }
 
 impl Graph {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -105,25 +106,30 @@ impl Graph {
         stored.into_iter().filter(|&id| self.region.demote(id)).count()
     }
 
+    #[must_use]
     pub fn ops(&self) -> &[Op] {
         &self.ops
     }
 
-    pub fn region(&self) -> &Region {
+    #[must_use]
+    pub const fn region(&self) -> &Region {
         &self.region
     }
 
+    #[must_use]
     pub fn edges(&self) -> &[Edge] {
         &self.edges
     }
 
     /// The composed values of operation `op`'s inputs and outputs.
+    #[must_use]
     pub fn values(&self, op: usize) -> (&[ValueId], &[ValueId]) {
         let (inputs, outputs) = &self.values[op];
         (inputs, outputs)
     }
 
     /// The composition around its contractions; see [`Structure`].
+    #[must_use]
     pub fn structure(&self) -> Structure {
         let contractions: Vec<(usize, ValueId)> = self
             .ops
@@ -225,7 +231,8 @@ pub struct Contracted {
 }
 
 impl Contracted {
-    pub fn factor(&self, factor: Factor) -> &Term {
+    #[must_use]
+    pub const fn factor(&self, factor: Factor) -> &Term {
         match factor {
             Factor::Lhs => &self.lhs,
             Factor::Rhs => &self.rhs,
@@ -256,6 +263,7 @@ pub struct SharedFactor {
 
 impl Structure {
     /// Every pair of contractions that multiply the same factor.
+    #[must_use]
     pub fn shared_factors(&self) -> Vec<SharedFactor> {
         let mut shared = Vec::new();
         for (a, x) in self.contractions.iter().enumerate() {
@@ -263,12 +271,15 @@ impl Structure {
                 if x.summed.iter().map(|s| s.1).ne(y.summed.iter().map(|s| s.1)) {
                     continue;
                 }
-                let align = |t: &Term| match x.shape == y.shape {
-                    true => t.instantiate(
-                        &|v| y.domain.iter().position(|&d| d == v).map(|p| Affine::from(x.domain[p])),
-                        &HashMap::new(),
-                    ),
-                    false => t.clone(),
+                let align = |t: &Term| {
+                    if x.shape == y.shape {
+                        t.instantiate(
+                            &|v| y.domain.iter().position(|&d| d == v).map(|p| Affine::from(x.domain[p])),
+                            &HashMap::new(),
+                        )
+                    } else {
+                        t.clone()
+                    }
                 };
                 for fx in [Factor::Lhs, Factor::Rhs] {
                     for fy in [Factor::Lhs, Factor::Rhs] {
@@ -288,6 +299,7 @@ impl Structure {
     }
 
     /// The values that read contraction `c`: its epilogues.
+    #[must_use]
     pub fn readers(&self, c: usize) -> Vec<ValueId> {
         let value = self.contractions[c].value;
         self.region
@@ -307,8 +319,8 @@ impl Structure {
 impl fmt::Display for Factor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Factor::Lhs => "lhs",
-            Factor::Rhs => "rhs",
+            Self::Lhs => "lhs",
+            Self::Rhs => "rhs",
         })
     }
 }

@@ -1,4 +1,4 @@
-//! `#[goldy_derive::compute]` — compile-time Rust GPU dialect → Slang + KernelAbi.
+//! `#[goldy_derive::compute]` — compile-time Rust GPU dialect → Slang + `KernelAbi`.
 
 use crate::ir_tokens;
 use goldy_shader_ir::{
@@ -117,7 +117,7 @@ fn expand_fn(args: ComputeArgs, func: ItemFn) -> Result<TokenStream, Error> {
         match classified {
             ClassifiedParam::BufferRead(elem) => {
                 params.push(KernelParam::buffer_read(&pname, elem));
-                type_env.insert(pname.clone(), format!("BufRO<{}>", elem.slang_name()));
+                type_env.insert(pname, format!("BufRO<{}>", elem.slang_name()));
                 record_args.push(quote! { #pident: &impl ::goldy::kernel::KernelBindable });
                 invoke_args.push(quote! { #pident: &'a impl ::goldy::kernel::KernelBindable });
                 invoke_stmts.push(quote! { args = args.resource(#pident); });
@@ -135,7 +135,7 @@ fn expand_fn(args: ComputeArgs, func: ItemFn) -> Result<TokenStream, Error> {
                     gpu_type_idents.push(ty_ident);
                 }
                 params.push(KernelParam::buffer_read_named(&pname, &type_name));
-                type_env.insert(pname.clone(), format!("BufRO<{type_name}>"));
+                type_env.insert(pname, format!("BufRO<{type_name}>"));
                 record_args.push(quote! { #pident: &impl ::goldy::kernel::KernelBindable });
                 invoke_args.push(quote! { #pident: &'a impl ::goldy::kernel::KernelBindable });
                 invoke_stmts.push(quote! { args = args.resource(#pident); });
@@ -149,7 +149,7 @@ fn expand_fn(args: ComputeArgs, func: ItemFn) -> Result<TokenStream, Error> {
             }
             ClassifiedParam::BufferReadWrite(elem) => {
                 params.push(KernelParam::buffer_read_write(&pname, elem));
-                type_env.insert(pname.clone(), format!("Scattered<{}>", elem.slang_name()));
+                type_env.insert(pname, format!("Scattered<{}>", elem.slang_name()));
                 record_args.push(quote! { #pident: &impl ::goldy::kernel::KernelBindable });
                 invoke_args.push(quote! { #pident: &'a impl ::goldy::kernel::KernelBindable });
                 invoke_stmts.push(quote! { args = args.resource(#pident); });
@@ -163,7 +163,7 @@ fn expand_fn(args: ComputeArgs, func: ItemFn) -> Result<TokenStream, Error> {
             }
             ClassifiedParam::BufferWrite(elem) => {
                 params.push(KernelParam::buffer_write(&pname, elem));
-                type_env.insert(pname.clone(), format!("Scattered<{}>", elem.slang_name()));
+                type_env.insert(pname, format!("Scattered<{}>", elem.slang_name()));
                 record_args.push(quote! { #pident: &impl ::goldy::kernel::KernelBindable });
                 invoke_args.push(quote! { #pident: &'a impl ::goldy::kernel::KernelBindable });
                 invoke_stmts.push(quote! { args = args.resource(#pident); });
@@ -267,7 +267,7 @@ fn expand_fn(args: ComputeArgs, func: ItemFn) -> Result<TokenStream, Error> {
             }
             ClassifiedParam::Scalar(st) => {
                 params.push(KernelParam::scalar_param(&pname, st));
-                type_env.insert(pname.clone(), st.slang_name().to_string());
+                type_env.insert(pname, st.slang_name().to_string());
                 match st {
                     ScalarType::U32 => {
                         bind_stmts.push(quote! { start = start.bind_u32(#pident); });
@@ -297,7 +297,7 @@ fn expand_fn(args: ComputeArgs, func: ItemFn) -> Result<TokenStream, Error> {
             }
             ClassifiedParam::StorageImage(elem) => {
                 params.push(KernelParam::storage_image(&pname, &elem));
-                type_env.insert(pname.clone(), format!("DirectSpatial<{elem}>"));
+                type_env.insert(pname, format!("DirectSpatial<{elem}>"));
                 record_args.push(quote! { #pident: &impl ::goldy::kernel::KernelBindable });
                 invoke_args.push(quote! { #pident: &'a impl ::goldy::kernel::KernelBindable });
                 invoke_stmts.push(quote! { args = args.resource(#pident); });
@@ -683,8 +683,7 @@ fn classify_param_type(ty: &Type) -> Result<ClassifiedParam, Error> {
                 .path
                 .segments
                 .last()
-                .map(|s| s.ident.to_string())
-                .unwrap_or_default();
+                .map_or_default(|s| s.ident.to_string());
             match name.as_str() {
                 "u32" => Ok(ClassifiedParam::Scalar(ScalarType::U32)),
                 "i32" => Ok(ClassifiedParam::Scalar(ScalarType::I32)),
@@ -755,7 +754,7 @@ fn buffer_element(ty: &Type) -> Result<BufferElem, Error> {
     match ty {
         Type::Slice(s) => buffer_element(&s.elem),
         Type::Path(p) if p.qself.is_none() => {
-            let name = p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+            let name = p.path.segments.last().map_or_default(|s| s.ident.to_string());
             match name.as_str() {
                 "u32" => Ok(BufferElem::Primitive(ElementType::U32)),
                 "i32" => Ok(BufferElem::Primitive(ElementType::I32)),
@@ -780,7 +779,7 @@ fn texel_element_slang(ty: &Type) -> Result<String, Error> {
     let Type::Path(p) = ty else {
         return Err(Error::new(ty.span(), "gpu::DirectSpatial element must be a path type"));
     };
-    let name = p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+    let name = p.path.segments.last().map_or_default(|s| s.ident.to_string());
     Ok(match name.as_str() {
         "Float4" | "float4" => "float4".into(),
         "Float3" | "float3" => "float3".into(),
@@ -823,7 +822,7 @@ fn element_from_type(ty: &Type) -> Result<ElementType, Error> {
     match ty {
         Type::Slice(s) => element_from_type(&s.elem),
         Type::Path(p) if p.qself.is_none() => {
-            let name = p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+            let name = p.path.segments.last().map_or_default(|s| s.ident.to_string());
             match name.as_str() {
                 "u32" => Ok(ElementType::U32),
                 "i32" => Ok(ElementType::I32),
@@ -849,8 +848,7 @@ fn type_to_slang_name(ty: &Type) -> Result<String, Error> {
                 .path
                 .segments
                 .last()
-                .map(|s| s.ident.to_string())
-                .unwrap_or_else(|| "Unknown".into());
+                .map_or_else(|| "Unknown".into(), |s| s.ident.to_string());
             Ok(match name.as_str() {
                 "f32" => "float".into(),
                 "u32" => "uint".into(),
@@ -975,7 +973,7 @@ fn lower_stmt(
             }])
         }
         SynStmt::Expr(expr, semi) => {
-            if semi.is_none() {}
+            semi.is_none();
             match expr {
                 SynExpr::Assign(a) => {
                     if let Some(collective) = try_parse_collective(&a.right, builtins, wg_x, env)? {
@@ -1490,15 +1488,9 @@ fn lower_call(
                     "gpu::workgroup_array must be bound as `let mut name = gpu::workgroup_array::<T, N>()`",
                 ))
             }
-            ["workgroup_sum"]
-            | ["gpu", "workgroup_sum"]
-            | ["goldy", "gpu", "workgroup_sum"]
-            | ["workgroup_max"]
-            | ["gpu", "workgroup_max"]
-            | ["goldy", "gpu", "workgroup_max"]
-            | ["lane_group_sum"]
-            | ["gpu", "lane_group_sum"]
-            | ["goldy", "gpu", "lane_group_sum"] => return Err(Error::new(
+            ["workgroup_sum" | "workgroup_max" | "lane_group_sum"] |
+["gpu", "workgroup_sum" | "workgroup_max" | "lane_group_sum"] |
+["goldy", "gpu", "workgroup_sum" | "workgroup_max" | "lane_group_sum"] => return Err(Error::new(
                 path.span(),
                 "gpu::workgroup_sum/workgroup_max/lane_group_sum must be used as a `let` or assignment, not nested in an expression",
             )),
@@ -1535,7 +1527,7 @@ fn lower_call(
     })
 }
 
-fn assign_arith(op: &SynBinOp) -> Option<BinOp> {
+const fn assign_arith(op: &SynBinOp) -> Option<BinOp> {
     match op {
         SynBinOp::AddAssign(_) => Some(BinOp::Add),
         SynBinOp::SubAssign(_) => Some(BinOp::Sub),
@@ -1839,7 +1831,7 @@ mod tests {
         let spec = parse_attr(parse_quote! { #[tensor(shape = [_, 4])] }).unwrap();
         assert_eq!(spec.dims, vec![TensorDimSpec::Any, TensorDimSpec::Exact(4)]);
         let spec = parse_attr(parse_quote! { #[tensor(shape = [])] }).unwrap();
-        assert!(spec.dims.is_empty());
+        assert_eq!(spec.dims, [] as [goldy_shader_ir::TensorDimSpec; 0]);
     }
 
     #[test]

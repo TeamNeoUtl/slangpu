@@ -120,18 +120,18 @@ fn close(got: f32, expected: f64) -> bool {
     if expected.abs() < F32_MIN_POS {
         return got == 0.0 || diff <= F32_MIN_POS;
     }
-    let abs_ok = diff <= 1e-5 + 1e-4 * expected.abs();
+    let abs_ok = diff <= 1e-4f64.mul_add(expected.abs(), 1e-5);
     let rel_ok = diff / expected.abs() <= 1e-4;
     abs_ok && rel_ok
 }
 
 /// 1001 samples of `[-0.3, 0.3]`, inclusive.
 fn fine_grid() -> Vec<f32> {
-    (0..1001).map(|i| -0.3 + (i as f32) * (0.6 / 1000.0)).collect()
+    (0..1001).map(|i| (i as f32).mul_add(0.6 / 1000.0, -0.3)).collect()
 }
 
 fn wide_grid() -> Vec<f32> {
-    let mut values: Vec<f32> = (0..801).map(|i| -8.0 + (i as f32) * (16.0 / 800.0)).collect();
+    let mut values: Vec<f32> = (0..801).map(|i| (i as f32).mul_add(16.0 / 800.0, -8.0)).collect();
     values.extend_from_slice(&[
         1.0e-8, -1.0e-8, 1.0e-4, -1.0e-4, 4.0, -4.0, 10.0, -10.0, 25.0, -25.0, 30.0, -30.0, 80.0, -80.0,
     ]);
@@ -344,7 +344,7 @@ pub fn assert_activations(device: &Runtime) {
     }
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn runtime() -> Runtime {
     goldy::Instance::new()
         .expect("instance")

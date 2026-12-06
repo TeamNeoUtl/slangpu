@@ -128,42 +128,42 @@ pub enum Expr {
     LitBool(bool),
     Var(String),
     Field {
-        base: Box<Expr>,
+        base: Box<Self>,
         field: String,
     },
     Index {
-        base: Box<Expr>,
-        index: Box<Expr>,
+        base: Box<Self>,
+        index: Box<Self>,
     },
     /// Buffer / slice `.len()` → Slang `goldy_buf_len`, or a tensor's logical `numel`.
     Len {
-        base: Box<Expr>,
+        base: Box<Self>,
     },
     /// Tensor `.dim(axis)` → checked logical extent.
     Dim {
-        base: Box<Expr>,
-        axis: Box<Expr>,
+        base: Box<Self>,
+        axis: Box<Self>,
     },
     /// Tensor `.rank()` → packed layout rank (0..=4).
     Rank {
-        base: Box<Expr>,
+        base: Box<Self>,
     },
     Binary {
         op: BinOp,
-        left: Box<Expr>,
-        right: Box<Expr>,
+        left: Box<Self>,
+        right: Box<Self>,
     },
     Unary {
         op: UnaryOp,
-        expr: Box<Expr>,
+        expr: Box<Self>,
     },
     Call {
         func: BuiltinFn,
-        args: Vec<Expr>,
+        args: Vec<Self>,
     },
     /// `as` cast / numeric cast to a Slang type name.
     Cast {
-        expr: Box<Expr>,
+        expr: Box<Self>,
         ty: String,
     },
 }
@@ -183,19 +183,19 @@ pub enum Stmt {
     },
     If {
         cond: Expr,
-        then_body: Vec<Stmt>,
-        else_body: Option<Vec<Stmt>>,
+        then_body: Vec<Self>,
+        else_body: Option<Vec<Self>>,
     },
     While {
         cond: Expr,
-        body: Vec<Stmt>,
+        body: Vec<Self>,
     },
     /// `for i in start..end` (exclusive end).
     ForRange {
         var: String,
         start: Expr,
         end: Expr,
-        body: Vec<Stmt>,
+        body: Vec<Self>,
     },
     Return {
         value: Option<Expr>,

@@ -25,7 +25,7 @@ impl ShaderKernel {
     /// binding; names the definition does not bind (Slang globals) are unchanged.
     /// Keeping locals and workgroup arrays distinct after renaming is the caller's
     /// responsibility; several parameters may deliberately map to one name.
-    pub fn rename_symbols(&self, mut rename: impl FnMut(&str, SymbolKind) -> String) -> ShaderKernel {
+    pub fn rename_symbols(&self, mut rename: impl FnMut(&str, SymbolKind) -> String) -> Self {
         let mut renamer = Renamer {
             scopes: vec![HashMap::new()],
             rename: &mut rename,
@@ -40,7 +40,7 @@ impl ShaderKernel {
             })
             .collect();
         let body = renamer.block(&self.body);
-        ShaderKernel {
+        Self {
             name: self.name.clone(),
             workgroup_size: self.workgroup_size,
             params,
@@ -55,7 +55,8 @@ impl ShaderKernel {
     ///
     /// Parameters keep their names; mapping them to a composed entry is a separate
     /// [`rename_symbols`](Self::rename_symbols) step.
-    pub fn namespaced(&self, namespace: &str) -> ShaderKernel {
+    #[must_use]
+    pub fn namespaced(&self, namespace: &str) -> Self {
         self.rename_symbols(|name, kind| match kind {
             SymbolKind::Param => name.to_string(),
             SymbolKind::Local | SymbolKind::WorkgroupArray => format!("{namespace}_{name}"),

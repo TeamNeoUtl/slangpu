@@ -464,7 +464,7 @@ fn main() {
                 let a = 2.0f32;
                 let x_data: Vec<f32> = (0..n).map(|i| i as f32).collect();
                 let y_data: Vec<f32> = (0..n).map(|i| (i * 3) as f32).collect();
-                let expected: Vec<f32> = (0..n).map(|i| a * (i as f32) + (i * 3) as f32).collect();
+                let expected: Vec<f32> = (0..n).map(|i| a.mul_add(i as f32, (i * 3) as f32)).collect();
                 let x = pool.acquire_buffer_with_data(&x_data, BufferKind::Scattered)?;
                 let y = pool.acquire_buffer_with_data(&y_data, BufferKind::Scattered)?;
 

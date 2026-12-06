@@ -35,7 +35,7 @@ fn pixels_as_rgba8(raw: Vec<u8>, format: TextureFormat, width: u32, height: u32)
             let floats: &[f32] = bytemuck::cast_slice(&raw);
             floats
                 .iter()
-                .map(|&f| (f.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
+                .map(|&f| f32::mul_add(f.clamp(0.0, 1.0), 255.0, 0.5) as u8)
                 .collect()
         }
         other => panic!("unsupported screenshot readback format: {other:?}"),
@@ -46,7 +46,7 @@ pub fn scheme_render_clear(device: &Runtime, width: u32, height: u32, color: Col
     let format = color_target_format(device);
     let ctx = device.create_context().expect("context");
     let pool = &device;
-    let readback = acquire_readback_texture(&pool, width, height, format);
+    let readback = acquire_readback_texture(pool, width, height, format);
     let raw = scheme_render_and_readback(
         &ctx,
         width,
@@ -114,7 +114,7 @@ pub fn scheme_render_triangle(
     let vertex_buffer = pool
         .acquire_buffer_with_data(&vertices, BufferKind::Scattered)
         .expect("vertex buffer");
-    let readback = acquire_readback_texture(&pool, width, height, format);
+    let readback = acquire_readback_texture(pool, width, height, format);
 
     let raw = scheme_render_and_readback(
         &ctx,
@@ -213,7 +213,7 @@ pub fn scheme_render_depth_occlusion(device: &Runtime, width: u32, height: u32) 
     let green_vb = pool
         .acquire_buffer_with_data(&green_verts, BufferKind::Scattered)
         .expect("green vb");
-    let readback = acquire_readback_texture(&pool, width, height, format);
+    let readback = acquire_readback_texture(pool, width, height, format);
 
     let raw = scheme_render_and_readback(
         &ctx,
@@ -295,7 +295,7 @@ pub fn scheme_render_game_of_life(device: &Runtime, updates: u32) -> Vec<u8> {
         use_buffer_a = !use_buffer_a;
     }
 
-    let readback = acquire_readback_texture(&pool, RENDER_WIDTH, RENDER_HEIGHT, format);
+    let readback = acquire_readback_texture(pool, RENDER_WIDTH, RENDER_HEIGHT, format);
 
     let raw = scheme_render_and_readback(
         &ctx,

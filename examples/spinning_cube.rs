@@ -2,7 +2,7 @@
 //!
 //! Demonstrates 3D projection via retained scheme with copy-to-present.
 //!
-//! Run with: cargo run --example spinning_cube
+//! Run with: cargo run --example `spinning_cube`
 
 use goldy::{
     Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease, LeaseRenderTarget,
@@ -10,7 +10,6 @@ use goldy::{
     RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat,
     Transaction, Vertex2D,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -51,12 +50,12 @@ const CUBE_EDGES: [[usize; 2]; 12] = [
 
 fn rotate_y(p: [f32; 3], angle: f32) -> [f32; 3] {
     let (s, c) = (angle.sin(), angle.cos());
-    [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c]
+    [p[2].mul_add(s, p[0] * c), p[1], p[2].mul_add(c, -p[0] * s)]
 }
 
 fn rotate_x(p: [f32; 3], angle: f32) -> [f32; 3] {
     let (s, c) = (angle.sin(), angle.cos());
-    [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c]
+    [p[0], p[2].mul_add(-s, p[1] * c), p[2].mul_add(c, p[1] * s)]
 }
 
 fn project(p: [f32; 3], fov: f32) -> [f32; 2] {
@@ -247,8 +246,7 @@ impl App {
         let time = self
             .capture
             .as_ref()
-            .map(CaptureDump::time)
-            .unwrap_or_else(|| self.start_time.elapsed().as_secs_f32());
+            .map_or_else(|| self.start_time.elapsed().as_secs_f32(), CaptureDump::time);
         let transformed: Vec<[f32; 3]> = CUBE_VERTICES
             .iter()
             .map(|&v| rotate_x(rotate_y(v, time), time * 0.7))
@@ -261,11 +259,11 @@ impl App {
 
             let z1 = transformed[edge[0]][2];
             let z2 = transformed[edge[1]][2];
-            let avg_z = (z1 + z2) / 2.0;
+            let avg_z = f32::midpoint(z1, z2);
             let brightness = (avg_z + 1.5) / 3.0;
             let color = Color {
-                r: 0.2 + brightness * 0.8,
-                g: 0.5 + brightness * 0.5,
+                r: brightness.mul_add(0.8, 0.2),
+                g: brightness.mul_add(0.5, 0.5),
                 b: 1.0,
                 a: 1.0,
             };
@@ -335,7 +333,7 @@ impl Drop for App {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };

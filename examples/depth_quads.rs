@@ -3,7 +3,7 @@
 //! Depth-tested rendering via an offscreen context-leased render target with a depth attachment
 //! (`Context::lease_render_target` with depth), then copy-to-present through a retained scheme.
 //!
-//! Run with: cargo run --example depth_quads
+//! Run with: cargo run --example `depth_quads`
 
 use goldy::{
     Buffer, BufferFlags, BufferKind, Color, CompareFunction, DepositTarget, DepositTransaction, DepthFormat,
@@ -43,8 +43,8 @@ fn depth_vertex_layout() -> VertexBufferLayout {
         .expect("depth vertex layout")
 }
 
-#[allow(clippy::too_many_arguments)]
-fn quad_verts(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, r: f32, g: f32, b: f32) -> [DepthVertex; 6] {
+#[expect(clippy::too_many_arguments)]
+const fn quad_verts(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, r: f32, g: f32, b: f32) -> [DepthVertex; 6] {
     let tl = DepthVertex::new(x0, y1, z, r, g, b);
     let bl = DepthVertex::new(x0, y0, z, r, g, b);
     let br = DepthVertex::new(x1, y0, z, r, g, b);
@@ -231,8 +231,8 @@ impl App {
         }
 
         let t = self.frame_count as f32 * 0.04;
-        let warm_z = t.sin() * 0.4 + 0.5;
-        let cool_z = (t * 1.3 + 1.0).sin() * 0.4 + 0.5;
+        let warm_z = t.sin().mul_add(0.4, 0.5);
+        let cool_z = t.mul_add(1.3, 1.0).sin().mul_add(0.4, 0.5);
 
         let warm_verts = quad_verts(-1.0, -1.0, 1.0, 1.0, warm_z, 0.95, 0.35, 0.1);
         let cool_verts = quad_verts(-1.0, -1.0, 1.0, 1.0, cool_z, 0.1, 0.6, 0.95);
@@ -240,8 +240,7 @@ impl App {
         let winner = if warm_z < cool_z { "WARM wins" } else { "COOL wins" };
         if let Some(window) = &self.window {
             window.set_title(&format!(
-                "Depth Quads  |  warm z={:.3}  cool z={:.3}  →  {}",
-                warm_z, cool_z, winner
+                "Depth Quads  |  warm z={warm_z:.3}  cool z={cool_z:.3}  →  {winner}"
             ));
         }
 

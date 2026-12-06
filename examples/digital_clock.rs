@@ -12,7 +12,6 @@ use goldy::{
     MemoryExchange, NodeAccess, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme,
     ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction, VertexBufferLayout,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -370,7 +369,7 @@ impl Drop for App {
     fn drop(&mut self) {
         let elapsed = self.perf_start.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };

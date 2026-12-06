@@ -3,15 +3,14 @@
 //! The vertex stage has no bindless resources; the fragment stage declares `tex` and `smp`.
 //! Goldy links `FullscreenVarying` and binds resources by pipeline name.
 //!
-//! Run with: cargo run --example textured_quad
+//! Run with: cargo run --example `textured_quad`
 
 use goldy::{
     types::{AddressMode, FilterMode, SamplerDesc, TextureFlags, TextureFormat, TextureKind},
-    Buffer, BufferKind, Color, Instance, Lease, LeaseRenderTarget, MemoryExchange, NodeAccess, Parcel, RenderPipeline,
+    Buffer, BufferKind, Color, Instance, Lease, LeaseRenderTarget, NodeAccess, Parcel, RenderPipeline,
     RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Sampler, Scheme, ShaderBinding, ShaderModule,
     SurfaceConfig, SurfaceExchange, TargetLoad, Texture, Transaction, Vertex2DUv,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -24,7 +23,7 @@ use winit::{
 mod common;
 use common::CaptureDump;
 
-const TEXTURED_SHADER: &str = r#"
+const TEXTURED_SHADER: &str = r"
 import goldy_exp;
 
 [goldy_vertex]
@@ -36,7 +35,7 @@ FullscreenVarying vs_main(FullscreenVertex input) {
 float4 fs_main(Interpolated<float4> tex, Filter smp, FullscreenVarying input) : SV_Target {
     return tex.Sample(smp, input.uv);
 }
-"#;
+";
 
 /// Generate a checkerboard texture in RGBA8 format
 fn generate_checkerboard(width: u32, height: u32, checker_size: u32) -> Vec<u8> {

@@ -6,7 +6,7 @@
 use goldy::test_support::{mock_barrier_buffer_count, mock_reset_tracking, mock_runtime, CbReuseOverride};
 use goldy::{BufferKind, ComputePipeline, DepositTarget, MemoryExchange, NodeAccess, Scheme, ShaderModule};
 
-const READ_SHADER: &str = r#"
+const READ_SHADER: &str = r"
 import goldy_exp;
 
 [goldy_compute]
@@ -15,7 +15,7 @@ void cs_main(BufRO<uint> input) {
     uint x = input[0];
     (void)x;
 }
-"#;
+";
 
 fn bind_and_write(
     scheme: &mut Scheme,

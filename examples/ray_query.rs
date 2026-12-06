@@ -3,7 +3,7 @@
 //! Skips (exit 0) when `RuntimeCapabilities::ray_query` is false, or on WebGPU
 //! (Slang WGSL has no `TraceRayInline`).
 //!
-//! Run with: cargo run --example ray_query --features examples
+//! Run with: cargo run --example `ray_query` --features examples
 
 use anyhow::Result;
 use goldy::{
@@ -11,7 +11,6 @@ use goldy::{
     DepositTransaction, Instance, MemoryExchange, NodeAccess, RequestAdapterOptions, RuntimeDescriptor, Scheme,
     ShaderModule, SurfaceConfig, SurfaceExchange, Texture, Transaction,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -24,7 +23,7 @@ use winit::{
 mod common;
 use common::CaptureDump;
 
-const RAY_SHADER: &str = r#"
+const RAY_SHADER: &str = r"
 import goldy_exp;
 
 
@@ -57,7 +56,7 @@ void cs_main(BufRO<Uniforms> uniforms_buf, Accel scene, DirectSpatial<float4> ou
     }
     output[tid.xy] = float4(col, 1.0);
 }
-"#;
+";
 
 #[goldy::gpu]
 struct Uniforms {
@@ -169,7 +168,7 @@ struct RenderState {
     frame_count: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn record_scheme(
     scheme: &mut Scheme,
     pipeline: &ComputePipeline,
@@ -325,7 +324,7 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };
@@ -408,8 +407,7 @@ fn render_frame(state: &mut RenderState) -> Result<()> {
         time: state
             .capture
             .as_ref()
-            .map(CaptureDump::time)
-            .unwrap_or_else(|| state.start_time.elapsed().as_secs_f32()),
+            .map_or_else(|| state.start_time.elapsed().as_secs_f32(), CaptureDump::time),
     };
     (&state.uniform_deposit << &uniforms)?;
     state.upload_scheme.submit()?;

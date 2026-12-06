@@ -46,7 +46,7 @@ fn read_u32(ctx: &Context, parcel: &Parcel) -> Vec<u32> {
 }
 
 /// Odd values petition the host for `key * 10`; even values are doubled in place.
-const FETCH_SRC: &str = r#"
+const FETCH_SRC: &str = r"
 import goldy_exp;
 
 [goldy_petition(Result = BufRO<uint>)]
@@ -71,7 +71,7 @@ void cs_main(Scattered<uint> data, uint scale, uint count, ThreadId tid) {
 void cs_resume(Scattered<uint> data, Resolved<uint> r, St s, ThreadId tid) {
     data[s.lane] = r.is_null() ? 0xFFFFFFFFu : r[0] + s.acc;
 }
-"#;
+";
 
 fn fetch_setup(device: &Runtime, n: u32) -> (Context, Runtime, goldy::Buffer, ComputePipeline) {
     let ctx = device.create_context().expect("ctx");
@@ -102,7 +102,7 @@ pub fn fetch_and_resume(device: &Runtime) {
             "cs_resume",
             YieldPoint::cpu(256, 1024, move |p: &Fetch, promised: Promised<'_, u32>| {
                 seen.lock().unwrap().push(p.key);
-                if p.key % 5 == 0 {
+                if p.key.is_multiple_of(5) {
                     promised.reject();
                 } else {
                     promised.fulfil(&[p.key * 10]);
@@ -223,7 +223,7 @@ pub fn drop_loses_excess_lanes(device: &Runtime) {
 
 /// A continuation that yields to itself: each lane walks `remaining` steps, summing the
 /// handler's answers, then writes the total.
-const COUNTDOWN_SRC: &str = r#"
+const COUNTDOWN_SRC: &str = r"
 import goldy_exp;
 
 [goldy_petition(Result = BufRO<uint>)]
@@ -249,7 +249,7 @@ void step(Scattered<uint> out, Resolved<uint> r, Walk w) {
     }
     out[w.lane] = acc;
 }
-"#;
+";
 
 pub fn continuation_yields_to_itself(device: &Runtime) {
     let n = 96u32;
@@ -292,7 +292,7 @@ pub fn continuation_yields_to_itself(device: &Runtime) {
 }
 
 /// Two continuations, one petition type each, the second reached only through the first.
-const CHAIN_SRC: &str = r#"
+const CHAIN_SRC: &str = r"
 import goldy_exp;
 
 [goldy_petition(Result = BufRO<uint>)]
@@ -326,7 +326,7 @@ void got_fetch(Scattered<uint> out, Resolved<uint> r, A a) {
 void got_scale(Scattered<float> fout, Resolved<float> r, B b) {
     fout[b.lane] = r.is_null() ? -1.0 : r[0] * float(b.fetched);
 }
-"#;
+";
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -425,7 +425,7 @@ pub fn arena_overflow_rejects(device: &Runtime) {
 }
 
 /// GPU handler: resolves every petition on the device with `goldy_resolve`.
-const GPU_HANDLER_SRC: &str = r#"
+const GPU_HANDLER_SRC: &str = r"
 import goldy_exp;
 
 struct Fetch { uint key; };
@@ -443,7 +443,7 @@ void cs_main(BufRO<Fetch> petitions, Scattered<Resolution> resolutions, Scattere
     arena[tid.x] = table[key % 16u];
     goldy_resolve(resolutions, tid.x, tid.x, 1u);
 }
-"#;
+";
 
 pub fn node_handler_resolves_on_gpu(device: &Runtime) {
     let n = 256u32;
@@ -486,7 +486,7 @@ pub fn node_handler_resolves_on_gpu(device: &Runtime) {
 }
 
 /// Struct result elements (`Resolved<Pair>`) through both a CPU and a GPU handler.
-const PAIR_SRC: &str = r#"
+const PAIR_SRC: &str = r"
 import goldy_exp;
 
 struct Pair { uint a; uint b; };
@@ -507,9 +507,9 @@ void cs_main(Scattered<uint> out, uint count, ThreadId tid) {
 void got(Scattered<uint> out, Resolved<Pair> r, S s) {
     out[s.lane] = (r.is_null() || r.len() != 2u) ? 0u : r[0].a * 1000u + r[1].b;
 }
-"#;
+";
 
-const PAIR_HANDLER_SRC: &str = r#"
+const PAIR_HANDLER_SRC: &str = r"
 import goldy_exp;
 
 struct Pair { uint a; uint b; };
@@ -525,7 +525,7 @@ void cs_main(BufRO<Ask> petitions, Scattered<Resolution> resolutions, Scattered<
     arena[2u * tid.x + 1u] = { 0u, key + 1u };
     goldy_resolve(resolutions, tid.x, 2u * tid.x, 2u);
 }
-"#;
+";
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -592,7 +592,7 @@ pub fn validation_errors(device: &Runtime) {
         .with_param(1)
         .with_param(n)
         .dispatch(1, 1, 1);
-    let err = scheme.submit().err().expect("missing yield point must fail");
+    let err = scheme.submit().expect_err("missing yield point must fail");
     assert!(matches!(err, GoldyError::Validation(_)), "{err}");
     assert!(err.to_string().contains("cs_resume"), "{err}");
 
@@ -607,7 +607,7 @@ pub fn validation_errors(device: &Runtime) {
             YieldPoint::cpu(64, 64, |_: &Step, p: Promised<'_, u32>| p.reject()),
         )
         .dispatch(1, 1, 1);
-    let err = scheme.submit().err().expect("petition mismatch must fail");
+    let err = scheme.submit().expect_err("petition mismatch must fail");
     assert!(err.to_string().contains("SLANG_NAME"), "{err}");
 
     let mut scheme = Scheme::new(&ctx);
@@ -621,7 +621,7 @@ pub fn validation_errors(device: &Runtime) {
             YieldPoint::cpu(16, 64, |_: &Fetch, p: Promised<'_, u32>| p.reject()),
         )
         .dispatch(1, 1, 1);
-    let err = scheme.submit().err().expect("small stall capacity must fail");
+    let err = scheme.submit().expect_err("small stall capacity must fail");
     assert!(err.to_string().contains("numthreads.x"), "{err}");
 
     let mut scheme = Scheme::new(&ctx);
@@ -633,7 +633,7 @@ pub fn validation_errors(device: &Runtime) {
             YieldPoint::cpu(64, 64, |_: &Fetch, p: Promised<'_, u32>| p.reject()),
         )
         .dispatch(1, 1, 1);
-    let err = scheme.submit().err().expect("scalar mismatch must fail");
+    let err = scheme.submit().expect_err("scalar mismatch must fail");
     assert!(err.to_string().contains("scalar"), "{err}");
 
     let plain = ShaderModule::from_slang(
@@ -652,7 +652,7 @@ pub fn validation_errors(device: &Runtime) {
             YieldPoint::cpu(64, 64, |_: &Fetch, p: Promised<'_, u32>| p.reject()),
         )
         .dispatch(1, 1, 1);
-    let err = scheme.submit().err().expect("yield point on plain pipeline must fail");
+    let err = scheme.submit().expect_err("yield point on plain pipeline must fail");
     assert!(err.to_string().contains("not a yielding script"), "{err}");
 }
 
@@ -662,12 +662,12 @@ pub fn ordered_with_neighbouring_nodes(device: &Runtime) {
     let (ctx, _pool, data, pipeline) = fetch_setup(device, n);
     let plus_one = ShaderModule::from_slang(
         device,
-        r#"
+        r"
 import goldy_exp;
 [goldy_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<uint> d, uint count, ThreadId t) { if (t.x < count) d[t.x] = d[t.x] + 1u; }
-"#,
+",
     )
     .expect("plus_one");
     let plus_one = ComputePipeline::new(device, &plus_one).expect("pipeline");

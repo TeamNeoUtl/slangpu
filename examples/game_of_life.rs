@@ -13,7 +13,6 @@ use goldy::{
     RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, Submission,
     SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction, VertexBufferLayout,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
@@ -161,7 +160,7 @@ fn create_initial_state() -> Vec<u32> {
 
     let offset_x = 10;
     let offset_y = 10;
-    for (x, y) in gun.iter() {
+    for (x, y) in &gun {
         let px = (x + offset_x) as u32;
         let py = (y + offset_y) as u32;
         if px < GRID_WIDTH && py < GRID_HEIGHT {
@@ -329,7 +328,7 @@ impl RenderState {
         };
         let (ab, ba) = build_schemes(&ctx, &cells, &compute_pipeline, &render_pipeline, &bind)?;
 
-        println!("Game of Life initialized: {}x{} grid", GRID_WIDTH, GRID_HEIGHT);
+        println!("Game of Life initialized: {GRID_WIDTH}x{GRID_HEIGHT} grid");
         println!("Features Gosper Glider Gun + random cells");
         println!("Press Escape or close window to exit");
 
@@ -414,7 +413,7 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };

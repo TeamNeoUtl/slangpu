@@ -58,7 +58,7 @@ mod imp {
     }
 
     fn test_compute_pipeline_creation(device: &Runtime) {
-        const DOUBLE_SHADER: &str = r#"
+        const DOUBLE_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -66,7 +66,7 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] * 2;
     }
-    "#;
+    ";
 
         let shader = ShaderModule::from_slang(device, DOUBLE_SHADER).expect("Failed to compile shader");
         let pipeline = ComputePipeline::new(device, &shader);
@@ -201,7 +201,7 @@ mod imp {
     }
 
     fn test_positive_mod_correctness(device: &Runtime) {
-        const SHADER: &str = r#"
+        const SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -216,7 +216,7 @@ mod imp {
         out[5] = r.x;
         out[6] = r.y;
     }
-    "#;
+    ";
 
         let ctx = submission_context(device);
         let shader = ShaderModule::from_slang(device, SHADER).expect("compile positive_mod shader");
@@ -255,7 +255,7 @@ mod imp {
     }
 
     fn test_billboard_math(device: &Runtime) {
-        const SHADER: &str = r#"
+        const SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -292,7 +292,7 @@ mod imp {
         out[7] = ident_right.y;
         out[8] = ident_right.z;
     }
-    "#;
+    ";
 
         let ctx = submission_context(device);
         let shader = ShaderModule::from_slang(device, SHADER).expect("compile billboard shader");
@@ -333,7 +333,7 @@ mod imp {
     }
 
     fn test_heap_overflow_allocation(device: &Runtime) {
-        const LARGE_COPY_SHADER: &str = r#"
+        const LARGE_COPY_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -343,7 +343,7 @@ mod imp {
         if (idx >= 2097152) return;
         output[idx] = input[idx];
     }
-    "#;
+    ";
 
         let ctx = submission_context(device);
         let shader = ShaderModule::from_slang(device, LARGE_COPY_SHADER).expect("compile large copy shader");

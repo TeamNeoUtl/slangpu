@@ -207,7 +207,7 @@ fn fuse_and_compare<K>(
         Ok((fused, got))
     };
     let (conservative, _) = run_fused(FusedKernel::prepare_conservative, "conservative")?;
-    assert!(conservative.definition().forwarded.is_empty());
+    assert_eq!(conservative.definition().forwarded, [] as [usize; 0]);
     let (fused, got) = run_fused(FusedKernel::prepare, "forwarded")?;
     assert_eq!(
         fused.id() == conservative.id(),
@@ -320,7 +320,7 @@ fn gated_reference(enabled: bool) -> Vec<Vec<f32>> {
             }
             let mut v = temporary[i];
             for _ in 0..if enabled { ROUNDS } else { 0 } {
-                v = v * 0.5 + 1.0;
+                v = v.mul_add(0.5, 1.0);
             }
             v
         })
@@ -535,7 +535,7 @@ fn main() {
                     let v = input[i];
                     assert_eq!(got[1][i], v * v, "a[{i}]");
                     assert_eq!(got[2][i], v * v * v, "b[{i}]");
-                    assert_eq!(got[3][i], v * v + v * v * v, "output[{i}]");
+                    assert_eq!(got[3][i], (v * v).mul_add(v, v * v), "output[{i}]");
                 }
                 assert!(got[1..].iter().all(|p| p[N as usize..].iter().all(|&x| x == SENTINEL)));
                 Ok(())
@@ -833,7 +833,7 @@ fn main() {
                 record_chain(&mut scheme, &k, &p)?;
                 check_until_settled(&mut scheme, &p, &want, 4, "frame")?;
                 let fuses = keeps_statements_apart(&device);
-                assert_eq!(scheme.executed_node_count(), 2 - fuses as usize);
+                assert_eq!(scheme.executed_node_count(), 2 - usize::from(fuses));
                 let report = scheme.fusion_report();
                 let declined = report
                     .rejected
@@ -863,7 +863,9 @@ fn main() {
                 let mut frame = scheme.submit()?;
                 let got: Vec<f32> = (&mut frame >> &p[3])
                     .take::<u8>()?
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                     .collect();
                 assert!(got[..N as usize].iter().all(|&v| v == 0.0), "{:?}", &got[..4]);

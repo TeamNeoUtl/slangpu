@@ -11,7 +11,6 @@ use goldy::{
     RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat,
     Transaction, VertexBufferLayout,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -194,8 +193,7 @@ impl App {
         let time = self
             .capture
             .as_ref()
-            .map(CaptureDump::time)
-            .unwrap_or_else(|| self.start_time.elapsed().as_secs_f32());
+            .map_or_else(|| self.start_time.elapsed().as_secs_f32(), CaptureDump::time);
         let uniforms = TimeUniforms { time };
         let upload = self.upload_scheme.as_mut().unwrap();
         (self.uniform_deposit.as_ref().unwrap() << &uniforms)?;
@@ -257,7 +255,7 @@ impl Drop for App {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };

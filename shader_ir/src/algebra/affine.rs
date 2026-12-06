@@ -16,11 +16,13 @@ impl IndexVar {
     /// A contraction's label `l` is this variable. Composition shifts it by the index
     /// variables already in the region; an [`crate::algebra::IndexSource`] that names it
     /// applies that same shift.
+    #[must_use]
     pub const fn of_label(label: u32) -> Self {
-        IndexVar(label)
+        Self(label)
     }
 
     /// Position among the region's index variables, in creation order.
+    #[must_use]
     pub const fn index(self) -> u32 {
         self.0
     }
@@ -32,7 +34,8 @@ pub struct IndexParam(pub(crate) u32);
 
 impl IndexParam {
     /// Position among the region's index parameters, in creation order.
-    pub fn index(self) -> usize {
+    #[must_use]
+    pub const fn index(self) -> usize {
         self.0 as usize
     }
 }
@@ -55,13 +58,15 @@ pub struct Affine {
 }
 
 impl Affine {
-    pub fn constant(value: i64) -> Self {
+    #[must_use]
+    pub const fn constant(value: i64) -> Self {
         Self {
             constant: value,
             terms: Vec::new(),
         }
     }
 
+    #[must_use]
     pub fn sym(sym: Sym) -> Self {
         Self {
             constant: 0,
@@ -69,24 +74,29 @@ impl Affine {
         }
     }
 
-    pub fn constant_term(&self) -> i64 {
+    #[must_use]
+    pub const fn constant_term(&self) -> i64 {
         self.constant
     }
 
+    #[must_use]
     pub fn terms(&self) -> &[(Sym, i64)] {
         &self.terms
     }
 
+    #[must_use]
     pub fn as_constant(&self) -> Option<i64> {
         self.terms.is_empty().then_some(self.constant)
     }
 
+    #[must_use]
     pub fn coefficient(&self, sym: Sym) -> i64 {
         self.terms
             .binary_search_by_key(&sym, |&(s, _)| s)
             .map_or(0, |at| self.terms[at].1)
     }
 
+    #[must_use]
     pub fn mentions(&self, sym: Sym) -> bool {
         self.coefficient(sym) != 0
     }
@@ -100,21 +110,21 @@ impl Affine {
     }
 
     /// Replaces each index variable for which `map` answers with that expression.
-    pub fn substitute(&self, map: &dyn Fn(IndexVar) -> Option<Affine>) -> Affine {
-        let mut out = Affine::constant(self.constant);
+    pub fn substitute(&self, map: &dyn Fn(IndexVar) -> Option<Self>) -> Self {
+        let mut out = Self::constant(self.constant);
         for &(sym, coefficient) in &self.terms {
             let replacement = match sym {
                 Sym::Index(v) => map(v),
                 Sym::Param(_) => None,
             };
-            out = out + replacement.unwrap_or_else(|| Affine::sym(sym)) * coefficient;
+            out = out + replacement.unwrap_or_else(|| Self::sym(sym)) * coefficient;
         }
         out
     }
 
     /// Replaces every symbol with `rename(symbol)`.
-    pub fn rename(&self, rename: &dyn Fn(Sym) -> Sym) -> Affine {
-        let mut out = Affine::constant(self.constant);
+    pub fn rename(&self, rename: &dyn Fn(Sym) -> Sym) -> Self {
+        let mut out = Self::constant(self.constant);
         for &(sym, coefficient) in &self.terms {
             out.insert(rename(sym), coefficient);
         }
@@ -178,9 +188,9 @@ impl Affine {
 }
 
 impl Add for Affine {
-    type Output = Affine;
+    type Output = Self;
 
-    fn add(mut self, rhs: Affine) -> Affine {
+    fn add(mut self, rhs: Self) -> Self {
         self.constant += rhs.constant;
         for (sym, coefficient) in rhs.terms {
             self.insert(sym, coefficient);
@@ -190,27 +200,27 @@ impl Add for Affine {
 }
 
 impl Sub for Affine {
-    type Output = Affine;
+    type Output = Self;
 
-    fn sub(self, rhs: Affine) -> Affine {
+    fn sub(self, rhs: Self) -> Self {
         self + -rhs
     }
 }
 
 impl Neg for Affine {
-    type Output = Affine;
+    type Output = Self;
 
-    fn neg(self) -> Affine {
+    fn neg(self) -> Self {
         self * -1
     }
 }
 
 impl Mul<i64> for Affine {
-    type Output = Affine;
+    type Output = Self;
 
-    fn mul(mut self, k: i64) -> Affine {
+    fn mul(mut self, k: i64) -> Self {
         if k == 0 {
-            return Affine::constant(0);
+            return Self::constant(0);
         }
         self.constant *= k;
         for (_, coefficient) in &mut self.terms {
@@ -221,18 +231,18 @@ impl Mul<i64> for Affine {
 }
 
 impl Add<i64> for Affine {
-    type Output = Affine;
+    type Output = Self;
 
-    fn add(mut self, c: i64) -> Affine {
+    fn add(mut self, c: i64) -> Self {
         self.constant += c;
         self
     }
 }
 
 impl Sub<i64> for Affine {
-    type Output = Affine;
+    type Output = Self;
 
-    fn sub(mut self, c: i64) -> Affine {
+    fn sub(mut self, c: i64) -> Self {
         self.constant -= c;
         self
     }
@@ -240,25 +250,25 @@ impl Sub<i64> for Affine {
 
 impl From<i64> for Affine {
     fn from(value: i64) -> Self {
-        Affine::constant(value)
+        Self::constant(value)
     }
 }
 
 impl From<Sym> for Affine {
     fn from(sym: Sym) -> Self {
-        Affine::sym(sym)
+        Self::sym(sym)
     }
 }
 
 impl From<IndexVar> for Affine {
     fn from(v: IndexVar) -> Self {
-        Affine::sym(Sym::Index(v))
+        Self::sym(Sym::Index(v))
     }
 }
 
 impl From<IndexParam> for Affine {
     fn from(p: IndexParam) -> Self {
-        Affine::sym(Sym::Param(p))
+        Self::sym(Sym::Param(p))
     }
 }
 

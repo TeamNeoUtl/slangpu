@@ -17,7 +17,7 @@ mod imp {
     static GPU: Mutex<()> = Mutex::new(());
 
     fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
-        GPU.lock().unwrap_or_else(|e| e.into_inner())
+        GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn make_device() -> Runtime {
@@ -113,7 +113,7 @@ float4 fs_main(FsIn input) : SV_Target {
         let pool = &device;
         let width = 16u32;
         let height = 16u32;
-        let readback = acquire_readback_texture(&pool, width, height, format);
+        let readback = acquire_readback_texture(pool, width, height, format);
         eprintln!("[mesh_dispatch] scheme submit+readback");
         let raw = scheme_render_and_readback(
             &ctx,

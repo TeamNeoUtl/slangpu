@@ -1,6 +1,6 @@
 //! Build script for Goldy.
 //!
-//! Embeds Slang compiler binaries into the library using include_bytes!.
+//! Embeds Slang compiler binaries into the library using `include_bytes`!.
 //! Downloads Slang if vendored binaries are not present.
 //! Reads from slang/manifest.json for version and file lists.
 
@@ -45,7 +45,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     const PRIME: u64 = 1099511628211;
     let mut h = OFFSET;
     for &b in bytes {
-        h ^= b as u64;
+        h ^= u64::from(b);
         h = h.wrapping_mul(PRIME);
     }
     h
@@ -58,13 +58,13 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 /// (verified by `goldy_exp_hash_matches_built_constant`).
 ///
 /// Each file path is also registered with `cargo:rerun-if-changed` so that any
-/// edit to a goldy_exp source triggers a rebuild and a new hash.
+/// edit to a `goldy_exp` source triggers a rebuild and a new hash.
 fn emit_goldy_exp_hash(manifest_dir: &Path) {
     let lib_dir = manifest_dir.join("shaders").join("goldy_exp");
 
     let mut files: Vec<PathBuf> = match fs::read_dir(&lib_dir) {
         Ok(entries) => entries
-            .filter_map(|e| e.ok())
+            .filter_map(std::result::Result::ok)
             .map(|e| e.path())
             .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("slang"))
             .collect(),
@@ -95,7 +95,7 @@ fn emit_goldy_exp_hash(manifest_dir: &Path) {
 fn fnv1a_64_mix(mut h: u64, bytes: &[u8]) -> u64 {
     const PRIME: u64 = 1099511628211;
     for &b in bytes {
-        h ^= b as u64;
+        h ^= u64::from(b);
         h = h.wrapping_mul(PRIME);
     }
     h
@@ -123,14 +123,13 @@ fn main() {
 
     let platform_dir = get_platform_dir();
     println!("cargo:warning=Goldy Slang embed platform: {}", platform_dir);
-    let platform_info = match manifest.platforms.get(&platform_dir) {
-        Some(info) => info,
-        None => {
-            println!("cargo:warning=Platform {} not in manifest", platform_dir);
-            generate_empty_embedded_module(&platform_dir);
-            emit_goldy_cache_version(Some(manifest.version.as_str()));
-            return;
-        }
+    let platform_info = if let Some(info) = manifest.platforms.get(&platform_dir) {
+        info
+    } else {
+        println!("cargo:warning=Platform {} not in manifest", platform_dir);
+        generate_empty_embedded_module(&platform_dir);
+        emit_goldy_cache_version(Some(manifest.version.as_str()));
+        return;
     };
 
     let Some(slang_bin_dir) = resolve_slang_bin_dir(&manifest_dir, &platform_dir, &manifest, platform_info) else {
@@ -260,7 +259,7 @@ pub const SLANG_PRIMARY: &str = "";
     write_if_changed(&embedded_path, content);
 }
 
-/// Generate the embedded module with include_bytes! for all Slang files
+/// Generate the embedded module with `include_bytes`! for all Slang files
 fn generate_embedded_module(version: &str, vendored_dir: &Path, platform_info: &PlatformInfo, platform_dir: &str) {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let embedded_path = out_dir.join("slang_embedded.rs");
@@ -383,7 +382,7 @@ fn extract_platform_info(json: &str, platform: &str) -> Option<PlatformInfo> {
 }
 
 /// Slang zip/platform folder for the **cargo target**, not the machine running build.rs.
-/// Cross-compiling linux-aarch64 on an x86_64 runner must embed linux-aarch64 libraries.
+/// Cross-compiling linux-aarch64 on an `x86_64` runner must embed linux-aarch64 libraries.
 fn get_platform_dir() -> String {
     if let Ok(explicit) = env::var("GOLDY_SLANG_PLATFORM") {
         if !explicit.is_empty() {
@@ -519,7 +518,7 @@ fn warn_extract_listing(dir: &Path) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
-        for entry in entries.filter_map(|e| e.ok()) {
+        for entry in entries.filter_map(std::result::Result::ok) {
             if *shown >= 12 {
                 return;
             }
@@ -539,7 +538,7 @@ fn warn_extract_listing(dir: &Path) {
 
 fn find_file_recursive(dir: &Path, name: &str) -> Option<PathBuf> {
     if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.filter_map(|e| e.ok()) {
+        for entry in entries.filter_map(std::result::Result::ok) {
             let path = entry.path();
             if path.is_file() {
                 if let Some(file_name) = path.file_name() {

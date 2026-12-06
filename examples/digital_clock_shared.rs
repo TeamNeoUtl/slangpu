@@ -98,8 +98,8 @@ pub fn quad_vertices(x: f32, y: f32, w: f32, h: f32, color: Color) -> [ClockVert
 }
 
 pub fn pixel_to_ndc(px: f32, py: f32, width: f32, height: f32) -> (f32, f32) {
-    let x = (px / width) * 2.0 - 1.0;
-    let y = 1.0 - (py / height) * 2.0;
+    let x = (px / width).mul_add(2.0, -1.0);
+    let y = (py / height).mul_add(-2.0, 1.0);
     (x, y)
 }
 
@@ -149,7 +149,7 @@ pub fn digit_vertices(
             cx - seg_w / 2.0 - seg_h,
             cy - dig_h + seg_h + gap,
             seg_h,
-            dig_h - seg_h - gap * 2.0,
+            gap.mul_add(-2.0, dig_h - seg_h),
         );
     }
     if pattern[2] {
@@ -157,17 +157,22 @@ pub fn digit_vertices(
             cx + seg_w / 2.0,
             cy - dig_h + seg_h + gap,
             seg_h,
-            dig_h - seg_h - gap * 2.0,
+            gap.mul_add(-2.0, dig_h - seg_h),
         );
     }
     if pattern[3] {
         add_segment(cx - seg_w / 2.0, cy - seg_h / 2.0, seg_w, seg_h);
     }
     if pattern[4] {
-        add_segment(cx - seg_w / 2.0 - seg_h, cy + gap, seg_h, dig_h - seg_h - gap * 2.0);
+        add_segment(
+            cx - seg_w / 2.0 - seg_h,
+            cy + gap,
+            seg_h,
+            gap.mul_add(-2.0, dig_h - seg_h),
+        );
     }
     if pattern[5] {
-        add_segment(cx + seg_w / 2.0, cy + gap, seg_h, dig_h - seg_h - gap * 2.0);
+        add_segment(cx + seg_w / 2.0, cy + gap, seg_h, gap.mul_add(-2.0, dig_h - seg_h));
     }
     if pattern[6] {
         add_segment(cx - seg_w / 2.0, cy + dig_h - seg_h, seg_w, seg_h);
@@ -184,7 +189,7 @@ pub struct TimeData {
 }
 
 impl TimeData {
-    pub fn from_elapsed_secs(elapsed: u64) -> Self {
+    pub const fn from_elapsed_secs(elapsed: u64) -> Self {
         Self {
             hours: ((elapsed / 3600) % 100) as u8,
             minutes: ((elapsed % 3600) / 60) as u8,
@@ -192,7 +197,7 @@ impl TimeData {
         }
     }
 
-    pub fn to_digits(&self) -> [u8; 8] {
+    pub const fn to_digits(&self) -> [u8; 8] {
         [
             self.hours / 10,
             self.hours % 10,
@@ -214,14 +219,14 @@ pub fn generate_clock_vertices(time: TimeData, color: Color, width: u32, height:
     let colon_width = 40.0 * scale;
     let spacing = 20.0 * scale;
 
-    let total_width = digit_width * 6.0 + colon_width * 2.0 + spacing * 7.0;
+    let total_width = spacing.mul_add(7.0, colon_width.mul_add(2.0, digit_width * 6.0));
 
     let cy = height as f32 / 2.0;
     let mut cx = (width as f32 - total_width) / 2.0 + digit_width / 2.0;
 
     let mut all_vertices = Vec::new();
 
-    for &digit in digits.iter() {
+    for &digit in &digits {
         let w = if digit == 10 { colon_width } else { digit_width };
         let verts = digit_vertices(digit, cx, cy, scale, color, width as f32, height as f32);
         all_vertices.extend_from_slice(&verts);
@@ -231,7 +236,7 @@ pub fn generate_clock_vertices(time: TimeData, color: Color, width: u32, height:
     all_vertices
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct ClockState {
     pub color_index: usize,
@@ -239,7 +244,7 @@ pub struct ClockState {
     pub accumulated_secs: u64,
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 impl ClockState {
     pub fn color(&self) -> Color {
         let mut color = COLORS[self.color_index];
@@ -251,7 +256,7 @@ impl ClockState {
         color
     }
 
-    pub fn background_color(&self) -> Color {
+    pub const fn background_color(&self) -> Color {
         let bg = if self.paused { 0.06 } else { 0.02 };
         Color {
             r: bg,
@@ -261,11 +266,11 @@ impl ClockState {
         }
     }
 
-    pub fn next_color(&mut self) {
+    pub const fn next_color(&mut self) {
         self.color_index = (self.color_index + 1) % COLORS.len();
     }
 
-    pub fn toggle_pause(&mut self, current_elapsed: u64) {
+    pub const fn toggle_pause(&mut self, current_elapsed: u64) {
         if self.paused {
             self.paused = false;
         } else {

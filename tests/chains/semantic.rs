@@ -346,7 +346,7 @@ impl Bounded {
     fn rounded(v: f64, e: f64) -> Self {
         let b = Self {
             v,
-            e: e + gamma(1) * v.abs() + TINY,
+            e: gamma(1).mul_add(v.abs(), e) + TINY,
         };
         if b.in_range() {
             b
@@ -364,7 +364,7 @@ fn binary(op: Binary, a: Bounded, b: Bounded) -> Bounded {
     match op {
         Binary::Add => Bounded::rounded(a.v + b.v, a.e + b.e),
         Binary::Sub => Bounded::rounded(a.v - b.v, a.e + b.e),
-        Binary::Mul => Bounded::rounded(a.v * b.v, a.v.abs() * b.e + b.v.abs() * a.e + a.e * b.e),
+        Binary::Mul => Bounded::rounded(a.v * b.v, a.e.mul_add(b.e, b.v.abs().mul_add(a.e, a.v.abs() * b.e))),
         Binary::Min => Bounded {
             v: a.v.min(b.v),
             e: a.e.max(b.e),
@@ -388,7 +388,7 @@ fn sum(terms: impl Iterator<Item = Bounded>) -> Bounded {
     }
     Bounded {
         v,
-        e: e + gamma(n.max(1) - 1) * magnitude + TINY * n as f64,
+        e: TINY.mul_add(n as f64, gamma(n.max(1) - 1).mul_add(magnitude, e)),
     }
 }
 
@@ -424,7 +424,7 @@ fn model(steps: &[Resolved], weight: &[f32], cols: usize, values: &mut [Vec<Boun
                                 let s = sum(row);
                                 Bounded::rounded(
                                     s.v / n as f64,
-                                    s.e / n as f64 + 2.0 * gamma(1) * (s.v / n as f64).abs(),
+                                    (2.0 * gamma(1)).mul_add((s.v / n as f64).abs(), s.e / n as f64),
                                 )
                             }
                             Reduce::Max => row.fold(
@@ -761,7 +761,7 @@ fn run(
     Ok(())
 }
 
-pub(super) fn main() {
+pub fn main() {
     let mut args = libtest_mimic::Arguments::from_args();
     let instance = Instance::new().expect("instance");
     let device = instance

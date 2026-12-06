@@ -14,7 +14,8 @@ pub struct ScalarParam(pub(crate) u32);
 
 impl ScalarParam {
     /// Position among the region's scalar parameters, in creation order.
-    pub fn index(self) -> usize {
+    #[must_use]
+    pub const fn index(self) -> usize {
         self.0 as usize
     }
 }
@@ -79,19 +80,21 @@ pub enum ReduceOrder {
 }
 
 impl ReduceOp {
-    pub fn identity(self) -> f32 {
+    #[must_use]
+    pub const fn identity(self) -> f32 {
         match self {
-            ReduceOp::Sum => 0.0,
-            ReduceOp::Max => f32::NEG_INFINITY,
-            ReduceOp::Min => f32::INFINITY,
+            Self::Sum => 0.0,
+            Self::Max => f32::NEG_INFINITY,
+            Self::Min => f32::INFINITY,
         }
     }
 
+    #[must_use]
     pub fn combine(self, acc: f32, term: f32) -> f32 {
         match self {
-            ReduceOp::Sum => acc + term,
-            ReduceOp::Max => acc.max(term),
-            ReduceOp::Min => acc.min(term),
+            Self::Sum => acc + term,
+            Self::Max => acc.max(term),
+            Self::Min => acc.min(term),
         }
     }
 }
@@ -106,12 +109,13 @@ pub enum CmpOp {
 }
 
 impl CmpOp {
-    pub fn holds(self, lhs: i64, rhs: i64) -> bool {
+    #[must_use]
+    pub const fn holds(self, lhs: i64, rhs: i64) -> bool {
         match self {
-            CmpOp::Lt => lhs < rhs,
-            CmpOp::Le => lhs <= rhs,
-            CmpOp::Eq => lhs == rhs,
-            CmpOp::Ne => lhs != rhs,
+            Self::Lt => lhs < rhs,
+            Self::Le => lhs <= rhs,
+            Self::Eq => lhs == rhs,
+            Self::Ne => lhs != rhs,
         }
     }
 }
@@ -132,20 +136,20 @@ pub enum Term {
     },
     Unary {
         op: UnaryOp,
-        arg: Box<Term>,
+        arg: Box<Self>,
     },
     Binary {
         op: BinaryOp,
-        lhs: Box<Term>,
-        rhs: Box<Term>,
+        lhs: Box<Self>,
+        rhs: Box<Self>,
     },
     /// `lhs cmp rhs ? then : otherwise`. Only the taken branch is evaluated.
     Select {
         lhs: Affine,
         cmp: CmpOp,
         rhs: Affine,
-        then: Box<Term>,
-        otherwise: Box<Term>,
+        then: Box<Self>,
+        otherwise: Box<Self>,
     },
     /// `op` over `body` for `index` in `0..extent`, combined in `order`.
     Reduce {
@@ -153,7 +157,7 @@ pub enum Term {
         index: IndexVar,
         extent: u32,
         order: ReduceOrder,
-        body: Box<Term>,
+        body: Box<Self>,
     },
 }
 
@@ -167,48 +171,53 @@ pub struct Invariant<'a> {
 }
 
 impl Term {
-    pub fn lit(value: f32) -> Term {
-        Term::Lit(value)
+    #[must_use]
+    pub const fn lit(value: f32) -> Self {
+        Self::Lit(value)
     }
 
-    pub fn scalar(param: ScalarParam) -> Term {
-        Term::Scalar(param)
+    #[must_use]
+    pub const fn scalar(param: ScalarParam) -> Self {
+        Self::Scalar(param)
     }
 
     /// Argument `n` of an operation's element-wise term, such as a
     /// [`Map`](super::Map) body.
-    pub fn arg(n: usize) -> Term {
-        Term::Read {
+    #[must_use]
+    pub const fn arg(n: usize) -> Self {
+        Self::Read {
             value: ValueId(n as u32),
             index: Vec::new(),
         }
     }
 
-    pub fn index_value(index: impl Into<Affine>) -> Term {
-        Term::IndexValue(index.into())
+    pub fn index_value(index: impl Into<Affine>) -> Self {
+        Self::IndexValue(index.into())
     }
 
-    pub fn read<A: Into<Affine>>(value: ValueId, index: impl IntoIterator<Item = A>) -> Term {
-        Term::Read {
+    pub fn read<A: Into<Affine>>(value: ValueId, index: impl IntoIterator<Item = A>) -> Self {
+        Self::Read {
             value,
             index: index.into_iter().map(Into::into).collect(),
         }
     }
 
-    pub fn unary(op: UnaryOp, arg: Term) -> Term {
-        Term::Unary { op, arg: Box::new(arg) }
+    #[must_use]
+    pub fn unary(op: UnaryOp, arg: Self) -> Self {
+        Self::Unary { op, arg: Box::new(arg) }
     }
 
-    pub fn binary(op: BinaryOp, lhs: Term, rhs: Term) -> Term {
-        Term::Binary {
+    #[must_use]
+    pub fn binary(op: BinaryOp, lhs: Self, rhs: Self) -> Self {
+        Self::Binary {
             op,
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
         }
     }
 
-    pub fn select(lhs: impl Into<Affine>, cmp: CmpOp, rhs: impl Into<Affine>, then: Term, otherwise: Term) -> Term {
-        Term::Select {
+    pub fn select(lhs: impl Into<Affine>, cmp: CmpOp, rhs: impl Into<Affine>, then: Self, otherwise: Self) -> Self {
+        Self::Select {
             lhs: lhs.into(),
             cmp,
             rhs: rhs.into(),
@@ -218,12 +227,14 @@ impl Term {
     }
 
     /// A [`ReduceOrder::Sequential`] reduction.
-    pub fn reduce(op: ReduceOp, index: IndexVar, extent: u32, body: Term) -> Term {
-        Term::reduce_in(op, ReduceOrder::Sequential, index, extent, body)
+    #[must_use]
+    pub fn reduce(op: ReduceOp, index: IndexVar, extent: u32, body: Self) -> Self {
+        Self::reduce_in(op, ReduceOrder::Sequential, index, extent, body)
     }
 
-    pub fn reduce_in(op: ReduceOp, order: ReduceOrder, index: IndexVar, extent: u32, body: Term) -> Term {
-        Term::Reduce {
+    #[must_use]
+    pub fn reduce_in(op: ReduceOp, order: ReduceOrder, index: IndexVar, extent: u32, body: Self) -> Self {
+        Self::Reduce {
             op,
             index,
             extent,
@@ -232,55 +243,68 @@ impl Term {
         }
     }
 
-    pub fn sum(index: IndexVar, extent: u32, body: Term) -> Term {
-        Term::reduce(ReduceOp::Sum, index, extent, body)
+    #[must_use]
+    pub fn sum(index: IndexVar, extent: u32, body: Self) -> Self {
+        Self::reduce(ReduceOp::Sum, index, extent, body)
     }
 
-    pub fn min(self, rhs: Term) -> Term {
-        Term::binary(BinaryOp::Min, self, rhs)
+    #[must_use]
+    pub fn min(self, rhs: Self) -> Self {
+        Self::binary(BinaryOp::Min, self, rhs)
     }
 
-    pub fn max(self, rhs: Term) -> Term {
-        Term::binary(BinaryOp::Max, self, rhs)
+    #[must_use]
+    pub fn max(self, rhs: Self) -> Self {
+        Self::binary(BinaryOp::Max, self, rhs)
     }
 
-    pub fn abs(self) -> Term {
-        Term::unary(UnaryOp::Abs, self)
+    #[must_use]
+    pub fn abs(self) -> Self {
+        Self::unary(UnaryOp::Abs, self)
     }
 
-    pub fn exp(self) -> Term {
-        Term::unary(UnaryOp::Exp, self)
+    #[must_use]
+    pub fn exp(self) -> Self {
+        Self::unary(UnaryOp::Exp, self)
     }
 
-    pub fn log(self) -> Term {
-        Term::unary(UnaryOp::Log, self)
+    #[must_use]
+    pub fn log(self) -> Self {
+        Self::unary(UnaryOp::Log, self)
     }
 
-    pub fn sqrt(self) -> Term {
-        Term::unary(UnaryOp::Sqrt, self)
+    #[must_use]
+    pub fn sqrt(self) -> Self {
+        Self::unary(UnaryOp::Sqrt, self)
     }
 
-    pub fn recip(self) -> Term {
-        Term::unary(UnaryOp::Recip, self)
+    #[must_use]
+    pub fn recip(self) -> Self {
+        Self::unary(UnaryOp::Recip, self)
     }
 
-    pub fn sin(self) -> Term {
-        Term::unary(UnaryOp::Sin, self)
+    #[must_use]
+    pub fn sin(self) -> Self {
+        Self::unary(UnaryOp::Sin, self)
     }
 
-    pub fn cos(self) -> Term {
-        Term::unary(UnaryOp::Cos, self)
+    #[must_use]
+    pub fn cos(self) -> Self {
+        Self::unary(UnaryOp::Cos, self)
     }
 
-    pub fn tanh(self) -> Term {
-        Term::unary(UnaryOp::Tanh, self)
+    #[must_use]
+    pub fn tanh(self) -> Self {
+        Self::unary(UnaryOp::Tanh, self)
     }
 
-    pub fn sigmoid(self) -> Term {
-        Term::unary(UnaryOp::Sigmoid, self)
+    #[must_use]
+    pub fn sigmoid(self) -> Self {
+        Self::unary(UnaryOp::Sigmoid, self)
     }
 
     /// Index variables mentioned outside any reduction that binds them.
+    #[must_use]
     pub fn free_indices(&self) -> BTreeSet<IndexVar> {
         let mut free = BTreeSet::new();
         self.collect_free(&mut Vec::new(), &mut free);
@@ -292,15 +316,15 @@ impl Term {
             free.extend(a.indices().filter(|v| !bound.contains(v)));
         };
         match self {
-            Term::Lit(_) | Term::Scalar(_) => {}
-            Term::IndexValue(a) => note(a, bound, free),
-            Term::Read { index, .. } => index.iter().for_each(|a| note(a, bound, free)),
-            Term::Unary { arg, .. } => arg.collect_free(bound, free),
-            Term::Binary { lhs, rhs, .. } => {
+            Self::Lit(_) | Self::Scalar(_) => {}
+            Self::IndexValue(a) => note(a, bound, free),
+            Self::Read { index, .. } => index.iter().for_each(|a| note(a, bound, free)),
+            Self::Unary { arg, .. } => arg.collect_free(bound, free),
+            Self::Binary { lhs, rhs, .. } => {
                 lhs.collect_free(bound, free);
                 rhs.collect_free(bound, free);
             }
-            Term::Select {
+            Self::Select {
                 lhs,
                 rhs,
                 then,
@@ -312,7 +336,7 @@ impl Term {
                 then.collect_free(bound, free);
                 otherwise.collect_free(bound, free);
             }
-            Term::Reduce { index, body, .. } => {
+            Self::Reduce { index, body, .. } => {
                 bound.push(*index);
                 body.collect_free(bound, free);
                 bound.pop();
@@ -321,10 +345,11 @@ impl Term {
     }
 
     /// Distinct reduction binders, in order of first appearance.
+    #[must_use]
     pub fn binders(&self) -> Vec<IndexVar> {
         let mut out = Vec::new();
         self.visit(&mut |t| {
-            if let Term::Reduce { index, .. } = t {
+            if let Self::Reduce { index, .. } = t {
                 if !out.contains(index) {
                     out.push(*index);
                 }
@@ -334,15 +359,16 @@ impl Term {
     }
 
     /// Reductions not nested in another reduction, in evaluation order.
-    pub fn reductions(&self) -> Vec<&Term> {
+    #[must_use]
+    pub fn reductions(&self) -> Vec<&Self> {
         let mut out = Vec::new();
         self.collect_reductions(&mut out);
         out
     }
 
-    fn collect_reductions<'a>(&'a self, out: &mut Vec<&'a Term>) {
+    fn collect_reductions<'a>(&'a self, out: &mut Vec<&'a Self>) {
         match self {
-            Term::Reduce { .. } => out.push(self),
+            Self::Reduce { .. } => out.push(self),
             _ => self.for_each_child(&mut |c| c.collect_reductions(out)),
         }
     }
@@ -350,7 +376,7 @@ impl Term {
     /// Calls `f` with the order of every reduction, nested ones too.
     pub(crate) fn for_each_reduction(&self, f: &mut dyn FnMut(ReduceOrder)) {
         self.visit(&mut |t| {
-            if let Term::Reduce { order, .. } = t {
+            if let Self::Reduce { order, .. } = t {
                 f(*order);
             }
         });
@@ -359,6 +385,7 @@ impl Term {
     /// Whether a sum or difference somewhere in the term has an operand that is a
     /// product, or a negated one, it does not round. A compiler that contracts may
     /// fuse such a pair into one rounding.
+    #[must_use]
     pub fn adds_unrounded_product(&self) -> bool {
         fn product(t: &Term) -> bool {
             match t {
@@ -369,7 +396,7 @@ impl Term {
         }
         let mut found = false;
         self.visit(&mut |t| {
-            if let Term::Binary {
+            if let Self::Binary {
                 op: BinaryOp::Add | BinaryOp::Sub,
                 lhs,
                 rhs,
@@ -384,14 +411,15 @@ impl Term {
     /// Calls `f` for every read, in evaluation order.
     pub fn for_each_read(&self, f: &mut dyn FnMut(ValueId, &[Affine])) {
         self.visit(&mut |t| {
-            if let Term::Read { value, index } = t {
+            if let Self::Read { value, index } = t {
                 f(*value, index);
             }
         });
     }
 
     /// Structural equality up to consistent renaming of reduction binders.
-    pub fn alpha_eq(&self, other: &Term) -> bool {
+    #[must_use]
+    pub fn alpha_eq(&self, other: &Self) -> bool {
         alpha_eq(self, other, &mut Vec::new())
     }
 
@@ -401,6 +429,7 @@ impl Term {
     /// definition it belongs to. Loads, literals and parameters are not reported: they
     /// are cheaper to repeat than to hoist. A reported term's own subterms may be
     /// invariant with respect to more indices; call again on it with its `free` set.
+    #[must_use]
     pub fn invariants(&self, domain: &[IndexVar]) -> Vec<Invariant<'_>> {
         let mut out = Vec::new();
         let mut bound = domain.to_vec();
@@ -411,7 +440,7 @@ impl Term {
     fn collect_invariants<'a>(&'a self, bound: &mut Vec<IndexVar>, out: &mut Vec<Invariant<'a>>) {
         let trivial = matches!(
             self,
-            Term::Lit(_) | Term::Scalar(_) | Term::IndexValue(_) | Term::Read { .. }
+            Self::Lit(_) | Self::Scalar(_) | Self::IndexValue(_) | Self::Read { .. }
         );
         let free = self.free_indices();
         if !trivial && bound.iter().any(|v| !free.contains(v)) {
@@ -419,7 +448,7 @@ impl Term {
             return;
         }
         match self {
-            Term::Reduce { index, body, .. } => {
+            Self::Reduce { index, body, .. } => {
                 bound.push(*index);
                 body.collect_invariants(bound, out);
                 bound.pop();
@@ -428,60 +457,60 @@ impl Term {
         }
     }
 
-    pub(crate) fn for_each_child<'a>(&'a self, f: &mut dyn FnMut(&'a Term)) {
+    pub(crate) fn for_each_child<'a>(&'a self, f: &mut dyn FnMut(&'a Self)) {
         match self {
-            Term::Lit(_) | Term::Scalar(_) | Term::IndexValue(_) | Term::Read { .. } => {}
-            Term::Unary { arg, .. } => f(arg),
-            Term::Binary { lhs, rhs, .. } => {
+            Self::Lit(_) | Self::Scalar(_) | Self::IndexValue(_) | Self::Read { .. } => {}
+            Self::Unary { arg, .. } => f(arg),
+            Self::Binary { lhs, rhs, .. } => {
                 f(lhs);
                 f(rhs);
             }
-            Term::Select { then, otherwise, .. } => {
+            Self::Select { then, otherwise, .. } => {
                 f(then);
                 f(otherwise);
             }
-            Term::Reduce { body, .. } => f(body),
+            Self::Reduce { body, .. } => f(body),
         }
     }
 
-    fn visit<'a>(&'a self, f: &mut dyn FnMut(&'a Term)) {
+    fn visit<'a>(&'a self, f: &mut dyn FnMut(&'a Self)) {
         f(self);
         self.for_each_child(&mut |c| c.visit(f));
     }
 
     /// Rebuilds every child with `f`, keeping this node.
-    pub(crate) fn map_children(self, f: &mut dyn FnMut(Term) -> Term) -> Term {
+    pub(crate) fn map_children(self, f: &mut dyn FnMut(Self) -> Self) -> Self {
         match self {
-            leaf @ (Term::Lit(_) | Term::Scalar(_) | Term::IndexValue(_) | Term::Read { .. }) => leaf,
-            Term::Unary { op, arg } => Term::Unary {
+            leaf @ (Self::Lit(_) | Self::Scalar(_) | Self::IndexValue(_) | Self::Read { .. }) => leaf,
+            Self::Unary { op, arg } => Self::Unary {
                 op,
                 arg: Box::new(f(*arg)),
             },
-            Term::Binary { op, lhs, rhs } => Term::Binary {
+            Self::Binary { op, lhs, rhs } => Self::Binary {
                 op,
                 lhs: Box::new(f(*lhs)),
                 rhs: Box::new(f(*rhs)),
             },
-            Term::Select {
+            Self::Select {
                 lhs,
                 cmp,
                 rhs,
                 then,
                 otherwise,
-            } => Term::Select {
+            } => Self::Select {
                 lhs,
                 cmp,
                 rhs,
                 then: Box::new(f(*then)),
                 otherwise: Box::new(f(*otherwise)),
             },
-            Term::Reduce {
+            Self::Reduce {
                 op,
                 index,
                 extent,
                 order,
                 body,
-            } => Term::Reduce {
+            } => Self::Reduce {
                 op,
                 index,
                 extent,
@@ -492,9 +521,9 @@ impl Term {
     }
 
     /// Replaces every read, innermost first, with `f(value, index)`.
-    pub(crate) fn map_reads(self, f: &mut dyn FnMut(ValueId, Vec<Affine>) -> Term) -> Term {
+    pub(crate) fn map_reads(self, f: &mut dyn FnMut(ValueId, Vec<Affine>) -> Self) -> Self {
         match self.map_children(&mut |c| c.map_reads(&mut *f)) {
-            Term::Read { value, index } => f(value, index),
+            Self::Read { value, index } => f(value, index),
             other => other,
         }
     }
@@ -505,26 +534,26 @@ impl Term {
         sym: &dyn Fn(Sym) -> Sym,
         scalar: &dyn Fn(ScalarParam) -> ScalarParam,
         value: &dyn Fn(ValueId) -> ValueId,
-    ) -> Term {
-        let go = |t: &Term| t.rename(sym, scalar, value);
+    ) -> Self {
+        let go = |t: &Self| t.rename(sym, scalar, value);
         match self {
-            Term::Lit(_) => self.clone(),
-            Term::Scalar(s) => Term::Scalar(scalar(*s)),
-            Term::IndexValue(a) => Term::IndexValue(a.rename(sym)),
-            Term::Read { value: v, index } => Term::Read {
+            Self::Lit(_) => self.clone(),
+            Self::Scalar(s) => Self::Scalar(scalar(*s)),
+            Self::IndexValue(a) => Self::IndexValue(a.rename(sym)),
+            Self::Read { value: v, index } => Self::Read {
                 value: value(*v),
                 index: index.iter().map(|a| a.rename(sym)).collect(),
             },
-            Term::Unary { op, arg } => Term::unary(*op, go(arg)),
-            Term::Binary { op, lhs, rhs } => Term::binary(*op, go(lhs), go(rhs)),
-            Term::Select {
+            Self::Unary { op, arg } => Self::unary(*op, go(arg)),
+            Self::Binary { op, lhs, rhs } => Self::binary(*op, go(lhs), go(rhs)),
+            Self::Select {
                 lhs,
                 cmp,
                 rhs,
                 then,
                 otherwise,
-            } => Term::select(lhs.rename(sym), *cmp, rhs.rename(sym), go(then), go(otherwise)),
-            Term::Reduce {
+            } => Self::select(lhs.rename(sym), *cmp, rhs.rename(sym), go(then), go(otherwise)),
+            Self::Reduce {
                 op,
                 index,
                 extent,
@@ -534,7 +563,7 @@ impl Term {
                 let Sym::Index(index) = sym(Sym::Index(*index)) else {
                     unreachable!("an index variable renames to an index variable")
                 };
-                Term::reduce_in(*op, *order, index, *extent, go(body))
+                Self::reduce_in(*op, *order, index, *extent, go(body))
             }
         }
     }
@@ -545,40 +574,40 @@ impl Term {
         &self,
         free: &dyn Fn(IndexVar) -> Option<Affine>,
         binders: &HashMap<IndexVar, IndexVar>,
-    ) -> Term {
+    ) -> Self {
         let map = |v: IndexVar| binders.get(&v).map(|&b| Affine::from(b)).or_else(|| free(v));
         let affine = |a: &Affine| a.substitute(&map);
         match self {
-            Term::Lit(_) | Term::Scalar(_) => self.clone(),
-            Term::IndexValue(a) => Term::IndexValue(affine(a)),
-            Term::Read { value, index } => Term::Read {
+            Self::Lit(_) | Self::Scalar(_) => self.clone(),
+            Self::IndexValue(a) => Self::IndexValue(affine(a)),
+            Self::Read { value, index } => Self::Read {
                 value: *value,
                 index: index.iter().map(affine).collect(),
             },
-            Term::Unary { op, arg } => Term::unary(*op, arg.instantiate(free, binders)),
-            Term::Binary { op, lhs, rhs } => {
-                Term::binary(*op, lhs.instantiate(free, binders), rhs.instantiate(free, binders))
+            Self::Unary { op, arg } => Self::unary(*op, arg.instantiate(free, binders)),
+            Self::Binary { op, lhs, rhs } => {
+                Self::binary(*op, lhs.instantiate(free, binders), rhs.instantiate(free, binders))
             }
-            Term::Select {
+            Self::Select {
                 lhs,
                 cmp,
                 rhs,
                 then,
                 otherwise,
-            } => Term::select(
+            } => Self::select(
                 affine(lhs),
                 *cmp,
                 affine(rhs),
                 then.instantiate(free, binders),
                 otherwise.instantiate(free, binders),
             ),
-            Term::Reduce {
+            Self::Reduce {
                 op,
                 index,
                 extent,
                 order,
                 body,
-            } => Term::reduce_in(
+            } => Self::reduce_in(
                 *op,
                 *order,
                 binders.get(index).copied().unwrap_or(*index),
@@ -682,41 +711,41 @@ fn affine_alpha_eq(a: &Affine, b: &Affine, pairs: &[(IndexVar, IndexVar)]) -> bo
 }
 
 impl ops::Add for Term {
-    type Output = Term;
+    type Output = Self;
 
-    fn add(self, rhs: Term) -> Term {
-        Term::binary(BinaryOp::Add, self, rhs)
+    fn add(self, rhs: Self) -> Self {
+        Self::binary(BinaryOp::Add, self, rhs)
     }
 }
 
 impl ops::Sub for Term {
-    type Output = Term;
+    type Output = Self;
 
-    fn sub(self, rhs: Term) -> Term {
-        Term::binary(BinaryOp::Sub, self, rhs)
+    fn sub(self, rhs: Self) -> Self {
+        Self::binary(BinaryOp::Sub, self, rhs)
     }
 }
 
 impl ops::Mul for Term {
-    type Output = Term;
+    type Output = Self;
 
-    fn mul(self, rhs: Term) -> Term {
-        Term::binary(BinaryOp::Mul, self, rhs)
+    fn mul(self, rhs: Self) -> Self {
+        Self::binary(BinaryOp::Mul, self, rhs)
     }
 }
 
 impl ops::Div for Term {
-    type Output = Term;
+    type Output = Self;
 
-    fn div(self, rhs: Term) -> Term {
-        Term::binary(BinaryOp::Div, self, rhs)
+    fn div(self, rhs: Self) -> Self {
+        Self::binary(BinaryOp::Div, self, rhs)
     }
 }
 
 impl ops::Neg for Term {
-    type Output = Term;
+    type Output = Self;
 
-    fn neg(self) -> Term {
-        Term::unary(UnaryOp::Neg, self)
+    fn neg(self) -> Self {
+        Self::unary(UnaryOp::Neg, self)
     }
 }

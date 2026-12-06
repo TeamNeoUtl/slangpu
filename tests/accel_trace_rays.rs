@@ -14,7 +14,7 @@ mod imp {
     static GPU: Mutex<()> = Mutex::new(());
 
     fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
-        GPU.lock().unwrap_or_else(|e| e.into_inner())
+        GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn make_device() -> Runtime {
@@ -35,7 +35,7 @@ mod imp {
         false
     }
 
-    const TRACE_SLANG: &str = r#"
+    const TRACE_SLANG: &str = r"
 import goldy_exp;
 struct HitPayload { uint hit; }
 
@@ -57,7 +57,7 @@ void rmiss_main(inout HitPayload p) { p.hit = 0; }
 
 [goldy_closesthit]
 void rchit_main(inout HitPayload p) { p.hit = 1; }
-"#;
+";
 
     #[test]
     fn triangle_blas_tlas_trace_rays() {
@@ -129,7 +129,7 @@ void rchit_main(inout HitPayload p) { p.hit = 1; }
         assert_eq!(value, 1, "expected a closest-hit on the unit triangle");
     }
 
-    const LARGE_PAYLOAD_SLANG: &str = r#"
+    const LARGE_PAYLOAD_SLANG: &str = r"
 import goldy_exp;
 struct HitPayload { uint hit; uint a; uint b; uint c; uint d; }
 
@@ -163,7 +163,7 @@ void rchit_main(inout HitPayload p) {
     p.c = 0;
     p.d = 0;
 }
-"#;
+";
 
     #[test]
     fn triangle_trace_rays_payload_larger_than_16_bytes() {

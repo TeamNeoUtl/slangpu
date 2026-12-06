@@ -33,37 +33,37 @@ mod imp {
         request_default_device(&Instance::new().expect("Failed to create instance"))
     }
 
-    const INC_SHADER: &str = r#"
+    const INC_SHADER: &str = r"
 import goldy_exp;
 [goldy_compute][numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) {
     buf[id.x] = buf[id.x] + 1u;
 }
-"#;
+";
 
-    const READ_SHADER: &str = r#"
+    const READ_SHADER: &str = r"
 import goldy_exp;
 [goldy_compute][numthreads(1,1,1)]
 void cs_main(BufRO<uint> buf, ThreadId id) {
     let _ = buf[id.x];
 }
-"#;
+";
 
-    const OVERWRITE_SHADER: &str = r#"
+    const OVERWRITE_SHADER: &str = r"
 import goldy_exp;
 [goldy_compute][numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) {
     buf[id.x] = 42u;
 }
-"#;
+";
 
-    const COPY_SHADER: &str = r#"
+    const COPY_SHADER: &str = r"
 import goldy_exp;
 [goldy_compute][numthreads(1,1,1)]
 void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
     dst[id.x] = src[id.x];
 }
-"#;
+";
 
     fn read_u32(submission: &mut Submission, parcel: &Parcel) -> u32 {
         (submission >> parcel).take::<u32>().expect("host take")[0]
@@ -90,7 +90,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             scheme.submit().expect("submit");
         }
         let mut submission = scheme.submit().expect("final");
-        assert_eq!(read_u32(&mut submission, &*buf), STEPS + 1);
+        assert_eq!(read_u32(&mut submission, &buf), STEPS + 1);
     }
 
     fn war_write_after_read_pipelined_overwrite(device: &Runtime) {
@@ -120,11 +120,11 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             .dispatch(1, 1, 1);
         let mut submission = writer.submit().expect("write");
 
-        assert_eq!(read_u32(&mut submission, &*buf), 42);
+        assert_eq!(read_u32(&mut submission, &buf), 42);
     }
 
     /// Pipelined reader + retained writer: `cpu_waits` must retire on the submit worker
-    /// (HostWait prequel) without blocking the render thread before enqueue.
+    /// (`HostWait` prequel) without blocking the render thread before enqueue.
     fn war_retained_writer_against_pipelined_reader(device: &Runtime) {
         let ctx = submission_context(device);
         let read_shader = ShaderModule::from_slang(device, READ_SHADER).expect("shader");
@@ -152,13 +152,13 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
         // Bootstrap: writer may re-record once after the reader first appears (WAR prologue bake).
         reader.submit().expect("reader record");
         let mut first_write = writer.submit().expect("writer record");
-        assert_eq!(read_u32(&mut first_write, &*buf), 42);
+        assert_eq!(read_u32(&mut first_write, &buf), 42);
 
         const WARMUP: u64 = 4;
         for _ in 0..WARMUP {
             reader.submit().expect("reader warmup");
             let mut submission = writer.submit().expect("writer warmup");
-            assert_eq!(read_u32(&mut submission, &*buf), 42);
+            assert_eq!(read_u32(&mut submission, &buf), 42);
         }
 
         let records_after_warmup = writer.replay_stats().records;
@@ -170,7 +170,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             reader.submit().expect("reader resubmit");
             let mut submission = writer.submit().expect("writer resubmit");
             assert_eq!(
-                read_u32(&mut submission, &*buf),
+                read_u32(&mut submission, &buf),
                 42,
                 "retained writer must stay ordered after pipelined reader via cpu_waits"
             );
@@ -236,7 +236,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             upload::upload_parcel(&mut upload, &deposit, bytemuck::bytes_of(&value)).expect("upload src");
             let mut submission = reader.submit().expect("retained resubmit");
             assert_eq!(
-                read_u32(&mut submission, &*dst),
+                read_u32(&mut submission, &dst),
                 value,
                 "retained reader must observe independent upload (value={value})"
             );
@@ -267,7 +267,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             upload::upload_parcel(&mut upload_scheme, &deposit, bytemuck::bytes_of(&upload_value)).expect("upload src");
             let mut submission = worker.submit().expect("retained resubmit");
             assert_eq!(
-                read_u32(&mut submission, &*src),
+                read_u32(&mut submission, &src),
                 42,
                 "retained overwrite must win over upload (upload={upload_value})"
             );
@@ -298,7 +298,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             upload::upload_parcel(&mut upload, &deposit, bytemuck::bytes_of(&value)).expect("upload src");
             let mut submission = reader.submit().expect("cross-context resubmit");
             assert_eq!(
-                read_u32(&mut submission, &*dst),
+                read_u32(&mut submission, &dst),
                 value,
                 "cross-context retained reader must observe producer upload (value={value})"
             );
@@ -435,7 +435,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
 
         let mut submission = reader.submit().expect("reader topology re-record");
         submission.wait_until_settled().expect("wait");
-        assert_eq!(read_u32(&mut submission, &*parcel), 42);
+        assert_eq!(read_u32(&mut submission, &parcel), 42);
     }
 
     fn repeated_resubmit_of_b_never_dirties_a(device: &Runtime) {

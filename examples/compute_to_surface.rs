@@ -4,14 +4,13 @@
 //! drawable from [`SurfaceExchange::bind_destination`], then presents via
 //! [`Transaction::claim`] and [`Claim::consume`].
 //!
-//! Run with: cargo run --example compute_to_surface
+//! Run with: cargo run --example `compute_to_surface`
 
 use anyhow::Result;
 use goldy::{
     Buffer, BufferKind, DepositTarget, DepositTransaction, Instance, MemoryExchange, PresentMode,
     RequestAdapterOptions, RuntimeDescriptor, Scheme, SurfaceConfig, SurfaceExchange, Texture, Transaction,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -265,7 +264,7 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };
@@ -369,8 +368,7 @@ fn render_frame(state: &mut RenderState) -> Result<()> {
     let elapsed = state
         .capture
         .as_ref()
-        .map(CaptureDump::time)
-        .unwrap_or_else(|| state.start_time.elapsed().as_secs_f32());
+        .map_or_else(|| state.start_time.elapsed().as_secs_f32(), CaptureDump::time);
     let uniforms = Uniforms {
         width,
         height,

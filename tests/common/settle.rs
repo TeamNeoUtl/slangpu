@@ -12,14 +12,14 @@ const LIMIT: Duration = Duration::from_secs(300);
 
 /// Paces a loop of back-to-back submits: at least `min` of them, then until nothing is
 /// pending.
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub struct Frames {
     min: u32,
     done: u32,
     deadline: Instant,
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 impl Frames {
     pub fn at_least(min: u32) -> Self {
         Self {
@@ -43,7 +43,7 @@ impl Frames {
 
 /// Submit `scheme` at least `min` times, then until nothing is pending; returns how many
 /// submits that took.
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn settle(scheme: &mut Scheme, min: u32) -> u32 {
     let mut frames = Frames::at_least(min);
     while frames.next(scheme.compiles_pending()).is_some() {

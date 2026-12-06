@@ -33,6 +33,7 @@ pub const TENSOR_LAUNCH_WORDS: usize = 13;
 pub const TENSOR_FACTS: [&str; 11] = ["rank", "numel", "d0", "d1", "d2", "d3", "s0", "s1", "s2", "s3", "flags"];
 
 /// Upper-case stem of every specialization macro scoped to the `[goldy_compute]` function `entry`.
+#[must_use]
 pub fn specialization_macro_stem(entry: &str) -> String {
     entry
         .chars()
@@ -50,6 +51,7 @@ pub fn specialization_macro_stem(entry: &str) -> String {
 ///
 /// It defaults to the metadata parcel. A virtual-main wrapper that carries launch words
 /// defines it first, for slots below [`TENSOR_LAUNCH_WORDS`].
+#[must_use]
 pub fn tensor_offset_macro(slot: u32) -> String {
     format!("_GOLDY_TENSOR_OFF{slot}")
 }
@@ -57,6 +59,7 @@ pub fn tensor_offset_macro(slot: u32) -> String {
 /// Macro that supplies layout field [`TENSOR_FACTS`]`[fact]` of tensor slot `slot` in `entry`.
 ///
 /// It defaults to the metadata parcel. Defining it to a wire-word literal bakes the field.
+#[must_use]
 pub fn tensor_fact_macro(entry: &str, slot: u32, fact: usize) -> String {
     format!(
         "_GOLDY_SPEC_{}_T{slot}_{}",
@@ -80,7 +83,8 @@ impl BuiltinMask {
         workgroup_id: false,
     };
 
-    pub fn is_empty(self) -> bool {
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
         !self.global_id && !self.local_id && !self.workgroup_id
     }
 }
@@ -95,7 +99,8 @@ pub enum ScalarType {
 }
 
 impl ScalarType {
-    pub fn slang_name(self) -> &'static str {
+    #[must_use]
+    pub const fn slang_name(self) -> &'static str {
         match self {
             Self::U32 => "uint",
             Self::I32 => "int",
@@ -104,7 +109,8 @@ impl ScalarType {
         }
     }
 
-    pub fn rust_name(self) -> &'static str {
+    #[must_use]
+    pub const fn rust_name(self) -> &'static str {
         match self {
             Self::U32 => "u32",
             Self::I32 => "i32",
@@ -114,7 +120,8 @@ impl ScalarType {
     }
 
     /// Number of `u32` push words occupied (MVP: always 1).
-    pub fn word_count(self) -> u32 {
+    #[must_use]
+    pub const fn word_count(self) -> u32 {
         1
     }
 }
@@ -129,7 +136,8 @@ pub enum ElementType {
 }
 
 impl ElementType {
-    pub fn slang_name(self) -> &'static str {
+    #[must_use]
+    pub const fn slang_name(self) -> &'static str {
         match self {
             Self::U32 => "uint",
             Self::I32 => "int",
@@ -138,7 +146,8 @@ impl ElementType {
         }
     }
 
-    pub fn rust_name(self) -> &'static str {
+    #[must_use]
+    pub const fn rust_name(self) -> &'static str {
         match self {
             Self::U32 => "u32",
             Self::I32 => "i32",
@@ -147,7 +156,8 @@ impl ElementType {
         }
     }
 
-    pub fn stride_bytes(self) -> u32 {
+    #[must_use]
+    pub const fn stride_bytes(self) -> u32 {
         4
     }
 }
@@ -170,11 +180,13 @@ pub enum ParamCategory {
 }
 
 impl ParamCategory {
-    pub fn is_resource(self) -> bool {
+    #[must_use]
+    pub const fn is_resource(self) -> bool {
         !matches!(self, Self::Scalar)
     }
 
     /// Slang resource type string for this category (without element).
+    #[must_use]
     pub fn slang_resource_wrapper(self, element_slang: &str) -> String {
         match self {
             Self::BufferRead => format!("BufRO<{element_slang}>"),
@@ -195,7 +207,8 @@ pub enum AccessKind {
 }
 
 impl AccessKind {
-    pub fn for_category(category: ParamCategory) -> Option<Self> {
+    #[must_use]
+    pub const fn for_category(category: ParamCategory) -> Option<Self> {
         match category {
             ParamCategory::BufferRead | ParamCategory::Uniform => Some(Self::Read),
             ParamCategory::BufferWrite | ParamCategory::StorageImage => Some(Self::Write),
@@ -239,7 +252,8 @@ pub struct TensorShapeSpec {
 }
 
 impl TensorShapeSpec {
-    pub fn rank(&self) -> usize {
+    #[must_use]
+    pub const fn rank(&self) -> usize {
         self.dims.len()
     }
 
@@ -313,7 +327,10 @@ impl fmt::Display for TensorShapeSpec {
 }
 
 fn format_extents(dims: &[u32]) -> String {
-    dims.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(", ")
+    dims.iter()
+        .map(std::string::ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// First binding of a symbolic contract dimension within one `record` call.
@@ -425,6 +442,7 @@ impl KernelParam {
         p
     }
 
+    #[must_use]
     pub fn tensor_meta() -> Self {
         Self {
             name: TENSOR_META_PARAM.to_string(),
@@ -451,6 +469,7 @@ impl KernelParam {
         }
     }
 
+    #[must_use]
     pub fn slang_param_type(&self) -> String {
         match self.category {
             ParamCategory::Scalar => self.slang_type.clone(),
@@ -486,6 +505,7 @@ impl KernelId {
     ///
     /// Use when a compile option changes observable program behavior and therefore
     /// makes its pipelines or specialized variants non-interchangeable.
+    #[must_use]
     pub fn variant(self, tag: u32) -> Self {
         StableHasher::new().u64(self.0).u32(tag).finish()
     }
@@ -499,10 +519,10 @@ impl fmt::Display for KernelId {
 
 /// FNV-1a over length-prefixed fields.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct StableHasher(u64);
+pub struct StableHasher(u64);
 
 impl StableHasher {
-    pub(crate) fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self(0xcbf2_9ce4_8422_2325)
     }
 
@@ -526,7 +546,7 @@ impl StableHasher {
         self
     }
 
-    pub(crate) fn finish(&self) -> KernelId {
+    pub(crate) const fn finish(&self) -> KernelId {
         KernelId(self.0)
     }
 }
@@ -570,6 +590,7 @@ impl KernelDef {
     }
 
     /// Content identity of this kernel's program: its ABI version and canonical source.
+    #[must_use]
     pub fn id(&self) -> KernelId {
         StableHasher::new()
             .u32(self.abi_version)

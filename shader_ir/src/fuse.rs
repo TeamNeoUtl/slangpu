@@ -380,6 +380,7 @@ impl FusedDefinition {
     ///
     /// Every other field is derived from these, so definitions with one id lower to the
     /// same program up to source-location comments.
+    #[must_use]
     pub fn id(&self) -> KernelId {
         let mut h = StableHasher::new();
         h.u32(KERNEL_ABI_VERSION).u32(FUSION_ABI_VERSION);
@@ -405,6 +406,7 @@ impl FusedDefinition {
     /// The first stage that reads a non-integer element an earlier stage writes, or
     /// `None`. In one kernel a compiler that contracts across statements may fuse the
     /// writer's arithmetic into the reader's, which separate kernels keep apart.
+    #[must_use]
     pub fn carried_float(&self) -> Option<usize> {
         let integral = |t: &str| ["uint", "int", "bool"].iter().any(|p| t.starts_with(p));
         let uses: Vec<Vec<Use>> = self.stages.iter().map(|s| formal_uses(&s.definition)).collect();
@@ -426,6 +428,7 @@ impl FusedDefinition {
 
     /// The same composition with no value forwarding: every constituent load and store
     /// reaches its parcel.
+    #[must_use]
     pub fn conservative(mut self) -> Self {
         self.forwarded.clear();
         self.elided.clear();
@@ -439,6 +442,7 @@ impl FusedDefinition {
     /// dispatch starts and unobserved after it ends (a scheme-local temporary used by no
     /// other dispatch). A parameter stays bound unless it is forwarded and every stage
     /// reaches it only through element accesses (no `len()`, `dim()` or `rank()`).
+    #[must_use]
     pub fn elide(mut self, params: &[usize]) -> Self {
         let uses: Vec<Vec<Use>> = self.stages.iter().map(|s| formal_uses(&s.definition)).collect();
         let element_only = |j: usize| {
@@ -459,6 +463,7 @@ impl FusedDefinition {
     }
 
     /// Origin of every fused scalar, indexed by fused scalar slot.
+    #[must_use]
     pub fn scalar_origins(&self) -> Vec<ScalarOrigin> {
         self.params
             .iter()
@@ -483,6 +488,7 @@ impl FusedDefinition {
     }
 
     /// Fused scalar slot that scalar `formal` of stage `stage` binds.
+    #[must_use]
     pub fn scalar_slot(&self, stage: usize, formal: &str) -> Option<usize> {
         self.scalar_origins()
             .iter()
@@ -492,6 +498,7 @@ impl FusedDefinition {
     /// Lower to one canonical `[goldy_compute]` source unit.
     ///
     /// The returned [`KernelDef`] carries no retained definition.
+    #[must_use]
     pub fn lower(&self) -> KernelDef {
         let mut body = LoweredBody::default();
         for &j in &self.forwarded {
@@ -594,11 +601,7 @@ impl FusedDefinition {
                 .collect(),
             builtins: self.builtins,
             type_decls: self.type_decls.clone(),
-            source_map: self
-                .stages
-                .first()
-                .map(|s| s.definition.source_map.clone())
-                .unwrap_or_default(),
+            source_map: self.stages.first().map_or_default(|s| s.definition.source_map.clone()),
         };
         assemble_virtual_entry(&sig, &body)
     }
@@ -746,11 +749,11 @@ enum Index {
 }
 
 impl Index {
-    fn join(self, other: Index) -> Index {
+    const fn join(self, other: Self) -> Self {
         match (self, other) {
-            (Index::None, x) | (x, Index::None) => x,
-            (Index::Own(a), Index::Own(b)) if a == b => Index::Own(a),
-            _ => Index::Other,
+            (Self::None, x) | (x, Self::None) => x,
+            (Self::Own(a), Self::Own(b)) if a == b => Self::Own(a),
+            _ => Self::Other,
         }
     }
 }

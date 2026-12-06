@@ -32,9 +32,10 @@ pub enum Law {
 }
 
 impl Law {
-    pub fn exactness(self) -> Exactness {
+    #[must_use]
+    pub const fn exactness(self) -> Exactness {
         match self {
-            Law::HoistSelect => Exactness::Exact,
+            Self::HoistSelect => Exactness::Exact,
         }
     }
 }
@@ -48,7 +49,7 @@ pub enum RewriteError {
 impl fmt::Display for RewriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RewriteError::NotDefined { value } => write!(f, "value {} has no definition", value.0),
+            Self::NotDefined { value } => write!(f, "value {} has no definition", value.0),
         }
     }
 }

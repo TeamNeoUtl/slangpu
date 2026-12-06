@@ -1,8 +1,8 @@
 //! Multi-window example - three simultaneous effects in separate windows.
 //!
-//! Each window runs its own demo with an independent SurfaceExchange + Scheme.
+//! Each window runs its own demo with an independent `SurfaceExchange` + Scheme.
 //!
-//! Run with: cargo run --example multi_window
+//! Run with: cargo run --example `multi_window`
 
 use goldy::{
     shaders, Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease,
@@ -12,7 +12,6 @@ use goldy::{
 };
 mod common;
 use common::CaptureDump;
-use std::ops::Shr;
 
 const PLASMA_VERTEX_TIME: &str = r#"
 struct VertexInput {
@@ -143,7 +142,7 @@ impl QuadVertex {
     }
 }
 
-fn create_quad(time: f32) -> [QuadVertex; 6] {
+const fn create_quad(time: f32) -> [QuadVertex; 6] {
     [
         QuadVertex {
             position: [-1.0, -1.0],
@@ -186,19 +185,19 @@ enum EffectType {
 }
 
 impl EffectType {
-    fn title(&self) -> &'static str {
+    const fn title(&self) -> &'static str {
         match self {
-            EffectType::Plasma => "Plasma [Space=pause, Click=reset]",
-            EffectType::Tunnel => "Tunnel [Space=reverse, Click=reset]",
-            EffectType::Starfield => "Starfield [Space=warp, Click=reset]",
+            Self::Plasma => "Plasma [Space=pause, Click=reset]",
+            Self::Tunnel => "Tunnel [Space=reverse, Click=reset]",
+            Self::Starfield => "Starfield [Space=warp, Click=reset]",
         }
     }
 
-    fn shader_source(&self) -> &'static str {
+    const fn shader_source(&self) -> &'static str {
         match self {
-            EffectType::Plasma => PLASMA_VERTEX_TIME,
-            EffectType::Tunnel => TUNNEL_VERTEX_TIME,
-            EffectType::Starfield => shaders::STARFIELD,
+            Self::Plasma => PLASMA_VERTEX_TIME,
+            Self::Tunnel => TUNNEL_VERTEX_TIME,
+            Self::Starfield => shaders::STARFIELD,
         }
     }
 }
@@ -366,7 +365,7 @@ impl WindowState {
     ) -> anyhow::Result<Self> {
         let capture = CaptureDump::memory(width, height);
         let format = CaptureDump::format();
-        let readback = common::capture_readback(&device, width, height)?;
+        let readback = common::capture_readback(device, width, height)?;
         let shader = ShaderModule::from_slang(device, effect_type.shader_source())?;
         let pipeline = Self::create_pipeline(device, &shader, format)?;
 
@@ -413,7 +412,10 @@ impl WindowState {
         if self.paused {
             self.paused_at
         } else {
-            self.paused_at + self.start_time.elapsed().as_secs_f32() * self.time_multiplier
+            self.start_time
+                .elapsed()
+                .as_secs_f32()
+                .mul_add(self.time_multiplier, self.paused_at)
         }
     }
 
@@ -669,7 +671,7 @@ impl Drop for App {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };

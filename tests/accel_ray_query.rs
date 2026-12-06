@@ -13,7 +13,7 @@ mod imp {
     static GPU: Mutex<()> = Mutex::new(());
 
     fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
-        GPU.lock().unwrap_or_else(|e| e.into_inner())
+        GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn make_device() -> Runtime {
@@ -25,7 +25,7 @@ mod imp {
             .expect("device")
     }
 
-    const TRACE_SLANG: &str = r#"
+    const TRACE_SLANG: &str = r"
 import goldy_exp;
 
 [goldy_compute]
@@ -44,7 +44,7 @@ void cs_main(Accel scene, Scattered<uint> hits, ThreadId id)
     uint hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1 : 0;
     hits[id.x] = hit;
 }
-"#;
+";
 
     #[test]
     fn triangle_blas_tlas_ray_query() {
@@ -209,7 +209,7 @@ void cs_main(Accel scene, Scattered<uint> hits, ThreadId id)
 
         let blas = AccelerationStructure::blas_triangles(&device, 2, 6, 12).expect("BLAS");
         let tlas = AccelerationStructure::tlas(&device, 1).expect("TLAS");
-        const SLANG: &str = r#"
+        const SLANG: &str = r"
 import goldy_exp;
 [goldy_compute]
 [numthreads(2, 1, 1)]
@@ -246,7 +246,7 @@ void cs_main(Accel scene, BufRO<float> verts, BufRO<uint> indices, Scattered<uin
     outp[id.x * 2 + 0] = prim;
     outp[id.x * 2 + 1] = err < 0.05 ? 1 : 0;
 }
-"#;
+";
         let shader = ShaderModule::from_slang(&device, SLANG).expect("compile");
         let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
 

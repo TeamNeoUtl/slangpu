@@ -119,13 +119,15 @@ pub enum FpContraction {
 /// ([`Term::adds_unrounded_product`]). Without it, the region is one kernel's
 /// arithmetic as written, so any product added across operations is too. Under
 /// [`FpContraction::Anywhere`] every output is.
+#[must_use]
 pub fn contracted_output(region: &Region, contraction: FpContraction, rounded: bool) -> Option<String> {
     if contraction == FpContraction::Never {
         return None;
     }
-    let prepared = match rounded {
-        true => Prepared::rounded(region),
-        false => Prepared::new(region),
+    let prepared = if rounded {
+        Prepared::rounded(region)
+    } else {
+        Prepared::new(region)
     }
     .ok()?;
     prepared.contracted(contraction)
@@ -250,29 +252,29 @@ pub enum LowerError {
 impl fmt::Display for LowerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LowerError::Invalid(e) => e.fmt(f),
-            LowerError::NoOutputs => f.write_str("the region has no outputs"),
-            LowerError::Grid { elements } => write!(f, "{elements} elements do not fit one grid"),
-            LowerError::NotInjective { output } => write!(f, "`{output}` stores two elements in one location"),
-            LowerError::OutputOverlap { output, other } => write!(f, "`{output}` and `{other}` can write one location"),
-            LowerError::Race { input, output } => {
+            Self::Invalid(e) => e.fmt(f),
+            Self::NoOutputs => f.write_str("the region has no outputs"),
+            Self::Grid { elements } => write!(f, "{elements} elements do not fit one grid"),
+            Self::NotInjective { output } => write!(f, "`{output}` stores two elements in one location"),
+            Self::OutputOverlap { output, other } => write!(f, "`{output}` and `{other}` can write one location"),
+            Self::Race { input, output } => {
                 write!(f, "`{input}` reads what another thread's `{output}` writes")
             }
-            LowerError::Order { output } => write!(f, "a reduction order in `{output}` cannot be realized"),
-            LowerError::IndexRange => f.write_str("an index expression can leave the 32-bit range"),
-            LowerError::IndexSource { param } => {
+            Self::Order { output } => write!(f, "a reduction order in `{output}` cannot be realized"),
+            Self::IndexRange => f.write_str("an index expression can leave the 32-bit range"),
+            Self::IndexSource { param } => {
                 write!(f, "the source of index parameter `{param}` is also data or written")
             }
-            LowerError::GatheredRead { param } => {
+            Self::GatheredRead { param } => {
                 write!(
                     f,
                     "a read needs another element of index parameter `{param}` than its thread loads"
                 )
             }
-            LowerError::Contraction { output } => {
+            Self::Contraction { output } => {
                 write!(f, "the device may contract `{output}` unlike the recorded kernels")
             }
-            LowerError::Encoding { value } => {
+            Self::Encoding { value } => {
                 write!(f, "`{value}` is stored to a parcel another access reads as halves")
             }
         }
@@ -341,9 +343,10 @@ fn lower_on_with_rounding(
             Schedule::Lanes {
                 lanes,
                 elements,
-                exchange: match target.subgroup.is_some_and(whole) {
-                    true => Exchange::Subgroup,
-                    false => Exchange::Workgroup,
+                exchange: if target.subgroup.is_some_and(whole) {
+                    Exchange::Subgroup
+                } else {
+                    Exchange::Workgroup
                 },
             }
         }
@@ -415,7 +418,7 @@ fn top_reductions(term: &Term) -> Vec<&Term> {
     out
 }
 
-fn is_lane_ordered(r: &&Term) -> bool {
+const fn is_lane_ordered(r: &&Term) -> bool {
     matches!(
         r,
         Term::Reduce {
@@ -601,7 +604,7 @@ impl Prepared {
     }
 
     /// The only part, when the region has one domain.
-    pub(super) fn single(&self) -> Option<&Part> {
+    pub(super) const fn single(&self) -> Option<&Part> {
         match self.parts.as_slice() {
             [part] => Some(part),
             _ => None,
@@ -784,9 +787,10 @@ impl Prepared {
             }
             let storage = value.storage.as_ref().expect("validated");
             let written = value.role == Role::Output;
-            let ty = match words.contains(&storage.parcel) {
-                false => ElementType::F32,
-                true => ElementType::U32,
+            let ty = if words.contains(&storage.parcel) {
+                ElementType::U32
+            } else {
+                ElementType::F32
             };
             if (written && ty == ElementType::U32) || !note(storage.parcel, written, ty) {
                 return Err(LowerError::Encoding {
@@ -1354,9 +1358,10 @@ impl Prepared {
                 return Err(LowerError::Grid { elements });
             }
             let mut work = Vec::new();
-            let (group, local) = match single {
-                true => (cast(field(BuiltinFn::WorkgroupId), "int"), None),
-                false => (bin(BinOp::Sub, var("group"), int(groups as i64)?), Some(var("local"))),
+            let (group, local) = if single {
+                (cast(field(BuiltinFn::WorkgroupId), "int"), None)
+            } else {
+                (bin(BinOp::Sub, var("group"), int(groups as i64)?), Some(var("local")))
             };
             match lanes {
                 None if single => work.push(let_int("t", cast(field(BuiltinFn::GlobalId), "int"))),
@@ -1372,13 +1377,13 @@ impl Prepared {
                     if local.is_none() {
                         work.push(let_int("local", cast(field(BuiltinFn::LocalId), "int")));
                     }
-                    work.push(let_int("lane", bin(BinOp::Rem, var("local"), int(lanes as i64)?)));
+                    work.push(let_int("lane", bin(BinOp::Rem, var("local"), int(i64::from(lanes))?)));
                     work.push(let_int(
                         "t",
                         bin(
                             BinOp::Add,
-                            bin(BinOp::Mul, group, int(row_elems as i64)?),
-                            bin(BinOp::Div, var("local"), int(lanes as i64)?),
+                            bin(BinOp::Mul, group, int(i64::from(row_elems))?),
+                            bin(BinOp::Div, var("local"), int(i64::from(lanes))?),
                         ),
                     ));
                 }
@@ -1426,7 +1431,7 @@ impl Prepared {
                 let mut part_decls = Vec::new();
                 workgroup_bytes +=
                     emit.exchange(&reduced, lanes, row_elems, exchange, &mut part_decls, &mut reductions)?;
-                let decl_dest = if !single { &mut decls } else { &mut work };
+                let decl_dest = if single { &mut work } else { &mut decls };
                 decl_dest.extend(part_decls);
                 work.extend(reductions);
             }
@@ -1446,21 +1451,20 @@ impl Prepared {
             estimate.loads = estimate.loads.max(part.loads);
             estimate.barriers = estimate.barriers.max(part.barriers);
             estimate.work += part.work;
-            match single {
-                true => body.extend(work),
-                false => {
-                    let first = int(groups as i64)?;
-                    let end = int((groups + part_groups) as i64)?;
-                    body.push(Stmt::If {
-                        cond: bin(
-                            BinOp::And,
-                            bin(BinOp::Ge, var("group"), first),
-                            bin(BinOp::Lt, var("group"), end),
-                        ),
-                        then_body: work,
-                        else_body: None,
-                    });
-                }
+            if single {
+                body.extend(work)
+            } else {
+                let first = int(groups as i64)?;
+                let end = int((groups + part_groups) as i64)?;
+                body.push(Stmt::If {
+                    cond: bin(
+                        BinOp::And,
+                        bin(BinOp::Ge, var("group"), first),
+                        bin(BinOp::Lt, var("group"), end),
+                    ),
+                    then_body: work,
+                    else_body: None,
+                });
             }
             groups += part_groups;
         }
@@ -1818,18 +1822,17 @@ impl Emit<'_> {
             out.push(let_int("local", cast(field(BuiltinFn::LocalId), "int")));
             share.local_defined = true;
         }
-        let scratch = match &self.scalar_scratch {
-            Some(name) => name.clone(),
-            None => {
-                let name = self.fresh("g");
-                decls.push(Stmt::WorkgroupArray {
-                    name: name.clone(),
-                    elem: "float".into(),
-                    len: workgroup,
-                });
-                self.scalar_scratch = Some(name.clone());
-                name
-            }
+        let scratch = if let Some(name) = &self.scalar_scratch {
+            name.clone()
+        } else {
+            let name = self.fresh("g");
+            decls.push(Stmt::WorkgroupArray {
+                name: name.clone(),
+                elem: "float".into(),
+                len: workgroup,
+            });
+            self.scalar_scratch = Some(name.clone());
+            name
         };
         let at = |index: Expr| Expr::Index {
             base: Box::new(var(&scratch)),
@@ -2539,8 +2542,8 @@ impl Term {
     /// Calls `f` for every read with the ranges of the indices bound around it.
     fn walk_reads(&self, ranges: &mut Ranges, f: &mut dyn FnMut(ValueId, &[Affine], &Ranges)) {
         match self {
-            Term::Read { value, index } => f(*value, index, ranges),
-            Term::Reduce {
+            Self::Read { value, index } => f(*value, index, ranges),
+            Self::Reduce {
                 index, extent, body, ..
             } => {
                 let old = ranges.insert(Sym::Index(*index), (0, i64::from(*extent) - 1));
@@ -2626,19 +2629,16 @@ pub(super) fn masked(sources: &[IndexSource], loaded: &[bool]) -> Vec<(IndexPara
 
 /// Whether `t` reads storage `sym` addresses.
 fn reads_through(region: &Region, t: &Term, sym: Sym) -> bool {
-    match t {
-        Term::Read { value, index } => {
-            index.iter().any(|a| a.mentions(sym))
-                || region
-                    .value(*value)
-                    .and_then(|v| v.storage.as_ref())
-                    .is_some_and(|s| s.offset.mentions(sym))
-        }
-        _ => {
-            let mut any = false;
-            t.for_each_child(&mut |c| any |= reads_through(region, c, sym));
-            any
-        }
+    if let Term::Read { value, index } = t {
+        index.iter().any(|a| a.mentions(sym))
+            || region
+                .value(*value)
+                .and_then(|v| v.storage.as_ref())
+                .is_some_and(|s| s.offset.mentions(sym))
+    } else {
+        let mut any = false;
+        t.for_each_child(&mut |c| any |= reads_through(region, c, sym));
+        any
     }
 }
 
@@ -2667,7 +2667,7 @@ pub(super) fn bin(op: BinOp, left: Expr, right: Expr) -> Expr {
     }
 }
 
-pub(super) fn call(func: BuiltinFn, args: Vec<Expr>) -> Expr {
+pub(super) const fn call(func: BuiltinFn, args: Vec<Expr>) -> Expr {
     Expr::Call { func, args }
 }
 
@@ -2707,7 +2707,7 @@ fn combine(op: ReduceOp, acc: Expr, x: Expr) -> Expr {
     }
 }
 
-pub(super) fn barrier() -> Stmt {
+pub(super) const fn barrier() -> Stmt {
     Stmt::Expr(call(BuiltinFn::WorkgroupBarrier, Vec::new()))
 }
 

@@ -44,21 +44,21 @@ fn all_graph_syncs_some(device: &Runtime) -> bool {
     mock_all_graph_syncs_some(device)
 }
 
-const WRITE_SHADER: &str = r#"
+const WRITE_SHADER: &str = r"
 import goldy_exp;
 [goldy_compute][numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) {
     buf[id.x] = 42u;
 }
-"#;
+";
 
-const READ_SHADER: &str = r#"
+const READ_SHADER: &str = r"
 import goldy_exp;
 [goldy_compute][numthreads(1,1,1)]
 void cs_main(BufRO<uint> buf, ThreadId id) {
     let _ = buf[id.x];
 }
-"#;
+";
 
 fn write_scheme(ctx: &Context, parcel: &Parcel, pipeline: &ComputePipeline) -> Scheme {
     let mut s = Scheme::new(ctx);
@@ -136,7 +136,7 @@ fn upload_then_consumer_emits_raw_barrier() {
     let mut consumer = read_scheme(&ctx, &parcel, &read_pipe);
     consumer.submit().expect("consumer");
     assert_eq!(barrier_buffer_count(&device), 1);
-    assert!(recorded_waits(&device).last().is_some_and(|w| w.is_empty()));
+    assert!(recorded_waits(&device).last().is_some_and(std::vec::Vec::is_empty));
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn rar_and_no_alias_emit_zero_sync() {
 
     clear_mock(&device);
     read_p.submit().expect("rar resubmit");
-    assert!(recorded_waits(&device).iter().all(|w| w.is_empty()));
+    assert!(recorded_waits(&device).iter().all(std::vec::Vec::is_empty));
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn same_context_raw_emits_barrier_not_wait() {
     let mut consumer = read_scheme(&ctx, &parcel, &read_pipe);
     consumer.submit().expect("same ctx");
     assert_eq!(barrier_buffer_count(&device), 1);
-    assert!(recorded_waits(&device).iter().all(|w| w.is_empty()));
+    assert!(recorded_waits(&device).iter().all(std::vec::Vec::is_empty));
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn war_same_context_emits_prologue_on_write_after_read() {
         "WAR: same-context scheduled write-after-read uses a baked prologue barrier"
     );
     assert!(
-        recorded_waits(&device).iter().all(|w| w.is_empty()),
+        recorded_waits(&device).iter().all(std::vec::Vec::is_empty),
         "WAR: same-context scheduled read must not live-wait on the submitting context's own queue"
     );
 }

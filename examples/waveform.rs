@@ -10,7 +10,6 @@ use goldy::{
     RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat,
     Transaction, Vertex2D,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -27,7 +26,7 @@ const NUM_SAMPLES: usize = 200;
 const NUM_CHANNELS: usize = 4;
 
 fn generate_waveform(time: f32, channel: usize) -> Vec<f32> {
-    let freq = 1.0 + channel as f32 * 0.5;
+    let freq = (channel as f32).mul_add(0.5, 1.0);
     let phase = channel as f32 * 0.7;
 
     (0..NUM_SAMPLES)
@@ -35,13 +34,13 @@ fn generate_waveform(time: f32, channel: usize) -> Vec<f32> {
             let x = i as f32 / NUM_SAMPLES as f32 * 6.0;
             let mut y = 0.0;
 
-            y += (x * freq + time * 2.0 + phase).sin() * 0.3;
-            y += (x * freq * 2.3 + time * 1.7 + phase).sin() * 0.2;
-            y += (x * freq * 3.7 + time * 0.9 + phase).cos() * 0.15;
-            y += (x * freq * 5.1 + time * 2.3 + phase).sin() * 0.1;
+            y = (time.mul_add(2.0, x * freq) + phase).sin().mul_add(0.3, y);
+            y = (time.mul_add(1.7, x * freq * 2.3) + phase).sin().mul_add(0.2, y);
+            y = (time.mul_add(0.9, x * freq * 3.7) + phase).cos().mul_add(0.15, y);
+            y = (time.mul_add(2.3, x * freq * 5.1) + phase).sin().mul_add(0.1, y);
 
-            let noise = ((i as f32 * 1234.5 + time * 100.0).sin() * 43_758.547_f32).fract() - 0.5;
-            y += noise * 0.05;
+            let noise = (time.mul_add(100.0, i as f32 * 1234.5).sin() * 43_758.547_f32).fract() - 0.5;
+            y = noise.mul_add(0.05, y);
 
             y.clamp(-1.0, 1.0)
         })
@@ -54,8 +53,8 @@ fn waveform_to_vertices(samples: &[f32], y_offset: f32, color: Color) -> Vec<Ver
         .iter()
         .enumerate()
         .map(|(i, &sample)| {
-            let x = (i as f32 / (NUM_SAMPLES - 1) as f32) * 1.9 - 0.95;
-            let y = y_offset + sample * scale_y;
+            let x = (i as f32 / (NUM_SAMPLES - 1) as f32).mul_add(1.9, -0.95);
+            let y = f32::mul_add(sample, scale_y, y_offset);
             Vertex2D::new(x, y, color)
         })
         .collect()
@@ -250,8 +249,7 @@ impl App {
         let time = self
             .capture
             .as_ref()
-            .map(CaptureDump::time)
-            .unwrap_or_else(|| self.start_time.elapsed().as_secs_f32());
+            .map_or_else(|| self.start_time.elapsed().as_secs_f32(), CaptureDump::time);
 
         let colors = [
             Color {
@@ -346,7 +344,7 @@ impl Drop for App {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };

@@ -20,7 +20,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes};
 
 /// Window attributes for examples that reveal only after the first frame is ready.
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn hidden_window(title: impl Into<String>, width: u32, height: u32) -> WindowAttributes {
     Window::default_attributes()
         .with_title(title.into())
@@ -34,13 +34,13 @@ pub fn reveal_window(window: &Window) {
 }
 
 /// Rolling frame timestamps for windowed FPS (e.g. last 5s at exit).
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub struct FpsWindow {
     window: Duration,
     frames: Vec<Instant>,
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 impl FpsWindow {
     pub fn new(window_secs: f64) -> Self {
         Self {
@@ -78,7 +78,7 @@ impl FpsWindow {
 }
 
 /// Build or rebuild a render pipeline for a colour-target format.
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn render_pipeline(
     device: &Runtime,
     shader: &ShaderModule,
@@ -97,7 +97,7 @@ pub fn render_pipeline(
 }
 
 /// Build or rebuild a render pipeline using the surface's current format.
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn render_pipeline_for_surface(
     device: &Runtime,
     shader: &ShaderModule,
@@ -143,7 +143,7 @@ pub struct CaptureDump {
     height: u32,
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 impl CaptureDump {
     fn capture_size() -> (u32, u32, u32, f32) {
         (
@@ -192,19 +192,19 @@ impl CaptureDump {
         }
     }
 
-    pub fn width(&self) -> u32 {
+    pub const fn width(&self) -> u32 {
         self.width
     }
 
-    pub fn height(&self) -> u32 {
+    pub const fn height(&self) -> u32 {
         self.height
     }
 
-    pub fn size(&self) -> (u32, u32) {
+    pub const fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
-    pub fn format() -> TextureFormat {
+    pub const fn format() -> TextureFormat {
         TextureFormat::Rgba8Unorm
     }
 
@@ -217,7 +217,7 @@ impl CaptureDump {
         1.0 / self.fps
     }
 
-    pub fn finished(&self) -> bool {
+    pub const fn finished(&self) -> bool {
         self.written >= self.frames
     }
 
@@ -252,13 +252,13 @@ impl CaptureDump {
         Ok(())
     }
 
-    pub fn take_rgba(&mut self) -> Option<Vec<u8>> {
+    pub const fn take_rgba(&mut self) -> Option<Vec<u8>> {
         self.last.take()
     }
 }
 
 /// Retained RGBA8 texture for `copy_to_texture` plus a host claim on the capture path.
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn capture_readback(device: &Runtime, width: u32, height: u32) -> anyhow::Result<Texture> {
     device.acquire_texture(
         width,
@@ -271,7 +271,7 @@ pub fn capture_readback(device: &Runtime, width: u32, height: u32) -> anyhow::Re
 }
 
 /// Horizontal concat of equal-sized packed RGBA panels (for `multi_window` capture).
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn hstack_rgba(panels: &[&[u8]], width: u32, height: u32) -> anyhow::Result<Vec<u8>> {
     let row_bytes = width as usize * 4;
     let panel_bytes = row_bytes * height as usize;

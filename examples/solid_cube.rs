@@ -2,7 +2,7 @@
 //!
 //! Demonstrates indexed rendering with 3D transformation via retained scheme.
 //!
-//! Run with: cargo run --example solid_cube
+//! Run with: cargo run --example `solid_cube`
 
 use goldy::{
     Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, IndexFormat, Instance, Lease,
@@ -10,7 +10,6 @@ use goldy::{
     RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
     Texture, TextureFormat, Transaction, Vertex2D,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -107,12 +106,12 @@ fn generate_cube_vertices() -> Vec<Vertex3D> {
 
 fn rotate_y(p: [f32; 3], angle: f32) -> [f32; 3] {
     let (s, c) = (angle.sin(), angle.cos());
-    [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c]
+    [p[2].mul_add(s, p[0] * c), p[1], p[2].mul_add(c, -p[0] * s)]
 }
 
 fn rotate_x(p: [f32; 3], angle: f32) -> [f32; 3] {
     let (s, c) = (angle.sin(), angle.cos());
-    [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c]
+    [p[0], p[2].mul_add(-s, p[1] * c), p[2].mul_add(c, p[1] * s)]
 }
 
 fn project(p: [f32; 3], fov: f32) -> [f32; 2] {
@@ -319,8 +318,7 @@ impl App {
         let time = self
             .capture
             .as_ref()
-            .map(CaptureDump::time)
-            .unwrap_or_else(|| self.start_time.elapsed().as_secs_f32());
+            .map_or_else(|| self.start_time.elapsed().as_secs_f32(), CaptureDump::time);
 
         let rotated_3d: Vec<[f32; 3]> = self
             .cube_vertices

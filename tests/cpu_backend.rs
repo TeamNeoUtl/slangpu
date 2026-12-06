@@ -24,7 +24,7 @@ fn run_scheme_double_u32(validation: Validation) {
         .acquire_buffer_with_data(&input, BufferKind::Scattered)
         .expect("buffer");
 
-    let src = r#"
+    let src = r"
         import goldy_exp;
         [goldy_compute]
         [numthreads(64, 1, 1)]
@@ -33,7 +33,7 @@ fn run_scheme_double_u32(validation: Validation) {
                 data[id.x] = data[id.x] * 2u;
             }
         }
-    "#;
+    ";
     let shader = ShaderModule::from_slang(&device, src).expect("compile");
     let pipeline = goldy::ComputePipeline::new(&device, &shader).expect("pipeline");
     let mut scheme = Scheme::new(&ctx);

@@ -48,14 +48,14 @@ mod imp {
     /// bindless buffer destroy queued, this assertion can observe a nonzero count
     /// even though this trial's own destroy already drained correctly.
     fn headless_deferred_buffer_destroy_drains_after_timeline_wait(device: &Runtime) {
-        const MINIMAL_SHADER: &str = r#"
+        const MINIMAL_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> _unused, ThreadId id) {
     }
-    "#;
+    ";
 
         let ctx = submission_context(device);
         let shader = ShaderModule::from_slang(device, MINIMAL_SHADER).expect("compile");

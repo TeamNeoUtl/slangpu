@@ -39,11 +39,11 @@ pub enum ComposeError {
 impl fmt::Display for ComposeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ComposeError::Invalid(e) => e.fmt(f),
-            ComposeError::Unforwardable { input } => {
+            Self::Invalid(e) => e.fmt(f),
+            Self::Unforwardable { input } => {
                 write!(f, "`{input}` reads storage an earlier output only partly writes")
             }
-            ComposeError::OverlappingOutputs { output, other } => {
+            Self::OverlappingOutputs { output, other } => {
                 write!(f, "`{output}` writes storage `{other}` partly writes")
             }
         }
@@ -84,6 +84,7 @@ impl Storage {
     ///
     /// Holds when the strides of the axes longer than one, largest first, each exceed
     /// the span of all smaller ones.
+    #[must_use]
     pub fn injective(&self, shape: &[u32]) -> bool {
         let Some(axes) = self.long_axes(shape) else {
             return false;
@@ -153,8 +154,8 @@ impl Storage {
         Some(index)
     }
 
-    fn rename(&self, rename: &dyn Fn(Sym) -> Sym) -> Storage {
-        Storage {
+    fn rename(&self, rename: &dyn Fn(Sym) -> Sym) -> Self {
+        Self {
             parcel: self.parcel,
             offset: self.offset.rename(rename),
             strides: self.strides.clone(),
@@ -172,7 +173,7 @@ impl Region {
     /// away. An output here that an output of `next` overwrites element for element is
     /// no longer observable and becomes a temporary. Anything else that shares written
     /// storage is an error, and this region is unchanged.
-    pub fn then(&mut self, next: &Region) -> Result<Appended, ComposeError> {
+    pub fn then(&mut self, next: &Self) -> Result<Appended, ComposeError> {
         next.validate().map_err(ComposeError::Invalid)?;
         let mut out = self.clone();
         let vars = out.index_names.len() as u32;

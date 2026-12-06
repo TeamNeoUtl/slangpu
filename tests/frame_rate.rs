@@ -19,7 +19,7 @@ use std::time::Instant;
 
 static FRAME_RATE_LOCK: Mutex<()> = Mutex::new(());
 
-const COPY_SHADER: &str = r#"
+const COPY_SHADER: &str = r"
 import goldy_exp;
 
 [goldy_compute]
@@ -27,7 +27,7 @@ import goldy_exp;
 void cs_main(BufRO<uint> input, Scattered<uint> output, ThreadId id) {
     output[id.x] = input[id.x];
 }
-"#;
+";
 
 fn device() -> Runtime {
     Instance::new()
@@ -58,7 +58,9 @@ fn supports_frame_rate_test(device: &Runtime) -> bool {
 }
 
 fn serialize_frame_rate_test() -> MutexGuard<'static, ()> {
-    FRAME_RATE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    FRAME_RATE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn timing_assertions_enabled(device: &Runtime) -> bool {

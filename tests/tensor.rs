@@ -8,8 +8,8 @@ mod settle;
 mod submission;
 
 use goldy::{
-    BufferKind, FpContraction, RequestAdapterOptions, Runtime, RuntimeDescriptor, ScatterMode, Scheme, Tensor,
-    TensorDType, TensorKernels, TensorLayout, TensorScalar, TensorShape, TensorView,
+    FpContraction, RequestAdapterOptions, Runtime, RuntimeDescriptor, ScatterMode, Scheme, Tensor, TensorDType,
+    TensorKernels, TensorLayout, TensorScalar, TensorShape, TensorView,
 };
 use std::sync::Mutex;
 
@@ -84,7 +84,7 @@ fn copy_rank3(
 static GPU: Mutex<()> = Mutex::new(());
 
 fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
-    GPU.lock().unwrap_or_else(|e| e.into_inner())
+    GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn expect_record_err<T>(r: Result<T, goldy::GoldyError>) -> goldy::GoldyError {
@@ -129,7 +129,7 @@ fn promoted_regions(report: &goldy::FusionReport) -> Vec<Vec<String>> {
         .regions
         .iter()
         .filter(|region| matches!(region.status, goldy::FusionRegionStatus::Promoted))
-        .map(|region| region.labels.iter().map(|l| l.to_string()).collect())
+        .map(|region| region.labels.iter().map(std::string::ToString::to_string).collect())
         .collect()
 }
 
@@ -202,7 +202,7 @@ fn matmul_indexed_reads_a_device_slab_index_and_replays() {
     let ids = Tensor::from_u32(&device, TensorShape::vector(2), &[1, 0]).unwrap();
     let out = Tensor::zeros(&device, TensorShape::vector(2), TensorDType::F32).unwrap();
     let mut scheme = Scheme::new(&ctx);
-    let _slab = kernels
+    kernels
         .recorder(&mut scheme)
         .matmul_indexed_into("gather", weight.view(), x.view(), ids.view(), 0, out.view())
         .unwrap();
@@ -298,10 +298,10 @@ fn matmul_indexed_batch_matches_single_dispatches_and_honors_views() {
         .unwrap();
     let got = read_f32(&mut scheme, batched.buffer());
     // first = 1 selects slabs 0 then 1. Row value = (slab + 1) * x[0] + 0.5 * x[70].
-    let row = |slab: u32| (slab as f32 + 1.0) * 2.0 + 0.5 * 4.0;
+    let row = |slab: u32| 0.5f32.mul_add(4.0, (slab as f32 + 1.0) * 2.0);
     let mut expect = Vec::new();
     for slab in [0u32, 1] {
-        expect.extend(std::iter::repeat(row(slab)).take(rows as usize));
+        expect.extend(std::iter::repeat_n(row(slab), rows as usize));
     }
     assert_eq!(got, expect);
 
@@ -327,7 +327,7 @@ fn matmul_indexed_batch_matches_single_dispatches_and_honors_views() {
     assert_eq!(read_f32(&mut scheme, batched.buffer()), {
         let mut next = Vec::new();
         for slab in [1u32, 0] {
-            next.extend(std::iter::repeat(row(slab)).take(rows as usize));
+            next.extend(std::iter::repeat_n(row(slab), rows as usize));
         }
         next
     });
@@ -1033,11 +1033,11 @@ fn f8_e4m3(b: u8) -> f32 {
     let exp = (b >> 3) & 0xF;
     let mant = b & 7;
     let val = if exp == 0 {
-        mant as f32 * 2f32.powi(-9)
+        f32::from(mant) * 2f32.powi(-9)
     } else if exp == 15 && mant == 7 {
         f32::NAN
     } else {
-        (1.0 + mant as f32 / 8.0) * 2f32.powi(exp as i32 - 7)
+        (1.0 + f32::from(mant) / 8.0) * 2f32.powi(i32::from(exp) - 7)
     };
     if sign == 0 {
         val
@@ -1438,17 +1438,18 @@ fn block_scaled_matvec_distinguishes_nibble_order() {
     for col in 0..16 {
         let byte = codes[col / 2];
         let nib = if col % 2 == 0 { byte & 0xF } else { byte >> 4 };
-        expect += e2m1(nib) * f8_e4m3(scales[0]) * 1.5 * x_vals[col];
+        expect = (e2m1(nib) * f8_e4m3(scales[0]) * 1.5).mul_add(x_vals[col], expect);
     }
     assert!((got - expect).abs() < 1e-5, "slab 0 {got} want {expect}");
-    let swapped = e2m1(4) * f8_e4m3(scales[0]) * 1.5 * x_vals[0] + e2m1(2) * f8_e4m3(scales[0]) * 1.5 * x_vals[1];
+    let swapped =
+        (e2m1(2) * f8_e4m3(scales[0]) * 1.5).mul_add(x_vals[1], e2m1(4) * f8_e4m3(scales[0]) * 1.5 * x_vals[0]);
     assert!((swapped - expect).abs() > 1e-3, "nibble swap must change the reference");
 
     let mut scheme = Scheme::new(&ctx);
     let got = run(&mut scheme, 1);
     let mut expect = 0.0f32;
     for col in 0..16 {
-        expect += e2m1(0xA) * f8_e4m3(scales[1]) * -2.0 * x_vals[col];
+        expect = (e2m1(0xA) * f8_e4m3(scales[1]) * -2.0).mul_add(x_vals[col], expect);
     }
     assert!((got - expect).abs() < 1e-4, "slab 1 {got} want {expect}");
 
@@ -1563,7 +1564,9 @@ fn cyclic_history_with_row_axes_fuses_exactly() {
     let rows = [groups, per];
     let n = (groups * per) as usize;
     let base: Vec<f32> = (0..width as usize * n).map(|i| (i as f32 * 0.37).sin()).collect();
-    let bias: Vec<f32> = (0..(groups * width) as usize).map(|i| 0.25 * i as f32 - 1.0).collect();
+    let bias: Vec<f32> = (0..(groups * width) as usize)
+        .map(|i| 0.25f32.mul_add(i as f32, -1.0))
+        .collect();
     let source_at = |position: u32| -> Vec<f32> {
         (0..n)
             .map(|i| ((i as u32 + 7 * position) as f32 * 0.61).cos())
@@ -1616,7 +1619,7 @@ fn cyclic_history_with_row_axes_fuses_exactly() {
         record(true, goldy::ArithmeticPolicy::Relaxed),
     ];
     let mut history = vec![0.0f32; width as usize * n];
-    for position in 0..2 * width + 1 {
+    for position in 0..=(2 * width) {
         let input = source_at(position);
         let slot = (position % width) as usize;
         history[slot * n..(slot + 1) * n].copy_from_slice(&input);
@@ -1640,7 +1643,7 @@ fn cyclic_history_with_row_axes_fuses_exactly() {
                     let tap = (width - 1 - lag) as usize;
                     let w = base[tap * n + i] + bias[g * width as usize + tap];
                     let slot = ((position - lag) % width) as usize;
-                    want += w * history[slot * n + g * per as usize + r];
+                    want = w.mul_add(history[slot * n + g * per as usize + r], want);
                 }
                 let want = want.clamp(-0.75, 0.75);
                 assert!(
@@ -1690,7 +1693,7 @@ fn bounded_store_fuses_and_stores_nothing_past_the_history() {
     let rows = TensorShape::from_dims(&[groups, per]).unwrap();
     let n = (groups * per) as usize;
     let initial: Vec<f32> = (0..width as usize * n).map(|i| (i as f32 * 0.37).sin()).collect();
-    let bias: Vec<f32> = (0..n).map(|i| 0.5 * i as f32 - 1.0).collect();
+    let bias: Vec<f32> = (0..n).map(|i| 0.5f32.mul_add(i as f32, -1.0)).collect();
     let source_at = |position: u32| -> Vec<f32> {
         (0..n)
             .map(|i| ((i as u32).wrapping_add(position.wrapping_mul(7)) as f32 * 0.61).cos())
@@ -1779,7 +1782,7 @@ fn cyclic_entry_points_validate_before_recording() {
     let mut rec = kernels.recorder(&mut scheme);
     let rejects = |name: &str, result: Result<(), goldy::GoldyError>| match result {
         Err(goldy::GoldyError::Validation(message)) => {
-            assert!(message.contains(name), "{message:?} names {name}")
+            assert!(message.contains(name), "{message:?} names {name}");
         }
         other => panic!("expected a validation error naming {name}, got {other:?}"),
     };
@@ -1852,7 +1855,7 @@ fn temporary_tensor_elides_in_fusion_and_packs_across_groups() {
         for r in 0..n as usize {
             let mut acc = 0.0f32;
             for c in 0..n as usize {
-                acc += weight_host[r * (n as usize) + c] * normed[c];
+                acc = weight_host[r * (n as usize) + c].mul_add(normed[c], acc);
             }
             expected[r] += acc.tanh();
         }
@@ -1947,14 +1950,14 @@ fn temporary_tensor_narrow_slice_works_with_tensor_ops_and_matmul() {
     let w_out = Tensor::from_f32(&device, TensorShape::matrix(8, 48), &w_out_host).unwrap();
     let out = Tensor::zeros(&device, TensorShape::vector(8), TensorDType::F32).unwrap();
 
-    let mut cat_expected = vec![0.0f32; 48];
+    let mut cat_expected = [0.0f32; 48];
     for i in 0..16 {
         cat_expected[i] = x_host[i] + 0.5;
     }
     for r in 0..32 {
         let mut acc = 0.0f32;
         for c in 0..16 {
-            acc += w_right_host[r * 16 + c] * x_host[c];
+            acc = w_right_host[r * 16 + c].mul_add(x_host[c], acc);
         }
         cat_expected[16 + r] = acc;
     }
@@ -1962,7 +1965,7 @@ fn temporary_tensor_narrow_slice_works_with_tensor_ops_and_matmul() {
     for r in 0..8 {
         let mut acc = 0.0f32;
         for c in 0..48 {
-            acc += w_out_host[r * 48 + c] * cat_expected[c];
+            acc = w_out_host[r * 48 + c].mul_add(cat_expected[c], acc);
         }
         expected[r] = acc;
     }

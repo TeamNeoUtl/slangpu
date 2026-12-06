@@ -14,7 +14,7 @@ use std::fmt;
 use std::ops::Range;
 
 /// A tensor an operation reads or writes: its shape and where its elements live.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operand {
     pub name: String,
     pub shape: Vec<u32>,
@@ -22,6 +22,7 @@ pub struct Operand {
 }
 
 impl Operand {
+    #[must_use]
     pub fn new(name: &str, shape: &[u32], storage: Storage) -> Self {
         Self {
             name: name.to_string(),
@@ -32,7 +33,7 @@ impl Operand {
 }
 
 /// The index and scalar parameters an operation names, by position.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Params {
     index: Vec<(String, Range<i64>)>,
     scalars: Vec<String>,
@@ -95,7 +96,7 @@ pub enum Factor {
 /// label of the one factor that does. A label both factors carry and `out` lacks is
 /// summed, outermost first by label, in `order`. Each term is `lhs · rhs`, in that
 /// order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contraction {
     /// The extent of each label.
     pub extents: Vec<u32>,
@@ -115,6 +116,7 @@ impl Contraction {
     }
 
     /// Labels summed over, ascending.
+    #[must_use]
     pub fn summed(&self) -> Vec<usize> {
         (0..self.extents.len())
             .filter(|&l| !self.labels[2].contains(&l) && self.carries(Factor::Lhs, l) && self.carries(Factor::Rhs, l))
@@ -122,6 +124,7 @@ impl Contraction {
     }
 
     /// Labels of `out` both factors carry, in `out`'s order.
+    #[must_use]
     pub fn batch(&self) -> Vec<usize> {
         self.labels[2]
             .iter()
@@ -131,6 +134,7 @@ impl Contraction {
     }
 
     /// Labels of `out` only `factor` carries, in `out`'s order.
+    #[must_use]
     pub fn free(&self, factor: Factor) -> Vec<usize> {
         let other = match factor {
             Factor::Lhs => Factor::Rhs,
@@ -244,11 +248,11 @@ pub enum OpError {
 impl fmt::Display for OpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            OpError::Shape { operand } => write!(f, "the shape of `{operand}` does not fit the operation"),
-            OpError::Labels => f.write_str("the labels do not state a sum of products"),
-            OpError::Body => f.write_str("an element-wise term uses more than its arguments and scalars"),
-            OpError::Order => f.write_str("a lane order needs exactly one summed label"),
-            OpError::Region(e) => e.fmt(f),
+            Self::Shape { operand } => write!(f, "the shape of `{operand}` does not fit the operation"),
+            Self::Labels => f.write_str("the labels do not state a sum of products"),
+            Self::Body => f.write_str("an element-wise term uses more than its arguments and scalars"),
+            Self::Order => f.write_str("a lane order needs exactly one summed label"),
+            Self::Region(e) => e.fmt(f),
         }
     }
 }
@@ -256,11 +260,13 @@ impl fmt::Display for OpError {
 impl std::error::Error for OpError {}
 
 impl Op {
-    pub fn new(params: Params, kind: OpKind) -> Self {
+    #[must_use]
+    pub const fn new(params: Params, kind: OpKind) -> Self {
         Self { params, kind }
     }
 
     /// The operands read, in order.
+    #[must_use]
     pub fn inputs(&self) -> Vec<&Operand> {
         match &self.kind {
             OpKind::Map(m) => m.inputs.iter().collect(),
@@ -270,6 +276,7 @@ impl Op {
     }
 
     /// The operands stored, in order.
+    #[must_use]
     pub fn outputs(&self) -> Vec<&Operand> {
         match &self.kind {
             OpKind::Map(m) => m.outputs.iter().map(|(o, _)| o).collect(),
@@ -364,11 +371,12 @@ impl Op {
 }
 
 fn same_shape(operand: &Operand, shape: &[u32]) -> Result<(), OpError> {
-    match operand.shape == shape && operand.storage.strides.len() == shape.len() {
-        true => Ok(()),
-        false => Err(OpError::Shape {
+    if operand.shape == shape && operand.storage.strides.len() == shape.len() {
+        Ok(())
+    } else {
+        Err(OpError::Shape {
             operand: operand.name.clone(),
-        }),
+        })
     }
 }
 
@@ -416,8 +424,9 @@ fn element_wise(body: &Term, arg: &dyn Fn(usize) -> Option<Term>, scalars: usize
             Term::Lit(0.0)
         })
     });
-    match missing {
-        true => Err(OpError::Body),
-        false => Ok(term),
+    if missing {
+        Err(OpError::Body)
+    } else {
+        Ok(term)
     }
 }

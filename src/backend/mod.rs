@@ -39,6 +39,10 @@ pub(crate) mod metal;
 // Heap / host-visible storage selection for Metal. Pure (no `metal` crate) so
 // the Intel vs Apple silicon decision is tested on every host. See issue #330.
 #[cfg(any(test, all(feature = "metal", any(target_os = "macos", target_os = "ios"))))]
+#[cfg_attr(
+    not(all(feature = "metal", any(target_os = "macos", target_os = "ios"))),
+    allow(dead_code)
+)]
 mod metal_storage;
 
 pub(crate) use crate::handles::{

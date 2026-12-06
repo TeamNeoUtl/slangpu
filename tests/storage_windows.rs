@@ -19,7 +19,7 @@ const RANGE: u64 = 64 << 10;
 static GPU: Mutex<()> = Mutex::new(());
 
 fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
-    GPU.lock().unwrap_or_else(|e| e.into_inner())
+    GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn runtime(range: Option<u64>) -> Runtime {

@@ -19,13 +19,13 @@ use std::collections::{HashMap, HashSet};
 
 /// The locals that cache one forwarded parameter's element inside a stage function.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ForwardedLocal {
+pub struct ForwardedLocal {
     pub value: String,
     pub ok: String,
 }
 
 /// Rewrite `body` so accesses to the formals in `locals` go through their cached element.
-pub(crate) fn forward_body(body: &[Stmt], locals: &HashMap<String, ForwardedLocal>) -> Vec<Stmt> {
+pub fn forward_body(body: &[Stmt], locals: &HashMap<String, ForwardedLocal>) -> Vec<Stmt> {
     let mut rewriter = Rewriter {
         locals,
         shadowed: vec![HashSet::new()],
@@ -38,7 +38,7 @@ pub(crate) fn forward_body(body: &[Stmt], locals: &HashMap<String, ForwardedLoca
 ///
 /// Every access to such a formal must name the thread's own element, and the formal
 /// must not be used as a whole resource; afterwards the body no longer mentions it.
-pub(crate) fn elide_body(body: &[Stmt], locals: &HashMap<String, String>) -> Vec<Stmt> {
+pub fn elide_body(body: &[Stmt], locals: &HashMap<String, String>) -> Vec<Stmt> {
     let mut eliminator = Eliminator {
         locals,
         shadowed: vec![HashSet::new()],
@@ -47,7 +47,7 @@ pub(crate) fn elide_body(body: &[Stmt], locals: &HashMap<String, String>) -> Vec
 }
 
 /// Zero literal of a forwardable element type, or `None` when the type is not forwardable.
-pub(crate) fn zero_literal(slang_type: &str) -> Option<&'static str> {
+pub fn zero_literal(slang_type: &str) -> Option<&'static str> {
     match slang_type {
         "float" => Some("0.0"),
         "uint" => Some("0u"),

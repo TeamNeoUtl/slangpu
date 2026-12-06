@@ -5,7 +5,7 @@ use goldy::shader_cache::{ShaderBytecodeDiskCache, GOLDY_SHADER_CACHE_MAGIC};
 use goldy::types::BackendType;
 use goldy::{ComputePipeline, Instance, RequestAdapterOptions, RuntimeDescriptor, ShaderModule};
 /// Simple compute shader (same intent as [`compute_integration::DOUBLE_SHADER`]).
-const CACHE_TEST_COMPUTE: &str = r#"
+const CACHE_TEST_COMPUTE: &str = r"
 import goldy_exp;
 
 [goldy_compute]
@@ -13,7 +13,7 @@ import goldy_exp;
 void cs_main(Scattered<uint> data, ThreadId id) {
     data[id.x] = data[id.x] * 2;
 }
-"#;
+";
 
 #[cfg(feature = "vulkan")]
 fn try_vulkan_gpu() -> Option<(Instance, goldy::Runtime)> {
@@ -48,7 +48,7 @@ fn vk_pipeline_cache_file_written_on_drop() {
     drop(shader);
     drop(device);
 
-    assert!(expected.exists(), "expected Vulkan pipeline cache at {:?}", expected);
+    assert!(expected.exists(), "expected Vulkan pipeline cache at {expected:?}");
     drop(instance);
 }
 
@@ -107,7 +107,7 @@ fn shader_cache_survives_runtime_reload() {
     drop(shader);
     drop(device);
 
-    assert!(path.exists(), "expected Slang bytecode cache file at {:?}", path);
+    assert!(path.exists(), "expected Slang bytecode cache file at {path:?}");
     let first = ShaderBytecodeDiskCache::new_at_path(path.clone());
     assert!(
         first.version_ok_on_disk(),

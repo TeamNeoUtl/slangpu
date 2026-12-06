@@ -2,15 +2,14 @@
 //!
 //! Demonstrates retained scheme with compute dispatch → offscreen render → copy-to-present.
 //!
-//! Run with: cargo run --example bouncing_lines
+//! Run with: cargo run --example `bouncing_lines`
 
 use anyhow::Result;
 use goldy::{
-    Buffer, BufferKind, Color, ComputePipeline, Instance, Lease, LeaseRenderTarget, MemoryExchange, NodeAccess,
-    PrimitiveTopology, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme,
-    ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction, VertexBufferLayout,
+    Buffer, BufferKind, Color, ComputePipeline, Instance, Lease, LeaseRenderTarget, NodeAccess, PrimitiveTopology,
+    RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig,
+    SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction, VertexBufferLayout,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
@@ -251,7 +250,7 @@ impl RenderState {
         );
         let present = Self::bind_frame(&mut scheme, &scene_rt, surface.as_ref(), readback.as_ref())?;
 
-        println!("Created bouncing lines with {} lines", NUM_LINES);
+        println!("Created bouncing lines with {NUM_LINES} lines");
 
         Ok(Self {
             window,
@@ -296,7 +295,7 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };

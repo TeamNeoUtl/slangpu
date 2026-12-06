@@ -11,7 +11,6 @@ use goldy::{
     RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
     Texture, TextureFormat, Transaction, VertexBufferLayout,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
@@ -259,7 +258,7 @@ impl RenderState {
             stars.push(Star {
                 x: (rand_f32() - 0.5) * 0.8,
                 y: (rand_f32() - 0.5) * 0.8,
-                z: 0.5 + rand_f32() * 0.5,
+                z: rand_f32().mul_add(0.5, 0.5),
                 star_type,
             });
         }
@@ -353,7 +352,7 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };

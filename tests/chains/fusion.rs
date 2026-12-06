@@ -168,17 +168,17 @@ impl Op {
     /// Buffers read before the one written, which in-place operations also read.
     fn reads(self) -> usize {
         match self {
-            Op::Add => 2,
-            Op::MultiplyAdd => 3,
-            Op::ScaleInPlace(_) | Op::ClampInPlace(..) => 0,
+            Self::Add => 2,
+            Self::MultiplyAdd => 3,
+            Self::ScaleInPlace(_) | Self::ClampInPlace(..) => 0,
             _ => 1,
         }
     }
 
     fn scalars(self) -> usize {
         match self {
-            Op::Square | Op::Add | Op::MultiplyAdd | Op::Shift => 1,
-            Op::ClampInPlace(..) => 3,
+            Self::Square | Self::Add | Self::MultiplyAdd | Self::Shift => 1,
+            Self::ClampInPlace(..) => 3,
             _ => 2,
         }
     }
@@ -353,7 +353,7 @@ const TINY: f64 = 4.0 * f32::MIN_POSITIVE as f64;
 fn rounded(v: f64, e: f64) -> Bounded {
     let b = Bounded {
         v,
-        e: e + U * v.abs() * (1.0 + 1.0e-9) + TINY,
+        e: (U * v.abs()).mul_add(1.0 + 1.0e-9, e) + TINY,
     };
     if b.in_range() {
         b
@@ -390,7 +390,7 @@ fn model_from(spec: &ChainSpec, mut p: Vec<Vec<Bounded>>) -> Vec<Vec<Bounded>> {
             let y = match stage.op {
                 Op::Scale(f) | Op::ScaleInPlace(f) => rounded(x.v * f64::from(f), x.e * f64::from(f).abs()),
                 Op::Bias(b) | Op::Wide(b) | Op::HalfGrid(b) => rounded(x.v + f64::from(b), x.e),
-                Op::Square => rounded(x.v * x.v, 2.0 * x.v.abs() * x.e + x.e * x.e),
+                Op::Square => rounded(x.v * x.v, f64::mul_add(x.e, x.e, 2.0 * x.v.abs() * x.e)),
                 Op::Add => {
                     let y = at(&p, a[1], i);
                     rounded(x.v + y.v, x.e + y.e)
@@ -398,7 +398,10 @@ fn model_from(spec: &ChainSpec, mut p: Vec<Vec<Bounded>>) -> Vec<Vec<Bounded>> {
                 Op::MultiplyAdd => {
                     let (y, z) = (at(&p, a[1], i), at(&p, a[2], i));
                     let product = x.v * y.v;
-                    let e = x.v.abs() * y.e + y.v.abs() * x.e + x.e * y.e + z.e + U * product.abs() + TINY;
+                    let e = U.mul_add(
+                        product.abs(),
+                        f64::mul_add(x.e, y.e, f64::mul_add(y.v.abs(), x.e, x.v.abs() * y.e)) + z.e,
+                    ) + TINY;
                     rounded(product + z.v, e)
                 }
                 Op::ClampInPlace(l, h) => Bounded {
@@ -827,7 +830,7 @@ fn contraction_trial() -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) fn main() {
+pub fn main() {
     let mut args = libtest_mimic::Arguments::from_args();
     let instance = Instance::new().expect("instance");
     let device = instance

@@ -11,7 +11,6 @@ use goldy::{
     RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
     Texture, TextureFormat, Transaction, VertexBufferLayout,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
@@ -160,7 +159,7 @@ impl RenderState {
         pass.finish();
     }
 
-    fn background_color(is_snow: bool) -> Color {
+    const fn background_color(is_snow: bool) -> Color {
         if is_snow {
             Color {
                 r: 0.05,
@@ -313,20 +312,20 @@ impl RenderState {
     fn create_particles(is_snow: bool) -> Vec<Particle> {
         let mut particles = Vec::with_capacity(NUM_PARTICLES as usize);
         for _ in 0..NUM_PARTICLES {
-            let x = random() * 2.0 - 1.0;
-            let y = random() * 2.2 - 1.0;
+            let x = random().mul_add(2.0, -1.0);
+            let y = random().mul_add(2.2, -1.0);
 
             let (vx, vy, size) = if is_snow {
                 (
                     (random() - 0.5) * 0.005,
-                    -(0.002 + random() * 0.005),
-                    0.003 + random() * 0.008,
+                    -random().mul_add(0.005, 0.002),
+                    random().mul_add(0.008, 0.003),
                 )
             } else {
                 (
                     (random() - 0.5) * 0.002,
-                    -(0.01 + random() * 0.02),
-                    0.002 + random() * 0.003,
+                    -random().mul_add(0.02, 0.01),
+                    random().mul_add(0.003, 0.002),
                 )
             };
 
@@ -346,7 +345,7 @@ impl RenderState {
         let mut particle_upload = Scheme::new(&self.ctx);
         let particle_deposit = MemoryExchange::new(&self.ctx).bind_deposit(
             &mut particle_upload,
-            DepositTarget::buffer_elements::<Particle>(&self.particle_buffer, NUM_PARTICLES as u64),
+            DepositTarget::buffer_elements::<Particle>(&self.particle_buffer, u64::from(NUM_PARTICLES)),
         )?;
         (&particle_deposit << particles.as_slice())?;
         particle_upload.submit()?;
@@ -394,7 +393,7 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };

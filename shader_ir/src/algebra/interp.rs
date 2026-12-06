@@ -17,27 +17,31 @@ pub struct Environment {
 }
 
 impl Environment {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    #[must_use]
     pub fn with_parcel(mut self, parcel: ParcelId, data: Vec<f32>) -> Self {
         self.parcels.insert(parcel, data);
         self
     }
 
+    #[must_use]
     pub fn with_index_param(mut self, param: IndexParam, value: i64) -> Self {
         self.index_params.insert(param, value);
         self
     }
 
+    #[must_use]
     pub fn with_scalar(mut self, param: ScalarParam, value: f32) -> Self {
         self.scalars.insert(param, value);
         self
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EvalError {
     Invalid(RegionError),
     MissingParcel {
@@ -65,14 +69,14 @@ pub enum EvalError {
 impl fmt::Display for EvalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EvalError::Invalid(e) => e.fmt(f),
-            EvalError::MissingParcel { value } => write!(f, "no parcel is bound for `{value}`"),
-            EvalError::MissingIndexParam { param } => write!(f, "index parameter `{param}` has no value"),
-            EvalError::MissingScalar { param } => write!(f, "scalar parameter `{param}` has no value"),
-            EvalError::ParamOutOfRange { param, value } => {
+            Self::Invalid(e) => e.fmt(f),
+            Self::MissingParcel { value } => write!(f, "no parcel is bound for `{value}`"),
+            Self::MissingIndexParam { param } => write!(f, "index parameter `{param}` has no value"),
+            Self::MissingScalar { param } => write!(f, "scalar parameter `{param}` has no value"),
+            Self::ParamOutOfRange { param, value } => {
                 write!(f, "index parameter `{param}` = {value} is outside its declared range")
             }
-            EvalError::StorageOutOfBounds { value, element, len } => {
+            Self::StorageOutOfBounds { value, element, len } => {
                 write!(f, "`{value}` touches element {element} of a parcel of {len}")
             }
         }
@@ -214,33 +218,30 @@ impl Eval<'_> {
             Term::Read { value, index } => {
                 let target = self.region.value(*value).expect("validated");
                 let coords: Vec<i64> = index.iter().map(|a| self.affine(a)).collect();
-                match &self.dense[value.0 as usize] {
-                    Some(data) => {
-                        let linear = coords
-                            .iter()
-                            .zip(&target.shape)
-                            .fold(0i64, |acc, (&c, &extent)| acc * i64::from(extent) + c);
-                        data[linear as usize]
-                    }
-                    None => {
-                        let storage = target.storage.as_ref().expect("validated");
-                        let at = element(storage, &coords, self.params);
-                        let data = self
-                            .entry
-                            .get(&storage.parcel)
-                            .ok_or_else(|| EvalError::MissingParcel {
-                                value: target.name.clone(),
-                            })?;
-                        let encoding = storage.encoding;
-                        usize::try_from(at)
-                            .ok()
-                            .and_then(|at| encoding.decode(data, at))
-                            .ok_or_else(|| EvalError::StorageOutOfBounds {
-                                value: target.name.clone(),
-                                element: at,
-                                len: data.len() * encoding.per_word() as usize,
-                            })?
-                    }
+                if let Some(data) = &self.dense[value.0 as usize] {
+                    let linear = coords
+                        .iter()
+                        .zip(&target.shape)
+                        .fold(0i64, |acc, (&c, &extent)| acc * i64::from(extent) + c);
+                    data[linear as usize]
+                } else {
+                    let storage = target.storage.as_ref().expect("validated");
+                    let at = element(storage, &coords, self.params);
+                    let data = self
+                        .entry
+                        .get(&storage.parcel)
+                        .ok_or_else(|| EvalError::MissingParcel {
+                            value: target.name.clone(),
+                        })?;
+                    let encoding = storage.encoding;
+                    usize::try_from(at)
+                        .ok()
+                        .and_then(|at| encoding.decode(data, at))
+                        .ok_or_else(|| EvalError::StorageOutOfBounds {
+                            value: target.name.clone(),
+                            element: at,
+                            len: data.len() * encoding.per_word() as usize,
+                        })?
                 }
             }
             Term::Unary { op, arg } => {
@@ -343,10 +344,16 @@ fn stable_tanh(x: f32) -> f32 {
     let a = x.abs();
     if a < 0.5 {
         let x2 = x * x;
-        return x
-            * (1.0
-                + x2 * (-1.0 / 3.0
-                    + x2 * (2.0 / 15.0 + x2 * (-17.0 / 315.0 + x2 * (62.0 / 2835.0 + x2 * (-1382.0 / 155925.0))))));
+        return x * x2.mul_add(
+            x2.mul_add(
+                x2.mul_add(
+                    x2.mul_add(x2.mul_add(-1382.0 / 155925.0, 62.0 / 2835.0), -17.0 / 315.0),
+                    2.0 / 15.0,
+                ),
+                -1.0 / 3.0,
+            ),
+            1.0,
+        );
     }
     if a >= 10.0 {
         return if x < 0.0 { -1.0 } else { 1.0 };
@@ -365,11 +372,19 @@ fn stable_sigmoid(x: f32) -> f32 {
     let a = x.abs();
     if a < 0.5 {
         let x2 = x * x;
-        return 0.5
-            + x * (1.0 / 4.0
-                + x2 * (-1.0 / 48.0
-                    + x2 * (1.0 / 480.0
-                        + x2 * (-17.0 / 80640.0 + x2 * (31.0 / 1_451_520.0 + x2 * (-691.0 / 319_334_400.0))))));
+        return x.mul_add(
+            x2.mul_add(
+                x2.mul_add(
+                    x2.mul_add(
+                        x2.mul_add(x2.mul_add(-691.0 / 319_334_400.0, 31.0 / 1_451_520.0), -17.0 / 80640.0),
+                        1.0 / 480.0,
+                    ),
+                    -1.0 / 48.0,
+                ),
+                1.0 / 4.0,
+            ),
+            0.5,
+        );
     }
     if x >= 0.0 {
         1.0 / (1.0 + (-x).exp())

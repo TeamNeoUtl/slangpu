@@ -9,7 +9,7 @@ pub fn upload_parcel(upload: &mut Scheme, deposit: &DepositTransaction, data: &[
 }
 
 /// Bind a reusable buffer deposit on an upload scheme.
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn bind_upload_deposit(
     ctx: &Context,
     upload: &mut Scheme,
@@ -21,7 +21,7 @@ pub fn bind_upload_deposit(
 
 /// One-shot upload on an ephemeral scheme. Fine for tests that do not assert retained
 /// resubmit stats on a separate reader/worker scheme touching the same parcel.
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn write_to_parcel(ctx: &Context, parcel: &Parcel, data: &[u8]) -> Result<Submission, GoldyError> {
     let mut upload = Scheme::new(ctx);
     let deposit =

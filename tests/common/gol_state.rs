@@ -48,7 +48,7 @@ pub fn create_gol_initial_state() -> Vec<u32> {
 
     let offset_x = 10;
     let offset_y = 10;
-    for (x, y) in gun.iter() {
+    for (x, y) in &gun {
         let px = (x + offset_x) as u32;
         let py = (y + offset_y) as u32;
         if px < GOL_GRID_WIDTH && py < GOL_GRID_HEIGHT {

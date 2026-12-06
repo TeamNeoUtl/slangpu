@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// Comparison type for FLIP statistics.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub enum ComparisonType {
     /// Pass if the mean error is less than or equal to the threshold.
     Mean(f32),
@@ -17,10 +17,10 @@ pub enum ComparisonType {
 }
 
 impl ComparisonType {
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     fn check(&self, pool: &mut nv_flip::FlipPool) -> bool {
         match *self {
-            ComparisonType::Mean(threshold) => {
+            Self::Mean(threshold) => {
                 let mean = pool.mean();
                 let within = mean <= threshold;
                 println!(
@@ -31,7 +31,7 @@ impl ComparisonType {
                 );
                 within
             }
-            ComparisonType::Percentile { percentile, threshold } => {
+            Self::Percentile { percentile, threshold } => {
                 let value = pool.get_percentile(percentile, true);
                 let within = value <= threshold;
                 println!(
@@ -49,7 +49,7 @@ impl ComparisonType {
 
 /// Error type for image comparison failures.
 #[derive(Debug)]
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub enum ImageComparisonError {
     /// Reference image not found at the specified path.
     ReferenceNotFound(String),
@@ -74,10 +74,10 @@ pub enum ImageComparisonError {
 impl std::fmt::Display for ImageComparisonError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ImageComparisonError::ReferenceNotFound(path) => {
-                write!(f, "Reference image not found: {}", path)
+            Self::ReferenceNotFound(path) => {
+                write!(f, "Reference image not found: {path}")
             }
-            ImageComparisonError::DimensionMismatch {
+            Self::DimensionMismatch {
                 expected_width,
                 expected_height,
                 actual_width,
@@ -85,24 +85,22 @@ impl std::fmt::Display for ImageComparisonError {
             } => {
                 write!(
                     f,
-                    "Dimension mismatch: expected {}x{}, got {}x{}",
-                    expected_width, expected_height, actual_width, actual_height
+                    "Dimension mismatch: expected {expected_width}x{expected_height}, got {actual_width}x{actual_height}"
                 )
             }
-            ImageComparisonError::FormatMismatch(msg) => {
-                write!(f, "Format mismatch: {}", msg)
+            Self::FormatMismatch(msg) => {
+                write!(f, "Format mismatch: {msg}")
             }
-            ImageComparisonError::IoError(e) => {
-                write!(f, "IO error: {}", e)
+            Self::IoError(e) => {
+                write!(f, "IO error: {e}")
             }
-            ImageComparisonError::ComparisonFailed {
+            Self::ComparisonFailed {
                 actual_path,
                 difference_path,
             } => {
                 write!(
                     f,
-                    "Image comparison failed. Actual: {}, Difference: {}",
-                    actual_path, difference_path
+                    "Image comparison failed. Actual: {actual_path}, Difference: {difference_path}"
                 )
             }
         }
@@ -113,19 +111,19 @@ impl std::error::Error for ImageComparisonError {}
 
 impl From<std::io::Error> for ImageComparisonError {
     fn from(e: std::io::Error) -> Self {
-        ImageComparisonError::IoError(e)
+        Self::IoError(e)
     }
 }
 
 /// Read a PNG file and return its RGBA pixel data.
-#[allow(dead_code)]
+#[expect(dead_code)]
 fn read_png(path: &Path, expected_width: u32, expected_height: u32) -> Result<Vec<u8>, ImageComparisonError> {
     let data = std::fs::read(path).map_err(|_| ImageComparisonError::ReferenceNotFound(path.display().to_string()))?;
 
     let decoder = png::Decoder::new(std::io::Cursor::new(data));
     let mut reader = decoder
         .read_info()
-        .map_err(|e| ImageComparisonError::FormatMismatch(format!("Failed to read PNG header: {}", e)))?;
+        .map_err(|e| ImageComparisonError::FormatMismatch(format!("Failed to read PNG header: {e}")))?;
 
     let buffer_len = reader
         .output_buffer_size()
@@ -133,7 +131,7 @@ fn read_png(path: &Path, expected_width: u32, expected_height: u32) -> Result<Ve
     let mut buffer = vec![0u8; buffer_len];
     let info = reader
         .next_frame(&mut buffer)
-        .map_err(|e| ImageComparisonError::FormatMismatch(format!("Failed to decode PNG: {}", e)))?;
+        .map_err(|e| ImageComparisonError::FormatMismatch(format!("Failed to decode PNG: {e}")))?;
 
     if info.width != expected_width || info.height != expected_height {
         return Err(ImageComparisonError::DimensionMismatch {
@@ -162,7 +160,7 @@ fn read_png(path: &Path, expected_width: u32, expected_height: u32) -> Result<Ve
 }
 
 /// Write RGBA pixel data to a PNG file.
-#[allow(dead_code)]
+#[expect(dead_code)]
 fn write_png(
     path: &Path,
     width: u32,
@@ -178,31 +176,39 @@ fn write_png(
     encoder.set_compression(compression);
 
     let mut writer = encoder.write_header().map_err(|e| {
-        ImageComparisonError::IoError(std::io::Error::other(format!("Failed to write PNG header: {}", e)))
+        ImageComparisonError::IoError(std::io::Error::other(format!("Failed to write PNG header: {e}")))
     })?;
 
-    writer.write_image_data(data).map_err(|e| {
-        ImageComparisonError::IoError(std::io::Error::other(format!("Failed to write PNG data: {}", e)))
-    })?;
+    writer
+        .write_image_data(data)
+        .map_err(|e| ImageComparisonError::IoError(std::io::Error::other(format!("Failed to write PNG data: {e}"))))?;
 
     Ok(())
 }
 
 /// Remove alpha channel from RGBA data to get RGB data for FLIP.
 fn remove_alpha(input: &[u8]) -> Vec<u8> {
-    input.chunks_exact(4).flat_map(|chunk| &chunk[0..3]).copied().collect()
+    input
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|chunk| &chunk[0..3])
+        .copied()
+        .collect()
 }
 
 /// Add alpha channel (255) to RGB data to get RGBA for PNG output.
 fn add_alpha(input: &[u8]) -> Vec<u8> {
     input
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .flat_map(|chunk| [chunk[0], chunk[1], chunk[2], 255])
         .collect()
 }
 
 /// Print FLIP statistics for debugging.
-#[allow(dead_code)]
+#[expect(dead_code)]
 fn print_flip_stats(pool: &mut nv_flip::FlipPool) {
     println!("  FLIP Statistics:");
     println!("    Min: {:.6}", pool.min_value());
@@ -229,7 +235,7 @@ fn print_flip_stats(pool: &mut nv_flip::FlipPool) {
 /// # Returns
 /// * `Ok(())` if all checks pass
 /// * `Err(ImageComparisonError::ComparisonFailed)` if any check fails, with paths to debug images
-#[allow(dead_code)]
+#[expect(dead_code)]
 pub fn compare_images(
     reference_path: &Path,
     width: u32,
@@ -272,8 +278,8 @@ pub fn compare_images(
     let stem = reference_path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown");
     let parent = reference_path.parent().unwrap_or(Path::new("."));
 
-    let actual_path = parent.join(format!("{}-actual.png", stem));
-    let difference_path = parent.join(format!("{}-diff.png", stem));
+    let actual_path = parent.join(format!("{stem}-actual.png"));
+    let difference_path = parent.join(format!("{stem}-diff.png"));
 
     write_png(&actual_path, width, height, actual_rgba, png::Compression::Fast)?;
 

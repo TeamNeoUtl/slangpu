@@ -169,8 +169,7 @@ fn has_repr_c(attrs: &[Attribute]) -> bool {
             return false;
         }
         attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .map(|items| items.iter().any(|item| item.path().is_ident("C")))
-            .unwrap_or(false)
+            .is_ok_and(|items| items.iter().any(|item| item.path().is_ident("C")))
     })
 }
 
@@ -183,12 +182,7 @@ fn first_bundled_derive(attrs: &[Attribute]) -> Option<&Attribute> {
             return false;
         };
         nested.iter().any(|meta| {
-            let ident = meta
-                .path()
-                .segments
-                .last()
-                .map(|s| s.ident.to_string())
-                .unwrap_or_default();
+            let ident = meta.path().segments.last().map_or_default(|s| s.ident.to_string());
             BUNDLED_DERIVES.contains(&ident.as_str())
         })
     })

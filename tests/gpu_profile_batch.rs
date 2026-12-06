@@ -15,20 +15,20 @@ fn batched_dispatches_profile_without_overrunning_queries() {
 
     std::env::set_var("GOLDY_GPU_PROFILE", "1");
 
-    const OVERWRITE_SHADER: &str = r#"
+    const OVERWRITE_SHADER: &str = r"
 import goldy_exp;
 [goldy_compute][numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) {
     buf[id.x] = 42u;
 }
-"#;
-    const COPY_SHADER: &str = r#"
+";
+    const COPY_SHADER: &str = r"
 import goldy_exp;
 [goldy_compute][numthreads(1,1,1)]
 void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
     dst[id.x] = src[id.x] + 1u;
 }
-"#;
+";
 
     let device = Instance::new()
         .expect("instance")

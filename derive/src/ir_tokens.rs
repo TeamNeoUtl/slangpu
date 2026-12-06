@@ -57,9 +57,10 @@ pub fn param(p: &KernelParam) -> TokenStream {
         Some(ScalarType::Bool) => quote! { Some(::goldy::kernel::ScalarType::Bool) },
         None => quote! { None },
     };
-    let stride = match p.stride_bytes {
-        Some(s) => quote! { Some(#s) },
-        None => quote! { None },
+    let stride = if let Some(s) = p.stride_bytes {
+        quote! { Some(#s) }
+    } else {
+        quote! { None }
     };
     let is_tensor = p.is_tensor;
     let shape_spec = shape_spec(&p.shape_spec);
@@ -133,12 +134,11 @@ fn stmt(s: &Stmt) -> TokenStream {
             init,
         } => {
             let name = string(name);
-            let ty = match ty {
-                Some(t) => {
-                    let t = string(t);
-                    quote! { Some(#t) }
-                }
-                None => quote! { None },
+            let ty = if let Some(t) = ty {
+                let t = string(t);
+                quote! { Some(#t) }
+            } else {
+                quote! { None }
             };
             let init = expr(init);
             quote! { ::goldy::kernel::ir::Stmt::Let { name: #name, mutable: #mutable, ty: #ty, init: #init } }
@@ -155,12 +155,11 @@ fn stmt(s: &Stmt) -> TokenStream {
         } => {
             let cond = expr(cond);
             let then_body = stmts(then_body);
-            let else_body = match else_body {
-                Some(b) => {
-                    let b = stmts(b);
-                    quote! { Some(#b) }
-                }
-                None => quote! { None },
+            let else_body = if let Some(b) = else_body {
+                let b = stmts(b);
+                quote! { Some(#b) }
+            } else {
+                quote! { None }
             };
             quote! {
                 ::goldy::kernel::ir::Stmt::If { cond: #cond, then_body: #then_body, else_body: #else_body }
@@ -181,12 +180,11 @@ fn stmt(s: &Stmt) -> TokenStream {
             }
         }
         Stmt::Return { value } => {
-            let value = match value {
-                Some(v) => {
-                    let v = expr(v);
-                    quote! { Some(#v) }
-                }
-                None => quote! { None },
+            let value = if let Some(v) = value {
+                let v = expr(v);
+                quote! { Some(#v) }
+            } else {
+                quote! { None }
             };
             quote! { ::goldy::kernel::ir::Stmt::Return { value: #value } }
         }

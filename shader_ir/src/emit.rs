@@ -8,7 +8,7 @@ use crate::{
 use std::collections::HashMap;
 
 /// Packed layout + logical-index helpers prepended when the kernel has tensor parameters.
-pub const TENSOR_LAYOUT_SLANG_PREAMBLE: &str = r#"struct GoldyTensorLayout {
+pub const TENSOR_LAYOUT_SLANG_PREAMBLE: &str = r"struct GoldyTensorLayout {
     uint off;
     uint rank;
     uint numel;
@@ -79,7 +79,7 @@ GoldyTensorLayout goldy_tensor_layout(uint off, uint rank, uint numel, uint d0, 
     return L;
 }
 
-"#;
+";
 
 /// Entry-point name of every generated virtual compute entry.
 pub const VIRTUAL_ENTRY_NAME: &str = "cs_main";
@@ -128,12 +128,13 @@ impl TensorSlot {
 pub type TensorSlots = HashMap<String, TensorSlot>;
 
 /// Slot of each tensor parameter in the entry's packed [`TENSOR_META_PARAM`], in declaration order.
+#[must_use]
 pub fn tensor_slot_map(params: &[KernelParam]) -> TensorSlots {
     let mut map = HashMap::new();
     let mut slot = 0u32;
     for p in params {
         if p.is_tensor {
-            let rank = p.shape_spec.as_ref().map(|s| s.rank());
+            let rank = p.shape_spec.as_ref().map(super::abi::TensorShapeSpec::rank);
             map.insert(p.name.clone(), TensorSlot { slot, rank });
             slot += 1;
         }
@@ -162,6 +163,7 @@ pub struct BodyEnv {
 }
 
 impl BodyEnv {
+    #[must_use]
     pub fn standalone(kernel: &ShaderKernel) -> Self {
         Self {
             builtins: kernel.builtins,
@@ -182,6 +184,7 @@ pub struct LoweredBody {
 }
 
 /// Lower a definition's statements at indentation `level` (1 = directly in the entry body).
+#[must_use]
 pub fn lower_body(body: &[Stmt], level: usize, env: &BodyEnv) -> LoweredBody {
     let mut workgroup_decls = String::new();
     let mut stmts = String::new();
@@ -211,6 +214,7 @@ pub struct VirtualEntrySignature {
 }
 
 impl VirtualEntrySignature {
+    #[must_use]
     pub fn standalone(kernel: &ShaderKernel) -> Self {
         Self {
             workgroup_size: kernel.workgroup_size,
@@ -226,6 +230,7 @@ impl VirtualEntrySignature {
 ///
 /// The body must have been lowered against [`tensor_slot_map`] of `sig.params`.
 /// The returned [`KernelDef`] carries no retained definition.
+#[must_use]
 pub fn assemble_virtual_entry(sig: &VirtualEntrySignature, body: &LoweredBody) -> KernelDef {
     let entry = VIRTUAL_ENTRY_NAME;
     let has_tensors = sig.params.iter().any(|p| p.is_tensor);
@@ -328,8 +333,9 @@ fn tensor_layout_locals(entry: &str, count: u32) -> String {
 
 /// Lower one definition to its standalone canonical compute source (still marked `[goldy_compute]`).
 ///
-/// Backend-specific virtual-main transforms remain responsible for PushLayout /
+/// Backend-specific virtual-main transforms remain responsible for `PushLayout` /
 /// frame-table / CUDA / WebGPU plumbing. The returned [`KernelDef`] retains `kernel`.
+#[must_use]
 pub fn emit_canonical_compute_source(kernel: &ShaderKernel) -> KernelDef {
     let body = lower_body(&kernel.body, 1, &BodyEnv::standalone(kernel));
     let mut def = assemble_virtual_entry(&VirtualEntrySignature::standalone(kernel), &body);
@@ -338,6 +344,7 @@ pub fn emit_canonical_compute_source(kernel: &ShaderKernel) -> KernelDef {
 }
 
 /// Emit the indented Slang body for a list of statements.
+#[must_use]
 pub fn emit_user_helper_body(body: &[Stmt], builtins: &BuiltinMask) -> String {
     let env = BodyEnv {
         builtins: *builtins,
@@ -446,7 +453,7 @@ fn emit_stmt(out: &mut String, stmt: &Stmt, level: usize, builtins: &BuiltinMask
     }
 }
 
-fn reduce_steps(n: u32) -> u32 {
+const fn reduce_steps(n: u32) -> u32 {
     n.trailing_zeros()
 }
 
@@ -492,7 +499,7 @@ fn emit_subgroup_tree(out: &mut String, level: usize, op: WorkgroupReduceOp, ext
 /// [`SUBGROUP_WIDTH_DEFINE`] `w` where `w ≤ n ≤ w²`, the steps below `w` run as subgroup
 /// reads, and the `n / w` subgroup partials are exchanged through `scratch` and reduced
 /// by the same subgroup tree: two workgroup barriers instead of `2·log2(n) + 1`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn emit_workgroup_reduce(
     out: &mut String,
     level: usize,
@@ -572,7 +579,7 @@ fn emit_workgroup_reduce(
 /// `w == group`, and the `ReduceOrder::Lanes` butterfly under [`PRECISE_MATH_DEFINE`]
 /// or wider subgroups. Otherwise falls back to `scratch` with a trailing barrier so
 /// back-to-back calls can reuse the same array.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn emit_lane_group_sum(
     out: &mut String,
     level: usize,
@@ -658,7 +665,7 @@ fn tensor_index_expr(buf: &str, index: &str, tensor_slots: &TensorSlots) -> Stri
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn emit_workgroup_softmax(
     out: &mut String,
     level: usize,
@@ -796,17 +803,17 @@ fn emit_call(func: BuiltinFn, args: &[Expr], builtins: &BuiltinMask, tensor_slot
     match func {
         BuiltinFn::GlobalId => {
             assert!(builtins.global_id, "global_id used without builtin mask");
-            assert!(args.is_empty());
+            assert_eq!(args, []);
             "_goldy_gid".to_string()
         }
         BuiltinFn::LocalId => {
             assert!(builtins.local_id);
-            assert!(args.is_empty());
+            assert_eq!(args, []);
             "_goldy_lid".to_string()
         }
         BuiltinFn::WorkgroupId => {
             assert!(builtins.workgroup_id);
-            assert!(args.is_empty());
+            assert_eq!(args, []);
             "_goldy_wid".to_string()
         }
         BuiltinFn::WorkgroupSize => {
@@ -831,7 +838,7 @@ fn emit_call(func: BuiltinFn, args: &[Expr], builtins: &BuiltinMask, tensor_slot
         BuiltinFn::Sigmoid => format!("goldy_sigmoid({})", join_args(args, builtins, tensor_slots)),
         BuiltinFn::Length => format!("length({})", join_args(args, builtins, tensor_slots)),
         BuiltinFn::WorkgroupBarrier => {
-            assert!(args.is_empty());
+            assert_eq!(args, []);
             "GroupMemoryBarrierWithGroupSync()".to_string()
         }
         BuiltinFn::Float2 => format!("float2({})", join_args(args, builtins, tensor_slots)),
@@ -839,7 +846,7 @@ fn emit_call(func: BuiltinFn, args: &[Expr], builtins: &BuiltinMask, tensor_slot
         BuiltinFn::Float4 => format!("float4({})", join_args(args, builtins, tensor_slots)),
         BuiltinFn::Uint2 => format!("uint2({})", join_args(args, builtins, tensor_slots)),
         BuiltinFn::SubgroupLane => {
-            assert!(args.is_empty());
+            assert_eq!(args, []);
             "WaveGetLaneIndex()".to_string()
         }
         BuiltinFn::SubgroupRead => {
@@ -922,7 +929,7 @@ fn join_args(args: &[Expr], builtins: &BuiltinMask, tensor_slots: &TensorSlots) 
         .join(", ")
 }
 
-fn bin_op_slang(op: BinOp) -> &'static str {
+const fn bin_op_slang(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
         BinOp::Sub => "-",
@@ -945,7 +952,7 @@ fn bin_op_slang(op: BinOp) -> &'static str {
     }
 }
 
-fn unary_op_slang(op: UnaryOp) -> &'static str {
+const fn unary_op_slang(op: UnaryOp) -> &'static str {
     match op {
         UnaryOp::Neg => "-",
         UnaryOp::Not => "!",

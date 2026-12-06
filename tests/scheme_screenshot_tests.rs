@@ -1,6 +1,6 @@
 //! Scheme screenshot tests.
 //!
-//! Reuses the same reference PNGs as the former TaskGraph screenshot suite.
+//! Reuses the same reference PNGs as the former `TaskGraph` screenshot suite.
 #![cfg(all(feature = "graphics", any(feature = "vulkan", feature = "dx12", feature = "metal")))]
 
 mod common;
@@ -29,23 +29,22 @@ fn run_screenshot_test(
     comparisons: &[ComparisonType],
     pixels: Vec<u8>,
 ) {
-    println!("Running scheme screenshot test: {}", name);
+    println!("Running scheme screenshot test: {name}");
 
     let reference_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(reference_path);
 
     match compare_images(&reference_path, width, height, &pixels, comparisons) {
         Ok(()) => {
-            println!("Scheme screenshot test '{}' passed!", name);
+            println!("Scheme screenshot test '{name}' passed!");
         }
         Err(ImageComparisonError::ReferenceNotFound(path)) => {
             panic!(
-                "Reference image not found: {}\n\
-                 To create it, run: cargo run --bin update-screenshots --features update-screenshots",
-                path
+                "Reference image not found: {path}\n\
+                 To create it, run: cargo run --bin update-screenshots --features update-screenshots"
             );
         }
         Err(e) => {
-            panic!("Scheme screenshot test '{}' failed: {}", name, e);
+            panic!("Scheme screenshot test '{name}' failed: {e}");
         }
     }
 }

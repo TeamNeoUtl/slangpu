@@ -11,7 +11,7 @@ use std::sync::Mutex;
 static GPU: Mutex<()> = Mutex::new(());
 
 fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
-    GPU.lock().unwrap_or_else(|e| e.into_inner())
+    GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn runtime() -> Runtime {
@@ -343,10 +343,14 @@ fn narrow_panel_m_and_n_1_to_4_match_reference() {
                     for col in 0..n as usize {
                         let mut acc = 0.0f64;
                         for kk in 0..k as usize {
-                            acc += f64::from(a_host[r * k as usize + kk]) * f64::from(b_host[col * k as usize + kk]);
+                            acc = f64::mul_add(
+                                f64::from(a_host[r * k as usize + kk]),
+                                f64::from(b_host[col * k as usize + kk]),
+                                acc,
+                            );
                         }
                         if beta != 0.0 {
-                            acc += f64::from(beta) * f64::from(init_host[r * n as usize + col]);
+                            acc = f64::mul_add(f64::from(beta), f64::from(init_host[r * n as usize + col]), acc);
                         }
                         let actual = got[r * n as usize + col];
                         assert!(
@@ -393,11 +397,14 @@ fn narrow_panel_m_and_n_1_to_4_match_reference() {
                     for col in 0..n2 as usize {
                         let mut acc = 0.0f64;
                         for kk in 0..k2 as usize {
-                            acc +=
-                                f64::from(a2_host[r * k2 as usize + kk]) * f64::from(b2_host[kk * n2 as usize + col]);
+                            acc = f64::mul_add(
+                                f64::from(a2_host[r * k2 as usize + kk]),
+                                f64::from(b2_host[kk * n2 as usize + col]),
+                                acc,
+                            );
                         }
                         if beta != 0.0 {
-                            acc += f64::from(beta) * f64::from(init2_host[r * n2 as usize + col]);
+                            acc = f64::mul_add(f64::from(beta), f64::from(init2_host[r * n2 as usize + col]), acc);
                         }
                         let actual = got[r * n2 as usize + col];
                         assert!(
@@ -444,11 +451,14 @@ fn narrow_panel_m_and_n_1_to_4_match_reference() {
                     for col in 0..n3 as usize {
                         let mut acc = 0.0f64;
                         for kk in 0..k3 as usize {
-                            acc +=
-                                f64::from(a3_host[r * k3 as usize + kk]) * f64::from(b3_host[kk * n3 as usize + col]);
+                            acc = f64::mul_add(
+                                f64::from(a3_host[r * k3 as usize + kk]),
+                                f64::from(b3_host[kk * n3 as usize + col]),
+                                acc,
+                            );
                         }
                         if beta != 0.0 {
-                            acc += f64::from(beta) * f64::from(init3_host[r * n3 as usize + col]);
+                            acc = f64::mul_add(f64::from(beta), f64::from(init3_host[r * n3 as usize + col]), acc);
                         }
                         let actual = got[r * n3 as usize + col];
                         assert!(

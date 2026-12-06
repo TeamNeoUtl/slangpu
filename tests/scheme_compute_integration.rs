@@ -93,7 +93,7 @@ mod imp {
             .with_parcel(out, NodeAccess::Write)
             .dispatch(1, 1, 1);
         let mut frame = scheme.submit().expect("submit");
-        read_grant_u32(&mut frame, &out, count)
+        read_grant_u32(&mut frame, out, count)
     }
 
     fn write_zeros_to_parcel(ctx: &goldy::Context, parcel: &Parcel, byte_len: usize) {
@@ -101,7 +101,7 @@ mod imp {
         write_to_parcel(ctx, parcel, &vec![0u8; byte_len]).expect("write_to_parcel zeros");
     }
 
-    const DOUBLE_SHADER: &str = r#"
+    const DOUBLE_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -109,9 +109,9 @@ mod imp {
     void cs_main(Scattered<uint> input, Scattered<uint> output, ThreadId id) {
         output[id.x] = input[id.x] * 2;
     }
-    "#;
+    ";
 
-    const IN_PLACE_DOUBLE_SHADER: &str = r#"
+    const IN_PLACE_DOUBLE_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -119,9 +119,9 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] * 2;
     }
-    "#;
+    ";
 
-    const ADD_TEN_SHADER: &str = r#"
+    const ADD_TEN_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -129,9 +129,9 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] + 10;
     }
-    "#;
+    ";
 
-    const FILL_42_SHADER: &str = r#"
+    const FILL_42_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -139,9 +139,9 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = 42;
     }
-    "#;
+    ";
 
-    const FILL_99_SHADER: &str = r#"
+    const FILL_99_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -149,9 +149,9 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = 99;
     }
-    "#;
+    ";
 
-    const SUM_SHADER: &str = r#"
+    const SUM_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -159,9 +159,9 @@ mod imp {
     void cs_main(Scattered<uint> a, Scattered<uint> b, Scattered<uint> out, ThreadId id) {
         out[id.x] = a[id.x] + b[id.x];
     }
-    "#;
+    ";
 
-    const COPY_SHADER: &str = r#"
+    const COPY_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -169,9 +169,9 @@ mod imp {
     void cs_main(Scattered<uint> input, Scattered<uint> output, ThreadId id) {
         output[id.x] = input[id.x];
     }
-    "#;
+    ";
 
-    const INCREMENT_SHADER: &str = r#"
+    const INCREMENT_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -179,18 +179,18 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] + 1;
     }
-    "#;
+    ";
 
-    const FILL_SRC_WITH_INDEX_SHADER: &str = r#"
+    const FILL_SRC_WITH_INDEX_SHADER: &str = r"
     import goldy_exp;
     [goldy_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = id.x;
     }
-    "#;
+    ";
 
-    const WRITE_IOTA_SHADER: &str = r#"
+    const WRITE_IOTA_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -198,9 +198,9 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id) {
         if (id.x < 64) data[id.x] = id.x + 1;
     }
-    "#;
+    ";
 
-    const SIX_SLOT_SUM_SHADER: &str = r#"
+    const SIX_SLOT_SUM_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -212,7 +212,7 @@ mod imp {
         if (idx >= 16) return;
         out[idx] = a[idx] + b[idx] + c[idx] + d[idx] + e[idx];
     }
-    "#;
+    ";
 
     const MINIMAL_SHADER: &str = r#"
     [shader("compute")]
@@ -231,7 +231,7 @@ mod imp {
     /// rather than from the signature: on WebGPU, baking every scalar leaves the user-params
     /// uniform unreferenced, and wgpu's auto layout then stops expecting a binding the
     /// recorded dispatch still supplies.
-    const TINT_SPECIALIZABLE_SHADER: &str = r#"
+    const TINT_SPECIALIZABLE_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -239,11 +239,11 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id, uint factor, uint offset) {
         data[id.x] = id.x * factor + offset;
     }
-    "#;
+    ";
 
     /// A shader with two ordinary `with_param` scalars and no specialization plumbing of its
     /// own. Baking either one is something the runtime can do without the author's help.
-    const SCALED_BIAS_SHADER: &str = r#"
+    const SCALED_BIAS_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -251,7 +251,7 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id, uint factor, uint bias) {
         data[id.x] = id.x * factor + bias;
     }
-    "#;
+    ";
 
     /// Bake a scalar param into the program without touching the shader source.
     ///
@@ -264,7 +264,7 @@ mod imp {
 
         // This test swaps pipelines by hand and counts records; keep the predictor out of it.
         let _spec = goldy::test_support::SpecializationOverride::force_disabled();
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let universal_module = ShaderModule::from_slang(device, SCALED_BIAS_SHADER).expect("universal shader");
         let baked_factor = scalar_specialization_macro("cs_main", 0);
@@ -331,7 +331,7 @@ mod imp {
     /// comes back to the caller's program the moment a baked param changes.
     fn scheme_predictor_specializes_stable_params_transparently(device: &Runtime) {
         let _spec = goldy::test_support::SpecializationOverride::force_enabled();
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         // CPU has no bake macros, so goldy declines to predict there.
         let predicts = device.backend_type() != BackendType::Cpu;
 
@@ -426,7 +426,7 @@ mod imp {
     fn scheme_specialized_variant_swap(device: &Runtime) {
         // This test swaps pipelines by hand and counts records; keep the predictor out of it.
         let _spec = goldy::test_support::SpecializationOverride::force_disabled();
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let universal_module = ShaderModule::from_slang(device, TINT_SPECIALIZABLE_SHADER).expect("universal shader");
         let specialized_module = universal_module
@@ -519,12 +519,12 @@ mod imp {
     // ---------------------------------------------------------------------------
 
     fn scheme_graph_linear_chain(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let double_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, DOUBLE_SHADER).unwrap()).unwrap();
+            ComputePipeline::new(device, &ShaderModule::from_slang(device, DOUBLE_SHADER).unwrap()).unwrap();
         let add_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, ADD_TEN_SHADER).unwrap()).unwrap();
+            ComputePipeline::new(device, &ShaderModule::from_slang(device, ADD_TEN_SHADER).unwrap()).unwrap();
 
         let pool = &device;
         let src = pool
@@ -563,12 +563,10 @@ mod imp {
     }
 
     fn scheme_graph_independent_dispatches(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let pipe_42 =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, FILL_42_SHADER).unwrap()).unwrap();
-        let pipe_99 =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, FILL_99_SHADER).unwrap()).unwrap();
+        let pipe_42 = ComputePipeline::new(device, &ShaderModule::from_slang(device, FILL_42_SHADER).unwrap()).unwrap();
+        let pipe_99 = ComputePipeline::new(device, &ShaderModule::from_slang(device, FILL_99_SHADER).unwrap()).unwrap();
 
         let pool = &device;
         let buf_a = pool
@@ -599,16 +597,16 @@ mod imp {
     }
 
     fn scheme_graph_diamond_dependency(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let fill_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, FILL_SRC_WITH_INDEX_SHADER).unwrap(),
+            device,
+            &ShaderModule::from_slang(device, FILL_SRC_WITH_INDEX_SHADER).unwrap(),
         )
         .unwrap();
         let double_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, DOUBLE_SHADER).unwrap()).unwrap();
-        let sum_pipe = ComputePipeline::new(&device, &ShaderModule::from_slang(&device, SUM_SHADER).unwrap()).unwrap();
+            ComputePipeline::new(device, &ShaderModule::from_slang(device, DOUBLE_SHADER).unwrap()).unwrap();
+        let sum_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, SUM_SHADER).unwrap()).unwrap();
 
         let pool = &device;
         let src = pool
@@ -657,9 +655,9 @@ mod imp {
     }
 
     fn scheme_graph_fill_readback(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let pipe = ComputePipeline::new(&device, &ShaderModule::from_slang(&device, FILL_42_SHADER).unwrap()).unwrap();
+        let pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, FILL_42_SHADER).unwrap()).unwrap();
 
         let pool = &device;
         let buf = pool
@@ -679,10 +677,9 @@ mod imp {
     }
 
     fn scheme_zeros_then_dispatch_reads_zeros(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let copy_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, COPY_SHADER).unwrap()).unwrap();
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).unwrap()).unwrap();
 
         let pool = &device;
         let buf = pool
@@ -709,10 +706,9 @@ mod imp {
     }
 
     fn scheme_write_then_dispatch_reads_uploaded_data(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let copy_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, COPY_SHADER).unwrap()).unwrap();
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).unwrap()).unwrap();
 
         let pool = &device;
         let buf = pool
@@ -740,10 +736,9 @@ mod imp {
     }
 
     fn scheme_stress_zeros_then_dispatch_large(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let copy_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, COPY_SHADER).unwrap()).unwrap();
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).unwrap()).unwrap();
 
         const N: usize = 16384;
         let pool = &device;
@@ -770,10 +765,9 @@ mod imp {
     }
 
     fn scheme_stress_many_zero_writes_many_dispatches(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let copy_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, COPY_SHADER).unwrap()).unwrap();
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).unwrap()).unwrap();
 
         const N: usize = 1024;
         const NUM_BUFS: usize = 8;
@@ -813,10 +807,9 @@ mod imp {
     }
 
     fn scheme_stress_write_then_dispatch_chain(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let copy_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, COPY_SHADER).unwrap()).unwrap();
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).unwrap()).unwrap();
 
         const N: usize = 1024;
         let pool = &device;
@@ -845,12 +838,12 @@ mod imp {
     }
 
     fn scheme_stress_two_phase_submission(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let double_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, DOUBLE_SHADER).unwrap()).unwrap();
+            ComputePipeline::new(device, &ShaderModule::from_slang(device, DOUBLE_SHADER).unwrap()).unwrap();
         let add_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, ADD_TEN_SHADER).unwrap()).unwrap();
+            ComputePipeline::new(device, &ShaderModule::from_slang(device, ADD_TEN_SHADER).unwrap()).unwrap();
 
         const N: usize = 4096;
         let pool = &device;
@@ -888,10 +881,10 @@ mod imp {
     }
 
     fn scheme_stress_rapid_submissions(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let add_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, ADD_TEN_SHADER).unwrap()).unwrap();
+            ComputePipeline::new(device, &ShaderModule::from_slang(device, ADD_TEN_SHADER).unwrap()).unwrap();
 
         const N: usize = 256;
         let pool = &device;
@@ -931,11 +924,11 @@ mod imp {
     // ---------------------------------------------------------------------------
 
     fn scheme_compute_dispatch_empty(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, MINIMAL_SHADER).expect("shader"),
+            device,
+            &ShaderModule::from_slang(device, MINIMAL_SHADER).expect("shader"),
         )
         .expect("pipeline");
 
@@ -945,11 +938,11 @@ mod imp {
     }
 
     fn scheme_compute_write_and_readback(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, IN_PLACE_DOUBLE_SHADER).expect("shader"),
+            device,
+            &ShaderModule::from_slang(device, IN_PLACE_DOUBLE_SHADER).expect("shader"),
         )
         .expect("pipeline");
 
@@ -971,11 +964,11 @@ mod imp {
     }
 
     fn scheme_compute_with_uav_parcel(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, IN_PLACE_DOUBLE_SHADER).expect("shader"),
+            device,
+            &ShaderModule::from_slang(device, IN_PLACE_DOUBLE_SHADER).expect("shader"),
         )
         .expect("pipeline");
 
@@ -997,13 +990,10 @@ mod imp {
     }
 
     fn scheme_compute_with_srv_and_uav_parcels(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("shader"),
-        )
-        .expect("pipeline");
+        let pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).expect("shader"))
+            .expect("pipeline");
 
         let pool = &device;
         let input = pool
@@ -1027,7 +1017,7 @@ mod imp {
     }
 
     fn scheme_parcel_write_zeros_full(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pool = &device;
         let parcel = pool
@@ -1043,7 +1033,7 @@ mod imp {
     }
 
     fn scheme_parcel_write_zeros_partial(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const SENTINEL: u32 = 0xDEAD_BEEF;
         let pool = &device;
@@ -1065,7 +1055,7 @@ mod imp {
     }
 
     fn scheme_parcel_write_zeros_to_end(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const SENTINEL: u32 = 0xCAFE_BABE;
         let pool = &device;
@@ -1087,13 +1077,10 @@ mod imp {
     }
 
     fn scheme_zeros_before_copy_dispatch(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("shader"),
-        )
-        .expect("pipeline");
+        let pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).expect("shader"))
+            .expect("pipeline");
 
         let pool = &device;
         let input = pool
@@ -1121,16 +1108,13 @@ mod imp {
     /// GPU ordering: copy scheme writes 42s → `write_to_parcel` zeros output → increment scheme.
     /// Correct result is 1 (0 + 1). Cross-scheme serialization replaces in-graph `clear_buffer`.
     fn scheme_write_to_parcel_zeros_between_submissions(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let copy_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("shader"),
-        )
-        .expect("copy pipeline");
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).expect("shader"))
+            .expect("copy pipeline");
         let inc_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, INCREMENT_SHADER).expect("shader"),
+            device,
+            &ShaderModule::from_slang(device, INCREMENT_SHADER).expect("shader"),
         )
         .expect("inc pipeline");
 
@@ -1184,13 +1168,10 @@ mod imp {
     /// Cross-scheme ordering: an upload micro-scheme may return its [`Submission`] without
     /// waiting; the next worker [`Scheme::submit`] on the same context still sees the upload.
     fn scheme_upload_frame_unwaited_serializes_before_worker_submit(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let copy_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("shader"),
-        )
-        .expect("pipeline");
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).expect("shader"))
+            .expect("pipeline");
 
         let pool = &device;
         let input = pool
@@ -1222,11 +1203,11 @@ mod imp {
     }
 
     fn scheme_compute_many_resource_slots(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, SIX_SLOT_SUM_SHADER).expect("shader"),
+            device,
+            &ShaderModule::from_slang(device, SIX_SLOT_SUM_SHADER).expect("shader"),
         )
         .expect("pipeline");
 
@@ -1270,18 +1251,15 @@ mod imp {
     }
 
     fn scheme_regular_buffer_write_then_copy(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let write_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, WRITE_IOTA_SHADER).expect("shader"),
+            device,
+            &ShaderModule::from_slang(device, WRITE_IOTA_SHADER).expect("shader"),
         )
         .expect("write pipeline");
-        let copy_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("shader"),
-        )
-        .expect("copy pipeline");
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).expect("shader"))
+            .expect("copy pipeline");
 
         const N: usize = 64;
         let byte_size = N * 4;
@@ -1324,18 +1302,15 @@ mod imp {
     }
 
     fn scheme_transient_buffer_write_then_copy(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let write_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, WRITE_IOTA_SHADER).expect("shader"),
+            device,
+            &ShaderModule::from_slang(device, WRITE_IOTA_SHADER).expect("shader"),
         )
         .expect("write pipeline");
-        let copy_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("shader"),
-        )
-        .expect("copy pipeline");
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).expect("shader"))
+            .expect("copy pipeline");
 
         const N: usize = 64;
         let byte_size = (N * 4) as u64;
@@ -1364,7 +1339,7 @@ mod imp {
         assert_eq!(read_grant_u32(&mut frame, &output, N), expected);
     }
 
-    const WRITE_SCALE_SHADER: &str = r#"
+    const WRITE_SCALE_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -1372,34 +1347,31 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id) {
         if (id.x < 64) data[id.x] = (id.x + 1u) * 100u;
     }
-    "#;
+    ";
 
-    /// Scheme-world analog of `test_transient_buffer_aliased_disjoint_waves` (TaskGraph).
+    /// Scheme-world analog of `test_transient_buffer_aliased_disjoint_waves` (`TaskGraph`).
     ///
-    /// In the TaskGraph model, two transients with disjoint wave lifetimes are aliased onto the
+    /// In the `TaskGraph` model, two transients with disjoint wave lifetimes are aliased onto the
     /// same heap offset within a single submission via graph coloring. Scheme deliberately does
     /// not support within-submission aliasing; instead two separate schemes with a buffer lease
     /// each reuse the same physical backing *across* submissions once the prior epoch retires
     /// (pool high-water recycling). This test verifies that cross-submission correctness:
     /// each scheme observes only its own writes and the outputs are independent.
     fn scheme_transient_buffer_recycling(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let iota_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, WRITE_IOTA_SHADER).expect("shader"),
+            device,
+            &ShaderModule::from_slang(device, WRITE_IOTA_SHADER).expect("shader"),
         )
         .expect("iota pipeline");
         let scale_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, WRITE_SCALE_SHADER).expect("shader"),
+            device,
+            &ShaderModule::from_slang(device, WRITE_SCALE_SHADER).expect("shader"),
         )
         .expect("scale pipeline");
-        let copy_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("shader"),
-        )
-        .expect("copy pipeline");
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).expect("shader"))
+            .expect("copy pipeline");
 
         const N: usize = 64;
         let byte_size = (N * 4) as u64;
@@ -1476,7 +1448,7 @@ mod imp {
     // Duplicated from compute_integration.rs
     // ---------------------------------------------------------------------------
 
-    const PARTICLE_SHADER: &str = r#"
+    const PARTICLE_SHADER: &str = r"
     import goldy_exp;
 
     struct Particle {
@@ -1493,9 +1465,9 @@ mod imp {
         p.position += float2(0.01, 0.01);
         particles[idx] = p;
     }
-    "#;
+    ";
 
-    const TYPED_PAIR_SHADER: &str = r#"
+    const TYPED_PAIR_SHADER: &str = r"
     import goldy_exp;
 
     struct Pair { uint a; uint b; };
@@ -1509,9 +1481,9 @@ mod imp {
         output[idx].a = p.a + p.b;
         output[idx].b = p.a * p.b;
     }
-    "#;
+    ";
 
-    const WRITE_TEXTURE_SHADER: &str = r#"
+    const WRITE_TEXTURE_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -1523,9 +1495,9 @@ mod imp {
             output[int2(id.x, id.y)] = float4(1.0, 0.0, 0.0, 1.0);
         }
     }
-    "#;
+    ";
 
-    const WAVE_SCAN_64_UNIFORM: &str = r#"
+    const WAVE_SCAN_64_UNIFORM: &str = r"
     import goldy_exp;
     groupshared uint sh_scratch[32];
     [goldy_compute]
@@ -1550,9 +1522,9 @@ mod imp {
         GroupMemoryBarrierWithGroupSync();
         OUT[ix] = sh_scratch[wave_ix] + inclusive;
     }
-    "#;
+    ";
 
-    const WAVE_SCAN_64_RAMP: &str = r#"
+    const WAVE_SCAN_64_RAMP: &str = r"
     import goldy_exp;
     groupshared uint sh_scratch[32];
     [goldy_compute]
@@ -1577,9 +1549,9 @@ mod imp {
         GroupMemoryBarrierWithGroupSync();
         OUT[ix] = sh_scratch[wave_ix] + inclusive;
     }
-    "#;
+    ";
 
-    const WAVE_SCAN_256_UNIFORM: &str = r#"
+    const WAVE_SCAN_256_UNIFORM: &str = r"
     import goldy_exp;
     groupshared uint sh_scratch[64];
     [goldy_compute]
@@ -1604,9 +1576,9 @@ mod imp {
         GroupMemoryBarrierWithGroupSync();
         OUT[ix] = sh_scratch[wave_ix] + inclusive;
     }
-    "#;
+    ";
 
-    const REDUCE_64_UNIFORM: &str = r#"
+    const REDUCE_64_UNIFORM: &str = r"
     import goldy_exp;
     groupshared uint sh_scratch[64];
     [goldy_compute]
@@ -1624,9 +1596,9 @@ mod imp {
         }
         OUT[ix] = val;
     }
-    "#;
+    ";
 
-    const INCLUSIVE_SCAN_64_UNIFORM: &str = r#"
+    const INCLUSIVE_SCAN_64_UNIFORM: &str = r"
     import goldy_exp;
     groupshared uint sh_scratch[64];
     [goldy_compute]
@@ -1644,9 +1616,9 @@ mod imp {
         }
         OUT[ix] = val;
     }
-    "#;
+    ";
 
-    const BROADCAST_64: &str = r#"
+    const BROADCAST_64: &str = r"
     import goldy_exp;
     groupshared uint sh_slot[1];
     [goldy_compute]
@@ -1657,9 +1629,9 @@ mod imp {
         GroupMemoryBarrierWithGroupSync();
         OUT[ix] = sh_slot[0];
     }
-    "#;
+    ";
 
-    const UPPER_BOUND_64: &str = r#"
+    const UPPER_BOUND_64: &str = r"
     import goldy_exp;
     groupshared uint sh_ps[64];
     [goldy_compute]
@@ -1670,9 +1642,9 @@ mod imp {
         GroupMemoryBarrierWithGroupSync();
         OUT[ix] = workgroup_upper_bound<6>(ix, sh_ps);
     }
-    "#;
+    ";
 
-    const DUAL_VIEW_WRITE_SHADER: &str = r#"
+    const DUAL_VIEW_WRITE_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -1682,9 +1654,9 @@ mod imp {
         uint y = id.y;
         dst[uint2(x, y)] = float4(float(x) / 255.0, float(y) / 255.0, 0.0, 1.0);
     }
-    "#;
+    ";
 
-    const DUAL_VIEW_READ_SHADER: &str = r#"
+    const DUAL_VIEW_READ_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -1700,13 +1672,13 @@ mod imp {
         uint a = uint(v.w * 255.0 + 0.5);
         out[y * 4 + x] = r | (g << 8) | (b << 16) | (a << 24);
     }
-    "#;
+    ";
 
     fn scheme_compute_with_struct_buffer(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let shader = ShaderModule::from_slang(&device, PARTICLE_SHADER).expect("compile shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("create pipeline");
+        let shader = ShaderModule::from_slang(device, PARTICLE_SHADER).expect("compile shader");
+        let pipeline = ComputePipeline::new(device, &shader).expect("create pipeline");
 
         #[repr(C)]
         #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -1737,7 +1709,7 @@ mod imp {
         scheme.submit().expect("submit with struct buffer");
     }
 
-    const DOUBLE_SHADER_COHERENT: &str = r#"
+    const DOUBLE_SHADER_COHERENT: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -1745,14 +1717,14 @@ mod imp {
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] * 2;
     }
-    "#;
+    ";
 
     /// [`BufferFlags::CPU_READABLE`] is a medium hint — grant readback uses the same path as any buffer parcel.
     fn scheme_cpu_readable_compute_write_and_read(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let shader = ShaderModule::from_slang(&device, DOUBLE_SHADER_COHERENT).expect("compile shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("create pipeline");
+        let shader = ShaderModule::from_slang(device, DOUBLE_SHADER_COHERENT).expect("compile shader");
+        let pipeline = ComputePipeline::new(device, &shader).expect("create pipeline");
 
         const N: usize = 64;
         let initial: Vec<u32> = (0..N as u32).collect();
@@ -1776,7 +1748,7 @@ mod imp {
 
     /// CPU-visible data uploaded via [`write_to_parcel`] round-trips through grant readback.
     fn scheme_cpu_readable_write_to_parcel_roundtrip(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const N: usize = 16;
         let initial: Vec<u32> = vec![0xABCD_1234u32; N];
@@ -1795,10 +1767,10 @@ mod imp {
     }
 
     fn scheme_scattered_typed_variable_assignment(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let shader = ShaderModule::from_slang(&device, TYPED_PAIR_SHADER).expect("compile shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("create pipeline");
+        let shader = ShaderModule::from_slang(device, TYPED_PAIR_SHADER).expect("compile shader");
+        let pipeline = ComputePipeline::new(device, &shader).expect("create pipeline");
 
         #[repr(C)]
         #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -1838,11 +1810,11 @@ mod imp {
     }
 
     fn scheme_compute_write_to_texture(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let format = TextureFormat::Rgba8Unorm;
 
-        let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let shader = ShaderModule::from_slang(device, WRITE_TEXTURE_SHADER).expect("shader");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
 
         let width = 16u32;
         let height = 16u32;
@@ -1871,11 +1843,11 @@ mod imp {
     /// Verify that a [`goldy::Texture`] from [`Runtime`] can be bound via
     /// [`goldy::scheme::SchemeNodeBuilder::with_parcel`] using its parcel stamp.
     fn scheme_with_parcel_raw_texture(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let format = TextureFormat::Rgba8Unorm;
 
-        let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let shader = ShaderModule::from_slang(device, WRITE_TEXTURE_SHADER).expect("shader");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
 
         let width = 8u32;
         let height = 8u32;
@@ -1885,7 +1857,7 @@ mod imp {
         let bpp = format.bytes_per_pixel() as usize;
         let zeros = vec![0u8; (width * height) as usize * bpp];
         let texture = test_alloc_texture(
-            &device,
+            device,
             &zeros,
             width,
             height,
@@ -1913,7 +1885,7 @@ mod imp {
     }
 
     fn scheme_wave_inclusive_scan_uniform_64(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let pool = &device;
         let out = pool
             .acquire_buffer(64 * 4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -1925,7 +1897,7 @@ mod imp {
     }
 
     fn scheme_wave_inclusive_scan_ramp_64(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let pool = &device;
         let out = pool
             .acquire_buffer(64 * 4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -1939,7 +1911,7 @@ mod imp {
     }
 
     fn scheme_wave_inclusive_scan_uniform_256(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let pool = &device;
         let out = pool
             .acquire_buffer(256 * 4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -1951,7 +1923,7 @@ mod imp {
     }
 
     fn scheme_workgroup_reduce_uint_correct(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let pool = &device;
         let out = pool
             .acquire_buffer(64 * 4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -1961,7 +1933,7 @@ mod imp {
     }
 
     fn scheme_workgroup_inclusive_scan_uint_correct(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let pool = &device;
         let out = pool
             .acquire_buffer(64 * 4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -1973,7 +1945,7 @@ mod imp {
     }
 
     fn scheme_workgroup_broadcast_correct(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let pool = &device;
         let out = pool
             .acquire_buffer(64 * 4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -1985,7 +1957,7 @@ mod imp {
     }
 
     fn scheme_workgroup_upper_bound_linear(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let pool = &device;
         let out = pool
             .acquire_buffer(64 * 4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -2001,7 +1973,7 @@ mod imp {
         const H: u32 = 4;
         const N: usize = (W * H) as usize;
 
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let format = TextureFormat::Rgba8Unorm;
 
         let pool = &device;
@@ -2019,11 +1991,11 @@ mod imp {
             .acquire_buffer((N * 4) as u64, BufferKind::Scattered, None, BufferFlags::empty(), None)
             .expect("out");
 
-        let write_shader = ShaderModule::from_slang(&device, DUAL_VIEW_WRITE_SHADER).expect("write shader");
-        let write_pipeline = ComputePipeline::new(&device, &write_shader).expect("write pipeline");
-        let read_shader = ShaderModule::from_slang(&device, DUAL_VIEW_READ_SHADER).expect("read shader");
-        let read_pipeline = ComputePipeline::new(&device, &read_shader).expect("read pipeline");
-        let sampler = Sampler::nearest(&device).expect("sampler");
+        let write_shader = ShaderModule::from_slang(device, DUAL_VIEW_WRITE_SHADER).expect("write shader");
+        let write_pipeline = ComputePipeline::new(device, &write_shader).expect("write pipeline");
+        let read_shader = ShaderModule::from_slang(device, DUAL_VIEW_READ_SHADER).expect("read shader");
+        let read_pipeline = ComputePipeline::new(device, &read_shader).expect("read pipeline");
+        let sampler = Sampler::nearest(device).expect("sampler");
 
         let mut scheme = Scheme::new(&ctx);
         scheme
@@ -2058,11 +2030,11 @@ mod imp {
     }
 
     fn scheme_two_contexts_both_submit_and_complete(device: &Runtime) {
-        let ctx_a = submission_context(&device);
-        let ctx_b = submission_context(&device);
+        let ctx_a = submission_context(device);
+        let ctx_b = submission_context(device);
 
-        let shader = ShaderModule::from_slang(&device, IN_PLACE_DOUBLE_SHADER).expect("shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let shader = ShaderModule::from_slang(device, IN_PLACE_DOUBLE_SHADER).expect("shader");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
 
         let pool = &device;
         let buf_a = pool
@@ -2095,8 +2067,8 @@ mod imp {
     }
 
     fn scheme_two_contexts_reclaim_independently(device: &Runtime) {
-        let ctx_a = submission_context(&device);
-        let _ctx_b = submission_context(&device);
+        let ctx_a = submission_context(device);
+        let _ctx_b = submission_context(device);
 
         let pool = &device;
         let buf = pool
@@ -2130,13 +2102,10 @@ mod imp {
     fn scheme_deposit_buffer_reuse_across_submissions(device: &Runtime) {
         const N: usize = 16;
 
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let pipeline = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("shader"),
-        )
-        .expect("pipeline");
+        let pipeline = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).expect("shader"))
+            .expect("pipeline");
 
         let pool = &device;
         let mid = pool
@@ -2216,18 +2185,18 @@ mod imp {
     // ---------------------------------------------------------------------------
 
     fn scheme_uniform_param_uint_roundtrip(device: &Runtime) {
-        const SHADER: &str = r#"
+        const SHADER: &str = r"
     import goldy_exp;
     [goldy_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> out, uint value, ThreadId id) {
         out[0] = value;
     }
-    "#;
+    ";
 
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("compile");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let ctx = submission_context(device);
+        let shader = ShaderModule::from_slang(device, SHADER).expect("compile");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
         let pool = &device;
         let out = pool
             .acquire_buffer(4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -2245,18 +2214,18 @@ mod imp {
     }
 
     fn scheme_uniform_param_uint_zero(device: &Runtime) {
-        const SHADER: &str = r#"
+        const SHADER: &str = r"
     import goldy_exp;
     [goldy_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> out, uint value, ThreadId id) {
         out[0] = value;
     }
-    "#;
+    ";
 
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("compile");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let ctx = submission_context(device);
+        let shader = ShaderModule::from_slang(device, SHADER).expect("compile");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
         let pool = &device;
         let out = pool
             .acquire_buffer_with_data(&[0xDEAD_BEEFu32], BufferKind::Scattered)
@@ -2273,18 +2242,18 @@ mod imp {
     }
 
     fn scheme_uniform_param_uint_max(device: &Runtime) {
-        const SHADER: &str = r#"
+        const SHADER: &str = r"
     import goldy_exp;
     [goldy_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> out, uint value, ThreadId id) {
         out[0] = value;
     }
-    "#;
+    ";
 
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("compile");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let ctx = submission_context(device);
+        let shader = ShaderModule::from_slang(device, SHADER).expect("compile");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
         let pool = &device;
         let out = pool
             .acquire_buffer(4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -2301,24 +2270,24 @@ mod imp {
     }
 
     fn scheme_uniform_param_float_reinterpret(device: &Runtime) {
-        const SHADER: &str = r#"
+        const SHADER: &str = r"
     import goldy_exp;
     [goldy_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<float> out, float value, ThreadId id) {
         out[0] = value;
     }
-    "#;
+    ";
 
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("compile");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let ctx = submission_context(device);
+        let shader = ShaderModule::from_slang(device, SHADER).expect("compile");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
         let pool = &device;
         let out = pool
             .acquire_buffer(4, BufferKind::Scattered, None, BufferFlags::empty(), None)
             .expect("out");
 
-        #[allow(clippy::approx_constant)]
+        #[expect(clippy::approx_constant)]
         let value: f32 = 3.14159;
         let bits = value.to_bits();
 
@@ -2333,7 +2302,7 @@ mod imp {
     }
 
     fn scheme_uniform_two_independent_scalar_params(device: &Runtime) {
-        const SHADER: &str = r#"
+        const SHADER: &str = r"
     import goldy_exp;
     [goldy_compute]
     [numthreads(1, 1, 1)]
@@ -2341,11 +2310,11 @@ mod imp {
         out[0] = a;
         out[1] = b;
     }
-    "#;
+    ";
 
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("compile");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let ctx = submission_context(device);
+        let shader = ShaderModule::from_slang(device, SHADER).expect("compile");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
         let pool = &device;
         let out = pool
             .acquire_buffer(8, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -2368,18 +2337,18 @@ mod imp {
     }
 
     fn scheme_uniform_scalar_after_two_buffer_params(device: &Runtime) {
-        const SHADER: &str = r#"
+        const SHADER: &str = r"
     import goldy_exp;
     [goldy_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> inp, Scattered<uint> out, uint offset, ThreadId id) {
         out[id.x] = inp[id.x] + offset;
     }
-    "#;
+    ";
 
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("compile");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let ctx = submission_context(device);
+        let shader = ShaderModule::from_slang(device, SHADER).expect("compile");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
 
         const N: usize = 64;
         let input: Vec<u32> = (0..N as u32).collect();
@@ -2407,18 +2376,18 @@ mod imp {
     }
 
     fn scheme_dispatch_batch_distinct_scalars(device: &Runtime) {
-        const SHADER: &str = r#"
+        const SHADER: &str = r"
     import goldy_exp;
     [goldy_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> out, uint value, ThreadId id) {
         out[0] = value;
     }
-    "#;
+    ";
 
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("compile");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
+        let ctx = submission_context(device);
+        let shader = ShaderModule::from_slang(device, SHADER).expect("compile");
+        let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
         let pool = &device;
         let a = pool
             .acquire_buffer(4, BufferKind::Scattered, None, BufferFlags::empty(), None)
@@ -2451,11 +2420,11 @@ mod imp {
     fn scheme_buffer_view_copy_between_sub_regions(device: &Runtime) {
         use goldy::{ordinal, Init};
 
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pipeline = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("compile shader"),
+            device,
+            &ShaderModule::from_slang(device, COPY_SHADER).expect("compile shader"),
         )
         .expect("create pipeline");
 
@@ -2496,11 +2465,11 @@ mod imp {
     fn scheme_buffer_view_isolation(device: &Runtime) {
         use goldy::{ordinal, Init};
 
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pipeline = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, IN_PLACE_DOUBLE_SHADER).expect("compile shader"),
+            device,
+            &ShaderModule::from_slang(device, IN_PLACE_DOUBLE_SHADER).expect("compile shader"),
         )
         .expect("create pipeline");
 
@@ -2532,11 +2501,7 @@ mod imp {
         let result = read_grant_u32(&mut submission, &cells[1], N);
         for (i, &val) in result.iter().enumerate() {
             let expected = ((i + 1) as u32) * 2;
-            assert_eq!(
-                val, expected,
-                "field[{}]: expected {} (doubled), got {}",
-                i, expected, val
-            );
+            assert_eq!(val, expected, "field[{i}]: expected {expected} (doubled), got {val}");
         }
     }
 
@@ -2544,7 +2509,7 @@ mod imp {
     // Indirect dispatch (DispatchShape parcels)
     // ---------------------------------------------------------------------------
 
-    const WRITE_DISPATCH_SHAPE_SHADER: &str = r#"
+    const WRITE_DISPATCH_SHAPE_SHADER: &str = r"
     import goldy_exp;
 
     [goldy_compute]
@@ -2556,20 +2521,20 @@ mod imp {
         s.z = 1;
         shape[0] = s;
     }
-    "#;
+    ";
 
     /// Producer writes `DispatchShape{4,1,1}`; consumer `dispatch(&shape)` doubles 256 values.
     fn scheme_compute_dispatch_indirect(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let write_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, WRITE_DISPATCH_SHAPE_SHADER).expect("compile write shape shader"),
+            device,
+            &ShaderModule::from_slang(device, WRITE_DISPATCH_SHAPE_SHADER).expect("compile write shape shader"),
         )
         .expect("create write pipeline");
         let work_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, IN_PLACE_DOUBLE_SHADER).expect("compile double shader"),
+            device,
+            &ShaderModule::from_slang(device, IN_PLACE_DOUBLE_SHADER).expect("compile double shader"),
         )
         .expect("create work pipeline");
 
@@ -2590,7 +2555,7 @@ mod imp {
         scheme
             .node("work", &work_pipe)
             .with_parcel(&work, NodeAccess::ReadWrite)
-            .dispatch_shape_parcel(&*shape)
+            .dispatch_shape_parcel(&shape)
             .expect("indirect dispatch");
 
         let mut submission = scheme.submit().expect("submit");
@@ -2602,11 +2567,11 @@ mod imp {
 
     /// Indirect dispatch fails when the shape parcel's backing buffer was released before submit.
     fn scheme_dispatch_indirect_invalid_buffer(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let work_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, DOUBLE_SHADER).expect("compile double shader"),
+            device,
+            &ShaderModule::from_slang(device, DOUBLE_SHADER).expect("compile double shader"),
         )
         .expect("create work pipeline");
 
@@ -2623,7 +2588,7 @@ mod imp {
             scheme
                 .node("work", &work_pipe)
                 .with_parcel(&work, NodeAccess::Write)
-                .dispatch_shape_parcel(&*shape)
+                .dispatch_shape_parcel(&shape)
                 .expect("record indirect dispatch");
             drop(shape);
         }
@@ -2634,11 +2599,11 @@ mod imp {
 
     /// Non-`DispatchShape` parcels are rejected at scheme-build time.
     fn scheme_dispatch_indirect_wrong_type_rejected(device: &Runtime) {
-        let _ctx = submission_context(&device);
+        let _ctx = submission_context(device);
 
         let work_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, DOUBLE_SHADER).expect("compile double shader"),
+            device,
+            &ShaderModule::from_slang(device, DOUBLE_SHADER).expect("compile double shader"),
         )
         .expect("create work pipeline");
 
@@ -2654,7 +2619,7 @@ mod imp {
         let err = scheme
             .node("work", &work_pipe)
             .with_parcel(&work, NodeAccess::Write)
-            .dispatch_shape_parcel(&*shape)
+            .dispatch_shape_parcel(&shape)
             .expect_err("wrong element stride must be rejected");
         let msg = format!("{err:?}");
         assert!(
@@ -2665,16 +2630,16 @@ mod imp {
 
     /// Zero-fill via upload, then producer-written indirect shape, then copy dispatch.
     fn scheme_stress_zeros_then_indirect_dispatch(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let write_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, WRITE_DISPATCH_SHAPE_SHADER).expect("compile write shape shader"),
+            device,
+            &ShaderModule::from_slang(device, WRITE_DISPATCH_SHAPE_SHADER).expect("compile write shape shader"),
         )
         .expect("create write pipeline");
         let copy_pipe = ComputePipeline::new(
-            &device,
-            &ShaderModule::from_slang(&device, COPY_SHADER).expect("compile copy shader"),
+            device,
+            &ShaderModule::from_slang(device, COPY_SHADER).expect("compile copy shader"),
         )
         .expect("create copy pipeline");
 
@@ -2701,7 +2666,7 @@ mod imp {
             .node("copy_indirect", &copy_pipe)
             .with_parcel(&src, NodeAccess::Read)
             .with_parcel(&out, NodeAccess::Write)
-            .dispatch_shape_parcel(&*shape)
+            .dispatch_shape_parcel(&shape)
             .expect("indirect dispatch");
 
         let mut submission = scheme.submit().expect("submit");
@@ -2724,10 +2689,9 @@ mod imp {
     /// Because the scheme contains deposit copy nodes it is never retained — it
     /// records fresh on every `submit()`.
     fn scheme_stress_alternating_write_dispatch(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
-        let copy_pipe =
-            ComputePipeline::new(&device, &ShaderModule::from_slang(&device, COPY_SHADER).unwrap()).unwrap();
+        let copy_pipe = ComputePipeline::new(device, &ShaderModule::from_slang(device, COPY_SHADER).unwrap()).unwrap();
 
         const N: usize = 256;
         let pool = &device;
@@ -2784,7 +2748,7 @@ mod imp {
     // ─── clear_parcel ─────────────────────────────────────────────────────
 
     fn scheme_clear_parcel_full(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const N: usize = 64;
         let byte_size = (N * 4) as u64;
@@ -2797,14 +2761,14 @@ mod imp {
         scheme.clear_parcel(&buf, 0, byte_size).expect("clear_parcel");
         let mut frame = scheme.submit().expect("submit");
 
-        let result = read_grant_u32(&mut frame, &*buf, N);
+        let result = read_grant_u32(&mut frame, &buf, N);
         for (i, &val) in result.iter().enumerate() {
             assert_eq!(val, 0, "element {i} should be zero after full clear");
         }
     }
 
     fn scheme_clear_parcel_partial_preserves_edges(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         // 64 u32s: indices [0..16] = 0xAAAA, [16..48] = 0xBBBB (to be cleared), [48..64] = 0xCCCC
         const N: usize = 64;
@@ -2829,7 +2793,7 @@ mod imp {
         scheme.clear_parcel(&buf, 16 * 4, 32 * 4).expect("clear_parcel");
         let mut frame = scheme.submit().expect("submit");
 
-        let result = read_grant_u32(&mut frame, &*buf, N);
+        let result = read_grant_u32(&mut frame, &buf, N);
         for i in 0..16 {
             assert_eq!(
                 result[i], 0xAAAA_AAAAu32,
@@ -2848,7 +2812,7 @@ mod imp {
     }
 
     fn scheme_clear_parcel_size_zero_fills_to_end(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         // 64 u32s: first 16 stay, rest cleared via size=0 (fill-to-end).
         const N: usize = 64;
@@ -2864,7 +2828,7 @@ mod imp {
         scheme.clear_parcel(&buf, 16 * 4, 0).expect("clear_parcel size=0");
         let mut frame = scheme.submit().expect("submit");
 
-        let result = read_grant_u32(&mut frame, &*buf, N);
+        let result = read_grant_u32(&mut frame, &buf, N);
         for i in 0..16 {
             assert_eq!(result[i], init[i], "element {i} before offset should be unchanged");
         }
@@ -2877,7 +2841,7 @@ mod imp {
     }
 
     fn scheme_clear_parcel_requires_buffer_parcel(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pool = &device;
         let tex_parcel = pool
@@ -2899,7 +2863,7 @@ mod imp {
     // ─── copy_buffer_parcel ───────────────────────────────────────────────────────
 
     fn scheme_copy_buffer_parcel_basic(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const N: usize = 64;
         let byte_size = (N * 4) as u64;
@@ -2917,14 +2881,14 @@ mod imp {
             .expect("copy_buffer_parcel");
         let mut frame = scheme.submit().expect("submit");
 
-        let result = read_grant_u32(&mut frame, &*dst, N);
+        let result = read_grant_u32(&mut frame, &dst, N);
         for (i, &val) in result.iter().enumerate() {
             assert_eq!(val, i as u32 + 1, "dst[{i}]: expected {}, got {val}", i + 1);
         }
     }
 
     fn scheme_copy_buffer_parcel_partial_with_offsets(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         // src: 64 u32s [0..63]. Copy src[16..32] (bytes 64..128) into dst[0..16].
         const N_SRC: usize = 64;
@@ -2949,7 +2913,7 @@ mod imp {
             .expect("copy_buffer_parcel");
         let mut frame = scheme.submit().expect("submit");
 
-        let result = read_grant_u32(&mut frame, &*dst, N_DST);
+        let result = read_grant_u32(&mut frame, &dst, N_DST);
         for (i, &val) in result.iter().enumerate() {
             let expected = 16u32 + i as u32;
             assert_eq!(val, expected, "dst[{i}]: expected {expected}, got {val}");
@@ -2957,7 +2921,7 @@ mod imp {
     }
 
     fn scheme_copy_buffer_parcel_rejects_texture_src(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pool = &device;
         let tex = pool
@@ -2980,7 +2944,7 @@ mod imp {
     }
 
     fn scheme_copy_buffer_parcel_rejects_texture_dst(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pool = &device;
         let buf = pool
@@ -3003,7 +2967,7 @@ mod imp {
     }
 
     fn scheme_copy_buffer_parcel_resubmit_does_not_rerecord(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const N: usize = 64;
         let byte_size = (N * 4) as u64;
@@ -3038,8 +3002,8 @@ mod imp {
         );
 
         // Data should be correct on both frames.
-        let result1 = read_grant_u32(&mut frame1, &*dst, N);
-        let result2 = read_grant_u32(&mut frame2, &*dst, N);
+        let result1 = read_grant_u32(&mut frame1, &dst, N);
+        let result2 = read_grant_u32(&mut frame2, &dst, N);
         for i in 0..N {
             assert_eq!(result1[i], i as u32, "frame1 dst[{i}]");
             assert_eq!(result2[i], i as u32, "frame2 dst[{i}]");
@@ -3048,14 +3012,14 @@ mod imp {
 
     // ─── CPU_WRITABLE staging ─────────────────────────────────────────────────────
 
-    /// CPU_WRITABLE `Buffer::write` then same-frame scheme `copy_buffer_parcel`.
+    /// `CPU_WRITABLE` `Buffer::write` then same-frame scheme `copy_buffer_parcel`.
     ///
     /// Covers the staging contract: a settled/fresh host write is GPU-visible via the
     /// recorded copy without a Metal blit+wait on the write path (see `Buffer::write` /
     /// `BufferFlags::CPU_WRITABLE`). Distinct from the CPU→CPU roundtrip in
     /// `compute_integration::test_cpu_writable_write_read_roundtrip`.
     fn scheme_cpu_writable_staging_write_then_copy(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const N: usize = 64;
         let byte_size = (N * 4) as u64;
@@ -3079,14 +3043,14 @@ mod imp {
             .expect("copy_buffer_parcel");
         let mut frame = scheme.submit().expect("submit");
 
-        let result = read_grant_u32(&mut frame, &*dst, N);
+        let result = read_grant_u32(&mut frame, &dst, N);
         for (i, &val) in result.iter().enumerate() {
             assert_eq!(val, data[i], "dst[{i}]: expected {:08X}, got {:08X}", data[i], val);
         }
     }
 
     fn scheme_cpu_writable_staging_update_each_frame(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const N: usize = 64;
         let byte_size = (N * 4) as u64;
@@ -3113,7 +3077,7 @@ mod imp {
 
         // Frame 1: staging has bytes1.
         let mut frame1 = scheme.submit().expect("frame1 submit");
-        let result1 = read_grant_u32(&mut frame1, &*dst, N);
+        let result1 = read_grant_u32(&mut frame1, &dst, N);
         for (i, &val) in result1.iter().enumerate() {
             assert_eq!(val, data1[i], "frame1 dst[{i}]");
         }
@@ -3123,7 +3087,7 @@ mod imp {
 
         // Frame 2: resubmit with new staging data; topology unchanged → no re-record.
         let mut frame2 = scheme.submit().expect("frame2 submit");
-        let result2 = read_grant_u32(&mut frame2, &*dst, N);
+        let result2 = read_grant_u32(&mut frame2, &dst, N);
         for (i, &val) in result2.iter().enumerate() {
             assert_eq!(val, data2[i], "frame2 dst[{i}]");
         }
@@ -3140,7 +3104,7 @@ mod imp {
     // ─── write_texture ─────────────────────────────────────────────────────
 
     fn scheme_write_texture_round_trip(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const W: u32 = 8;
         const H: u32 = 8;
@@ -3152,7 +3116,7 @@ mod imp {
             })
             .collect();
         let texture = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; (W * H * 4) as usize],
             W,
             H,
@@ -3162,7 +3126,7 @@ mod imp {
         );
 
         let mut scheme = Scheme::new(&ctx);
-        let capacity = (W * H * 4) as u64;
+        let capacity = u64::from(W * H * 4);
         let deposit = MemoryExchange::new(&ctx)
             .bind_deposit(&mut scheme, DepositTarget::texture(&texture, 0, 0, W, H, capacity, 0))
             .expect("bind deposit");
@@ -3178,9 +3142,9 @@ mod imp {
     }
 
     fn scheme_write_texture_wrong_size_returns_error(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let texture = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; 8 * 8 * 4],
             8,
             8,
@@ -3203,10 +3167,10 @@ mod imp {
     }
 
     fn scheme_write_texture_marks_scheme_dirty(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let texture = test_alloc_texture(
-            &device,
-            &vec![0u8; 4 * 4 * 4],
+            device,
+            &[0u8; 4 * 4 * 4],
             4,
             4,
             TextureFormat::Rgba8Unorm,
@@ -3234,13 +3198,13 @@ mod imp {
     // ─── write_texture_region ─────────────────────────────────────────────
 
     fn scheme_write_texture_region_round_trip(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const W: u32 = 8;
         const H: u32 = 8;
         // Initialize with zeros.
         let texture = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; (W * H * 4) as usize],
             W,
             H,
@@ -3254,10 +3218,10 @@ mod imp {
         const RY: u32 = 2;
         const RW: u32 = 4;
         const RH: u32 = 4;
-        let region_pixels: Vec<u8> = vec![200u8, 100u8, 50u8, 255u8].repeat((RW * RH) as usize);
+        let region_pixels: Vec<u8> = [200u8, 100u8, 50u8, 255u8].repeat((RW * RH) as usize);
 
         let mut scheme = Scheme::new(&ctx);
-        let region_capacity = (RW * RH * 4) as u64;
+        let region_capacity = u64::from(RW * RH * 4);
         let deposit = MemoryExchange::new(&ctx)
             .bind_deposit(
                 &mut scheme,
@@ -3290,9 +3254,9 @@ mod imp {
     }
 
     fn scheme_write_texture_region_oob_returns_error(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let texture = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; 8 * 8 * 4],
             8,
             8,
@@ -3312,12 +3276,12 @@ mod imp {
     }
 
     fn scheme_write_texture_region_multiple_non_overlapping(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const W: u32 = 8;
         const H: u32 = 8;
         let texture = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; (W * H * 4) as usize],
             W,
             H,
@@ -3327,8 +3291,8 @@ mod imp {
         );
 
         // Top-left 4×4 → red (255,0,0,255). Bottom-right 4×4 → blue (0,0,255,255).
-        let red: Vec<u8> = vec![255u8, 0, 0, 255].repeat(16);
-        let blue: Vec<u8> = vec![0u8, 0, 255, 255].repeat(16);
+        let red: Vec<u8> = [255u8, 0, 0, 255].repeat(16);
+        let blue: Vec<u8> = [0u8, 0, 255, 255].repeat(16);
 
         let mut scheme = Scheme::new(&ctx);
         let memory = MemoryExchange::new(&ctx);
@@ -3375,16 +3339,16 @@ mod imp {
     // ─── copy_texture_region ───────────────────────────────────────────────────
 
     fn scheme_copy_texture_region_offset_preserves_untouched(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const SW: u32 = 4;
         const SH: u32 = 4;
         const DW: u32 = 8;
         const DH: u32 = 8;
         // Source: solid red.
-        let src_pixels: Vec<u8> = vec![255u8, 0, 0, 255].repeat((SW * SH) as usize);
+        let src_pixels: Vec<u8> = [255u8, 0, 0, 255].repeat((SW * SH) as usize);
         let src = test_alloc_texture(
-            &device,
+            device,
             &src_pixels,
             SW,
             SH,
@@ -3394,7 +3358,7 @@ mod imp {
         );
         // Destination: solid black.
         let dst = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; (DW * DH * 4) as usize],
             DW,
             DH,
@@ -3428,10 +3392,10 @@ mod imp {
     }
 
     fn scheme_copy_texture_region_validation_failures(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let a = test_alloc_texture(
-            &device,
-            &vec![0u8; 4 * 4 * 4],
+            device,
+            &[0u8; 4 * 4 * 4],
             4,
             4,
             TextureFormat::Rgba8Unorm,
@@ -3439,8 +3403,8 @@ mod imp {
             TextureFlags::COPY_SRC | TextureFlags::COPY_DST,
         );
         let b = test_alloc_texture(
-            &device,
-            &vec![0u8; 4 * 4 * 4],
+            device,
+            &[0u8; 4 * 4 * 4],
             4,
             4,
             TextureFormat::Rgba8Unorm,
@@ -3469,12 +3433,12 @@ mod imp {
     fn scheme_copy_texture_region_then_worker_read_orders(device: &Runtime) {
         // Upload-scheme region copy then a second scheme host claim must observe the written
         // pixels (cross-scheme parcel ledger ordering).
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         const W: u32 = 4;
         const H: u32 = 4;
-        let src_pixels: Vec<u8> = vec![10u8, 20, 30, 255].repeat((W * H) as usize);
+        let src_pixels: Vec<u8> = [10u8, 20, 30, 255].repeat((W * H) as usize);
         let src = test_alloc_texture(
-            &device,
+            device,
             &src_pixels,
             W,
             H,
@@ -3483,7 +3447,7 @@ mod imp {
             TextureFlags::COPY_SRC,
         );
         let dst = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; (W * H * 4) as usize],
             W,
             H,
@@ -3507,11 +3471,11 @@ mod imp {
     // ─── copy_buffer_to_texture_parcel ───────────────────────────────────────────
 
     fn scheme_copy_buffer_to_texture_parcel_full_texture(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const W: u32 = 4;
         const H: u32 = 4;
-        let byte_size = (W * H * 4) as u64;
+        let byte_size = u64::from(W * H * 4);
 
         // Build a known RGBA pixel pattern.
         let pixels: Vec<u8> = (0..W * H)
@@ -3531,7 +3495,7 @@ mod imp {
 
         // Destination texture (COPY_DST for buffer→texture copy; COPY_SRC for host claim).
         let texture = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; (W * H * 4) as usize],
             W,
             H,
@@ -3555,14 +3519,14 @@ mod imp {
     }
 
     fn scheme_copy_buffer_to_texture_parcel_oob_returns_error(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pool = &device;
         let staging = pool
             .acquire_buffer(64, BufferKind::Scattered, None, BufferFlags::CPU_WRITABLE, None)
             .expect("staging");
         let texture = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; 8 * 8 * 4],
             8,
             8,
@@ -3581,7 +3545,7 @@ mod imp {
     }
 
     fn scheme_copy_buffer_to_texture_parcel_rejects_texture_src(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         let pool = &device;
         // Use a texture parcel (not a buffer) as the src — should error.
@@ -3596,8 +3560,8 @@ mod imp {
             )
             .expect("tex_parcel");
         let dst_texture = test_alloc_texture(
-            &device,
-            &vec![0u8; 4 * 4 * 4],
+            device,
+            &[0u8; 4 * 4 * 4],
             4,
             4,
             TextureFormat::Rgba8Unorm,
@@ -3614,11 +3578,11 @@ mod imp {
     }
 
     fn scheme_copy_buffer_to_texture_parcel_resubmit_is_retained(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const W: u32 = 4;
         const H: u32 = 4;
-        let byte_size = (W * H * 4) as u64;
+        let byte_size = u64::from(W * H * 4);
         let pixels = vec![128u8; byte_size as usize];
 
         let pool = &device;
@@ -3627,7 +3591,7 @@ mod imp {
             .expect("staging");
         staging.write(0, &pixels).expect("staging.write");
         let texture = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; byte_size as usize],
             W,
             H,
@@ -3666,7 +3630,7 @@ mod imp {
     /// `partition_copy_texture_layout_fingerprint` comments but is not wired through the
     /// `ir_clean` sticky-key path.
     fn scheme_copy_buffer_to_texture_pitched_resubmit_is_retained(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
 
         const W: u32 = 4;
         const H: u32 = 4;
@@ -3695,7 +3659,7 @@ mod imp {
                 let row_bytes = footprint.tight_row_bytes() as usize;
                 for row in 0..H {
                     let src = &pixels[row as usize * row_bytes..(row as usize + 1) * row_bytes];
-                    let dst_off = footprint.footprint_offset + row as u64 * footprint.row_pitch as u64;
+                    let dst_off = footprint.footprint_offset + u64::from(row) * u64::from(footprint.row_pitch);
                     buf.write(dst_off, src).expect("write pitched row");
                 }
             }
@@ -3704,7 +3668,7 @@ mod imp {
         write_pitched(&staging);
 
         let texture = test_alloc_texture(
-            &device,
+            device,
             &vec![0u8; tight_len],
             W,
             H,
@@ -3716,7 +3680,7 @@ mod imp {
         let mut scheme = Scheme::new(&ctx);
         scheme
             .copy_buffer_to_texture_parcel(
-                &staging.whole(),
+                staging.whole(),
                 footprint.footprint_offset,
                 footprint.row_pitch,
                 &texture,
@@ -3887,9 +3851,9 @@ mod imp {
     /// the *reader's* own lease/wait, not by a baked prologue barrier in the worker's CB, so
     /// the worker records exactly once and resubmits thereafter.
     fn cross_scheme_grant_read_reader_is_topology_invisible(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let mut reader = cross_retention_buffer_reader(&ctx, &buffers.shared);
@@ -3906,9 +3870,9 @@ mod imp {
     /// exactly one worker topology record, then the worker resubmits (mirrors a
     /// worker + texture readback path that produces `records == 2`).
     fn cross_scheme_copy_reader_forces_one_topology_record(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let (mut reader, _dst) = cross_retention_copy_reader(&ctx, &buffers.shared);
@@ -3923,9 +3887,9 @@ mod imp {
 
     /// Write + grant-read in one scheme: no foreign topology edge, so one record only.
     fn single_scheme_write_then_readback_records_once(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut scheme = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
 
@@ -3955,9 +3919,9 @@ mod imp {
 
     /// `grant_read` steady state stays at one record for many frames (no thrash, no drift).
     fn cross_scheme_grant_reader_steady_state_stays_at_one(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let mut reader = cross_retention_buffer_reader(&ctx, &buffers.shared);
@@ -3973,9 +3937,9 @@ mod imp {
     /// After the one-time topology refresh (topology-visible copy reader), additional frames
     /// must not re-record.
     fn cross_scheme_copy_reader_steady_state_does_not_thrash(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let (mut reader, _dst) = cross_retention_copy_reader(&ctx, &buffers.shared);
@@ -3990,9 +3954,9 @@ mod imp {
 
     /// A foreign writer on the shared parcel causes the same one-time topology record.
     fn cross_scheme_foreign_writer_forces_one_topology_record(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let mut foreign_writer = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
@@ -4018,11 +3982,11 @@ mod imp {
     /// What is order-*independent* is the steady state: after warmup the worker stops
     /// re-recording and resubmits its retained command buffer.
     fn cross_scheme_submit_order_steady_state_is_stable(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
 
         let run = |reader_first: bool| -> (Scheme, CrossRetentionBuffers) {
-            let buffers = cross_retention_buffers(&device);
+            let buffers = cross_retention_buffers(device);
             let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
             let (mut reader, _dst) = cross_retention_copy_reader(&ctx, &buffers.shared);
             const FRAMES: u64 = 4;
@@ -4067,9 +4031,9 @@ mod imp {
     /// Two topology-visible foreign readers on the same parcel still cost the worker only one
     /// topology record (the interaction set gains *the parcel*, not per-reader edges).
     fn cross_scheme_two_foreign_copy_readers_record_once_then_stable(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let (mut reader_a, _dst_a) = cross_retention_copy_reader(&ctx, &buffers.shared);
@@ -4094,9 +4058,9 @@ mod imp {
     /// resubmitting without a fresh record. Scheme teardown is therefore a no-op for peer
     /// retention, which is the cheap and safe choice (no thrash on transient observers).
     fn cross_scheme_copy_reader_disappearing_does_not_re_dirty(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let (mut reader, _dst) = cross_retention_copy_reader(&ctx, &buffers.shared);
@@ -4137,10 +4101,10 @@ mod imp {
     /// Disjoint parcels: a topology-visible foreign reader on an unrelated parcel must not
     /// perturb worker retention.
     fn cross_scheme_disjoint_parcels_never_cross_dirty(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let worker_buffers = cross_retention_buffers(&device);
-        let reader_buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let worker_buffers = cross_retention_buffers(device);
+        let reader_buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &worker_buffers);
         let (mut reader, _dst) = cross_retention_copy_reader(&ctx, &reader_buffers.shared);
@@ -4165,12 +4129,12 @@ mod imp {
     /// the worker takes exactly one topology record (records == 2). This pins the precise
     /// semantic boundary between the transient-lease path and the transfer-node path.
     fn cross_scheme_grant_then_copy_reader_boundary(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
-        let (mut grant_reader, _) = (cross_retention_buffer_reader(&ctx, &buffers.shared), ());
+        let (mut grant_reader, ()) = (cross_retention_buffer_reader(&ctx, &buffers.shared), ());
 
         // Phase 1: only a grant_read observer — worker stays at one record.
         for _ in 0..3 {
@@ -4205,9 +4169,9 @@ mod imp {
     /// submission (a wait on the worker's last write of the parcel), so each frame's loan
     /// reflects the worker's latest output while the worker stays at a single record.
     fn cross_scheme_grant_read_observes_worker_writes_without_re_record(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let mut reader = cross_retention_buffer_reader(&ctx, &buffers.shared);
@@ -4230,9 +4194,9 @@ mod imp {
 
     /// Retained worker output stays correct after the topology refresh frame.
     fn cross_scheme_retained_worker_after_foreign_reader_reads_correct_values(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let pipeline = cross_retention_copy_pipeline(&device);
-        let buffers = cross_retention_buffers(&device);
+        let ctx = submission_context(device);
+        let pipeline = cross_retention_copy_pipeline(device);
+        let buffers = cross_retention_buffers(device);
 
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let (mut reader, _dst) = cross_retention_copy_reader(&ctx, &buffers.shared);
@@ -4282,7 +4246,7 @@ mod imp {
     }
 
     /// A retained reader scheme that host-claims the shared texture.
-    /// The host claim is topology-invisible, but we still bind a copy_texture reader elsewhere
+    /// The host claim is topology-invisible, but we still bind a `copy_texture` reader elsewhere
     /// when testing topology refresh; this helper uses a host claim for observation.
     fn cross_retention_texture_reader(ctx: &goldy::Context, _texture: &goldy::Texture) -> Scheme {
         Scheme::new(ctx)
@@ -4300,10 +4264,10 @@ mod imp {
     /// against a regression of that crash. Host claims are topology-invisible, so the worker
     /// records once (bootstrap only) — unlike the old `copy_texture` reader.
     fn cross_scheme_texture_readback_retained_loop_records_twice(device: &Runtime) {
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("texture shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("texture pipeline");
-        let texture = cross_retention_texture(&device);
+        let ctx = submission_context(device);
+        let shader = ShaderModule::from_slang(device, WRITE_TEXTURE_SHADER).expect("texture shader");
+        let pipeline = ComputePipeline::new(device, &shader).expect("texture pipeline");
+        let texture = cross_retention_texture(device);
 
         let mut worker = cross_retention_texture_writer(&ctx, &pipeline, &texture);
         let mut reader = cross_retention_texture_reader(&ctx, &texture);
@@ -4339,10 +4303,10 @@ mod imp {
     /// typically only have Metal; run with `--features vulkan` / `--features dx12` on a
     /// machine that has those drivers to confirm stamp retirement on those paths.
     fn scheme_return_transient_texture_invalidates_retained_scheme(device: &Runtime) {
-        let ctx = submission_context(&device);
+        let ctx = submission_context(device);
         let format = TextureFormat::Rgba8Unorm;
-        let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("texture shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("texture pipeline");
+        let shader = ShaderModule::from_slang(device, WRITE_TEXTURE_SHADER).expect("texture shader");
+        let pipeline = ComputePipeline::new(device, &shader).expect("texture pipeline");
 
         let tex = ctx
             .acquire_transient_texture(8, 8, format, TextureKind::Direct, TextureFlags::empty())
@@ -4496,7 +4460,7 @@ mod imp {
 
         let mut frame = scheme.submit().expect("submit");
         let got = read_grant_u32(&mut frame, &output, 64);
-        let mut want = src.clone();
+        let mut want = src;
         want.reverse();
         assert_eq!(got, want);
     }

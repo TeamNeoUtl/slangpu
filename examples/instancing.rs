@@ -11,7 +11,6 @@ use goldy::{
     RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
     Texture, TextureFormat, Transaction, VertexBufferLayout,
 };
-use std::ops::Shr;
 
 mod instance2d;
 use instance2d::Instance2D;
@@ -54,7 +53,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Instancing Example - {} quads (Scheme + Present)", NUM_QUADS);
+    println!("Goldy Instancing Example - {NUM_QUADS} quads (Scheme + Present)");
     println!("Press Escape to exit");
 
     let event_loop = EventLoop::new()?;
@@ -238,8 +237,8 @@ impl RenderState {
         let mut instances = Vec::with_capacity(NUM_QUADS as usize);
         for i in 0..GRID_SIZE {
             for j in 0..GRID_SIZE {
-                let nx = (i as f32 / (GRID_SIZE - 1) as f32) * 2.0 - 1.0;
-                let ny = (j as f32 / (GRID_SIZE - 1) as f32) * 2.0 - 1.0;
+                let nx = (i as f32 / (GRID_SIZE - 1) as f32).mul_add(2.0, -1.0);
+                let ny = (j as f32 / (GRID_SIZE - 1) as f32).mul_add(2.0, -1.0);
                 instances.push(Instance2D::new(
                     nx * 0.85,
                     ny * 0.85,
@@ -275,10 +274,7 @@ impl RenderState {
             DepositTarget::buffer_elements::<AnimParams>(&params_buffer, 1),
         )?;
 
-        println!(
-            "Created instancing example with {} quads (GPU compute + graphics)",
-            NUM_QUADS
-        );
+        println!("Created instancing example with {NUM_QUADS} quads (GPU compute + graphics)");
 
         Ok(Self {
             window,
@@ -344,7 +340,7 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };
@@ -361,7 +357,7 @@ impl ApplicationHandler for App {
             let window = Arc::new(
                 event_loop
                     .create_window(common::hidden_window(
-                        format!("Goldy - Instancing ({} quads, Scheme + Present)", NUM_QUADS),
+                        format!("Goldy - Instancing ({NUM_QUADS} quads, Scheme + Present)"),
                         800,
                         800,
                     ))

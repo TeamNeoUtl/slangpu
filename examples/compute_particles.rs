@@ -11,7 +11,6 @@ use goldy::{
     RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
     Texture, TextureFormat, Transaction, VertexBufferLayout,
 };
-use std::ops::Shr;
 use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
@@ -234,17 +233,20 @@ impl RenderState {
         for i in 0..NUM_PARTICLES {
             let t = i as f32 / NUM_PARTICLES as f32;
             let angle = t * std::f32::consts::TAU * 5.0;
-            let radius = 0.1 + t * 0.6;
+            let radius = t.mul_add(0.6, 0.1);
 
             let noise_x = ((i * 17) % 100) as f32 / 100.0 - 0.5;
             let noise_y = ((i * 31) % 100) as f32 / 100.0 - 0.5;
 
             particles.push(Particle {
                 position: [
-                    radius * angle.cos() + noise_x * 0.1,
-                    radius * angle.sin() + noise_y * 0.1,
+                    noise_x.mul_add(0.1, radius * angle.cos()),
+                    noise_y.mul_add(0.1, radius * angle.sin()),
                 ],
-                velocity: [angle.sin() * 0.3 + noise_x * 0.2, -angle.cos() * 0.3 + noise_y * 0.2],
+                velocity: [
+                    noise_x.mul_add(0.2, angle.sin() * 0.3),
+                    noise_y.mul_add(0.2, -angle.cos() * 0.3),
+                ],
             });
         }
 
@@ -332,7 +334,7 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
         let fps = if elapsed > 0.0 {
-            self.frame_count as f64 / elapsed
+            f64::from(self.frame_count) / elapsed
         } else {
             0.0
         };
