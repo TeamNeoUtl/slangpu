@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **CPU dispatch and CPU backend.** `Scheme::cpu_node`, `SchemeCpuNodeBuilder`,
+  `NodeKind::CpuDispatch`, `goldy::cpu_dispatch`, `goldy::cpu_shaders`, `BackendType::Cpu`
+  (`GOLDY_BACKEND=cpu`), `ShaderTarget::HostCallable`, and `Validation::host_access` are gone.
+
 ### Fixed
 
 - **`Scheme::compiles_pending` follows the fusion phases that have work outstanding.**

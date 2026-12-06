@@ -6,7 +6,6 @@
 //! - DXIL (DirectX 12)
 //! - MSL (Metal)
 //! - CUDA PTX / CUDA C++ (`GOLDY_DUMP_SHADERS`)
-//! - Host-callable CPU JIT (`ShaderTarget::HostCallable`, debug only)
 //!
 //! # Example
 //!
@@ -61,7 +60,7 @@ pub use graphics_link::{
     GraphicsPipelineInterface, InterpolationMode, PipelineResource, PipelineResourceContract, StageInterface,
     StageIoField,
 };
-pub use virtual_main::transform_virtual_main_cpu;
+pub use virtual_main::transform_virtual_main;
 
 pub fn canonical_entry_point(stage: SlangStage) -> Option<&'static str> {
     match stage {

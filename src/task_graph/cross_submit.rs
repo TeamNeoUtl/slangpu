@@ -197,7 +197,6 @@ fn node_usage_kind(node: &super::ir::TaskNode) -> UsageKindFlags {
         | NodeKind::CopyTextureRegion { .. }
         | NodeKind::CopyRenderTarget { .. } => UsageKindFlags::TRANSFER,
         NodeKind::BuildAccelerationStructure(_) => UsageKindFlags::TRANSFER,
-        NodeKind::CpuDispatch { .. } => UsageKindFlags::TRANSFER,
     }
 }
 

@@ -27,8 +27,6 @@ pub(crate) mod dx12;
 
 pub(crate) mod mock;
 
-pub(crate) mod cpu;
-
 #[cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
 pub(crate) mod metal;
 
@@ -1256,15 +1254,6 @@ pub(crate) trait GpuBackend:
         let _ = buffer;
         None
     }
-    /// Grant CPU access for a mapped host claim (CPU-backend guarded pages).
-    fn host_read_acquire(&mut self, buffer: BufferHandle) -> Result<()> {
-        let _ = buffer;
-        Ok(())
-    }
-    /// Release CPU access granted by [`Self::host_read_acquire`].
-    fn host_read_release(&mut self, buffer: BufferHandle) {
-        let _ = buffer;
-    }
     /// Query copy/readback layout for a 2D texture grant (uncompressed formats only in v1).
     fn query_texture_copy_footprint(
         &self,
@@ -1744,10 +1733,10 @@ pub(crate) trait GpuBackend:
     /// Slang target for compute-stage compilation performed *outside* the backend mutex.
     ///
     /// `None` (the default) means the frontend must not compile: the mock backend reports
-    /// [`BackendType::Vulkan`] but does not run Slang, and CPU host-callable uses a different
-    /// path. Vulkan and DX12 return [`ShaderTarget::Spirv`] / [`ShaderTarget::Dxil`] and
-    /// implement [`Self::seed_compute_stage`] so `ensure_stage_compiled` can skip Slang
-    /// while PSO creation still holds the lock.
+    /// [`BackendType::Vulkan`] but does not run Slang. Vulkan and DX12 return
+    /// [`ShaderTarget::Spirv`] / [`ShaderTarget::Dxil`] and implement
+    /// [`Self::seed_compute_stage`] so `ensure_stage_compiled` can skip Slang while PSO
+    /// creation still holds the lock.
     fn compute_shader_target(&self) -> Option<crate::slang::ShaderTarget> {
         None
     }
@@ -1968,24 +1957,21 @@ pub(crate) trait GpuBackend:
 /// Create the default backend for the current platform.
 ///
 /// The backend can be overridden at runtime by setting the `GOLDY_BACKEND`
-/// environment variable to one of: `vulkan`, `dx12`, `metal`, `cpu`.
+/// environment variable to one of: `vulkan`, `dx12`, `metal`.
 ///
 /// Without the override, the platform default is used when a native backend is
 /// compiled in:
 /// - macOS: Metal
 /// - Windows: DX12
 /// - Linux: Vulkan
-///
-/// CPU is **not** a platform default. Use `GOLDY_BACKEND=cpu` to opt in.
 pub(crate) fn create_default_backend(validation: crate::Validation) -> Result<Box<dyn GpuBackend>> {
     if let Ok(backend_str) = std::env::var("GOLDY_BACKEND") {
         let backend_type = match backend_str.to_lowercase().as_str() {
             "vulkan" | "vk" => BackendType::Vulkan,
             "dx12" | "d3d12" | "directx" => BackendType::Dx12,
             "metal" | "mtl" => BackendType::Metal,
-            "cpu" => BackendType::Cpu,
             other => anyhow::bail!(
-                "Unknown GOLDY_BACKEND value '{}'. Valid options: vulkan, dx12, metal, cpu",
+                "Unknown GOLDY_BACKEND value '{}'. Valid options: vulkan, dx12, metal",
                 other
             ),
         };
@@ -2070,10 +2056,6 @@ pub(crate) fn create_backend(backend_type: BackendType, validation: crate::Valid
         BackendType::Metal => {
             tracing::info!("Creating Metal backend");
             Ok(Box::new(metal::MetalBackend::with_validation(validation)?))
-        }
-        BackendType::Cpu => {
-            tracing::info!("Creating CPU host-callable backend");
-            Ok(Box::new(cpu::CpuBackend::with_validation(validation)?))
         }
         _ => anyhow::bail!("Backend {:?} not available on this platform", backend_type),
     }

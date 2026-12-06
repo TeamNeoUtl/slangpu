@@ -70,7 +70,6 @@ pub struct SlangLibrary {
     // Output
     pub get_entry_point_code_blob: FnSpGetEntryPointCodeBlob,
     pub get_target_code_blob: FnSpGetTargetCodeBlob,
-    pub get_entry_point_host_callable: FnSpGetEntryPointHostCallable,
     pub set_output_container_format: FnSpSetOutputContainerFormat,
     pub get_container_code: FnSpGetContainerCode,
     pub process_command_line_arguments: FnSpProcessCommandLineArguments,
@@ -207,9 +206,6 @@ impl SlangLibrary {
             let get_target_code_blob: FnSpGetTargetCodeBlob = *library
                 .get(b"spGetTargetCodeBlob\0")
                 .context("Failed to load spGetTargetCodeBlob")?;
-            let get_entry_point_host_callable: FnSpGetEntryPointHostCallable = *library
-                .get(b"spGetEntryPointHostCallable\0")
-                .context("Failed to load spGetEntryPointHostCallable")?;
             let set_output_container_format: FnSpSetOutputContainerFormat = *library
                 .get(b"spSetOutputContainerFormat\0")
                 .context("Failed to load spSetOutputContainerFormat")?;
@@ -366,7 +362,6 @@ impl SlangLibrary {
                 get_diagnostic_output,
                 get_entry_point_code_blob,
                 get_target_code_blob,
-                get_entry_point_host_callable,
                 set_output_container_format,
                 get_container_code,
                 process_command_line_arguments,

@@ -192,8 +192,6 @@ impl HostSinkReadRequest {
             self.claimed = false;
             return Ok(HostView {
                 stamp: Arc::clone(&self.sink.stamp),
-                ctx: None,
-                mapped_handle: None,
                 backing: HostViewBacking::Mapped {
                     ptr: mapping.ptr,
                     len: (byte_size as usize) / elem,
@@ -212,8 +210,6 @@ impl HostSinkReadRequest {
         self.claimed = false;
         Ok(HostView {
             stamp: Arc::clone(&self.sink.stamp),
-            ctx: None,
-            mapped_handle: None,
             backing: HostViewBacking::Owned(values),
             _ty: PhantomData,
         })
@@ -352,20 +348,12 @@ impl HostReadRequest {
         byte_size: u64,
         keepalive: Arc<Allocation>,
     ) -> Result<HostView<T>, GoldyError> {
-        {
-            let mut backend = ctx.runtime().inner.backend.lock().unwrap();
-            backend.host_read_acquire(handle).map_err(|e| ctx.classify(e))?;
-        }
         let mapping = {
             let backend = ctx.runtime().inner.backend.lock().unwrap();
             backend.host_read_mapping(handle)
         };
         if let Some(mapping) = mapping {
-            return Self::finish_mapped(ctx, stamp, handle, offset, byte_size, keepalive, mapping);
-        }
-        {
-            let mut backend = ctx.runtime().inner.backend.lock().unwrap();
-            backend.host_read_release(handle);
+            return Self::finish_mapped(stamp, offset, byte_size, keepalive, mapping);
         }
         let twin = {
             let backend = ctx.runtime().inner.backend.lock().unwrap();
@@ -378,19 +366,13 @@ impl HostReadRequest {
     }
 
     fn finish_mapped<T: bytemuck::Pod>(
-        ctx: Context,
         stamp: Arc<ParcelStamp>,
-        handle: crate::backend::BufferHandle,
         offset: u64,
         byte_size: u64,
         keepalive: Arc<Allocation>,
         mapping: HostMapping,
     ) -> Result<HostView<T>, GoldyError> {
         if offset.saturating_add(byte_size) > mapping.len {
-            {
-                let mut backend = ctx.runtime().inner.backend.lock().unwrap();
-                backend.host_read_release(handle);
-            }
             return Err(GoldyError::Backend(anyhow::anyhow!(
                 "host claim: [{offset}..{}] exceeds mapped length {}",
                 offset + byte_size,
@@ -401,8 +383,6 @@ impl HostReadRequest {
         stamp.acquire_host_claim();
         Ok(HostView {
             stamp,
-            ctx: Some(ctx),
-            mapped_handle: Some(handle),
             backing: HostViewBacking::Mapped {
                 ptr,
                 len: (byte_size as usize) / std::mem::size_of::<T>(),
@@ -454,8 +434,6 @@ impl HostReadRequest {
         stamp.acquire_host_claim();
         Ok(HostView {
             stamp,
-            ctx: None,
-            mapped_handle: None,
             backing: HostViewBacking::Mapped {
                 ptr,
                 len: (byte_size as usize) / std::mem::size_of::<T>(),
@@ -506,8 +484,6 @@ impl HostReadRequest {
         stamp.acquire_host_claim();
         Ok(HostView {
             stamp,
-            ctx: None,
-            mapped_handle: None,
             backing: HostViewBacking::Owned(values),
             _ty: PhantomData,
         })
@@ -564,8 +540,6 @@ impl HostReadRequest {
         stamp.acquire_host_claim();
         Ok(HostView {
             stamp,
-            ctx: None,
-            mapped_handle: None,
             backing: HostViewBacking::Owned(values),
             _ty: PhantomData,
         })
@@ -589,8 +563,6 @@ enum HostViewBacking<T> {
 /// Typed host view of a parcel, held as a public CPU claim until drop.
 pub struct HostView<T: bytemuck::Pod> {
     stamp: Arc<ParcelStamp>,
-    ctx: Option<Context>,
-    mapped_handle: Option<crate::backend::BufferHandle>,
     backing: HostViewBacking<T>,
     _ty: PhantomData<T>,
 }
@@ -642,10 +614,6 @@ impl<T: bytemuck::Pod> std::fmt::Debug for HostView<T> {
 
 impl<T: bytemuck::Pod> Drop for HostView<T> {
     fn drop(&mut self) {
-        if let (Some(ctx), Some(handle)) = (self.ctx.take(), self.mapped_handle.take()) {
-            let mut backend = ctx.runtime().inner.backend.lock().unwrap();
-            backend.host_read_release(handle);
-        }
         self.stamp.release_host_claim();
     }
 }

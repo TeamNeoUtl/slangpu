@@ -21,8 +21,7 @@
 //!   - `scheme` / `readback` / `graph` — retained-scheme host-read staging invariants
 //!     plus graph-level lifetime checks (Accel built in this scheme before TraceRay /
 //!     RayQuery). Cycle detection, mesh/draw mix-ups, and BLAS/TLAS misuse always run.
-//!   - `host_access` — page-protect CPU-visible GPU copies (CPU backend parcels; more backends later)
-//!   - `all` — layout, GPU API, timeline, scheme, and host_access
+//!   - `all` — layout, GPU API, timeline, and scheme
 //! - `GOLDY_VALIDATION=1|true|yes` (no list) — **GPU API only** (does not turn on layout checks,
 //!   so hot-path layout validation stays opt-in). For everything, use **`GOLDY_VALIDATION=all`**
 //!   or **`GOLDY_VALIDATION=layout,api`**.
@@ -51,8 +50,6 @@ pub struct Validation {
     pub timeline: bool,
     /// Retained-scheme host-read and graph lifetime checks (`scheme`).
     pub scheme: bool,
-    /// Page-protected CPU-visible copies (`host_access`).
-    pub host_access: bool,
     /// GPU API validation errors fail Goldy calls and panic on backend drop
     /// (`GOLDY_VALIDATION_FATAL`; `all` does not imply it).
     pub fatal: bool,
@@ -65,7 +62,6 @@ impl Validation {
         gpu_api: false,
         timeline: false,
         scheme: false,
-        host_access: false,
         fatal: false,
     };
 
@@ -75,7 +71,6 @@ impl Validation {
         gpu_api: true,
         timeline: true,
         scheme: true,
-        host_access: true,
         fatal: false,
     };
 
@@ -135,7 +130,6 @@ fn parse_validation_list(raw: &str) -> Validation {
                 "api" => out.gpu_api = true,
                 "timeline" => out.timeline = true,
                 "scheme" | "readback" | "graph" => out.scheme = true,
-                "host_access" | "host-access" => out.host_access = true,
                 _ => {}
             }
         }
@@ -200,11 +194,9 @@ mod tests {
         assert!(p.gpu_api);
         assert!(p.timeline);
         assert!(p.scheme);
-        assert!(p.host_access);
 
         let p = parse_validation_list("api,fatal");
         assert!(p.gpu_api);
-        assert!(!p.host_access);
 
         let p = parse_validation_list("timeline");
         assert!(!p.layout);
@@ -214,10 +206,6 @@ mod tests {
 
         let p = parse_validation_list("graph");
         assert!(p.scheme);
-        assert!(!p.gpu_api);
-
-        let p = parse_validation_list("host_access");
-        assert!(p.host_access);
         assert!(!p.gpu_api);
 
         let p = parse_validation_list("api; api");

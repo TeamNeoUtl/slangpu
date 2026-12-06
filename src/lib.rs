@@ -38,10 +38,7 @@ pub mod task_graph;
 pub mod texture;
 pub mod types;
 
-pub mod cpu_dispatch;
-pub mod cpu_shaders;
 pub(crate) mod deposit_pool;
-pub(crate) mod host_access;
 pub(crate) mod host_claim;
 pub(crate) mod host_read_pool;
 pub mod shader_cache;
@@ -83,8 +80,7 @@ pub use exchange::{DepositTarget, DepositTransaction, HostSink, MemoryExchange};
 pub use host_claim::{HostView, PendingHostRead, PendingHostSinkRead};
 pub use parcel::{field, ordinal, Buffer, Init, Parcel, RecordField, Texture};
 pub use scheme::{
-    GroupBuilder, GroupId, Lease, LeaseBuffer, LeaseTexture, NodeId, ReplayStats, Scheme, SchemeCpuNodeBuilder,
-    SchemeNodeBuilder, Submission,
+    GroupBuilder, GroupId, Lease, LeaseBuffer, LeaseTexture, NodeId, ReplayStats, Scheme, SchemeNodeBuilder, Submission,
 };
 #[cfg(feature = "graphics")]
 pub use scheme::{LeaseRenderTarget, SchemeRenderPassBuilder, ShaderBinding, Transaction};
@@ -102,8 +98,6 @@ pub use accel::{AccelInstance, AccelKind, AccelerationStructure};
 pub use buffer::StructuredBufferElement;
 pub use compute::ComputePipeline;
 pub use context::Context;
-pub use cpu_dispatch::{CpuArg, CpuMain};
-pub use cpu_shaders::{CpuBinding, CpuComputeKernel};
 pub use runtime::{
     Adapter, AdapterInfo, BufferHeapStats, ComputePartitionSplit, Instance, PowerPreference, RequestAdapterOptions,
     Runtime, RuntimeCapabilities, RuntimeDescriptor, TextureHeapStats, VideoMemoryInfo,
