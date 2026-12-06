@@ -1,4 +1,23 @@
 #!/usr/bin/env bash
+# Dump every windowed example as packed RGBA frames, then stitch a looping WebM.
+#
+# Examples render into a leased colour target and withdraw the pixels. This script
+# points GOLDY_EXAMPLE_CAPTURE at a raw file and runs ffmpeg over it. Nothing is
+# grabbed from a desktop window — no Xvfb, no x11grab.
+#
+# Usage:
+#   scripts/record_example_captures.sh                 # every example
+#   scripts/record_example_captures.sh triangle plasma # a subset
+#
+# Environment:
+#   GOLDY_BACKEND   backend to record with (default: crate default, Vulkan)
+#   FRAMES          frames per clip (default: 75)
+#   FPS             virtual / output frame rate (default: 15)
+#   WIDTH HEIGHT    capture size (default: 640x480; multi_window is 960x320)
+#   OUT_DIR         output directory (default: docs/src/assets/examples)
+#
+# Rebuild the whole set after changing an example's visuals; the book embeds
+# these clips directly.
 
 set -euo pipefail
 
@@ -12,15 +31,11 @@ WIDTH="${WIDTH:-640}"
 HEIGHT="${HEIGHT:-480}"
 OUT_DIR="${OUT_DIR:-docs/src/assets/examples}"
 
-case "$GOLDY_BACKEND" in
-    webgpu | wgpu) CARGO_ARGS=(--no-default-features --features webgpu,examples) ;;
-    cuda) CARGO_ARGS=(--features examples,cuda) ;;
-    *) CARGO_ARGS=(--features examples) ;;
-esac
+CARGO_ARGS=(--features examples)
 
 mapfile -t ALL_EXAMPLES < <(grep -A1 '\[\[example\]\]' Cargo.toml | grep 'name = ' | sed 's/.*name = "\([^"]*\)".*/\1/')
 
-if [[ $
+if [[ $# -gt 0 ]]; then
     EXAMPLES=("$@")
 else
     EXAMPLES=("${ALL_EXAMPLES[@]}")

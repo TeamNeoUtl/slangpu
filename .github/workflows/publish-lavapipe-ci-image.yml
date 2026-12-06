@@ -1,3 +1,9 @@
+# Build and publish the lavapipe CI container to GHCR.
+# CI jobs (test-vulkan) pull this image instead of
+# running apt-get upgrade/install on every run.
+#
+# Run manually via workflow_dispatch when the image should be rebuilt
+# (Dockerfile changes, Mesa updates, etc.).
 
 name: Publish lavapipe CI image
 

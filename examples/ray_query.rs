@@ -7,10 +7,9 @@
 
 use anyhow::Result;
 use goldy::{
-    types::{BackendType, BufferFlags},
-    AccelInstance, AccelerationStructure, Buffer, BufferKind, ComputePipeline, DepositTarget, DepositTransaction,
-    Instance, MemoryExchange, NodeAccess, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule,
-    SurfaceConfig, SurfaceExchange, Texture, Transaction,
+    types::BufferFlags, AccelInstance, AccelerationStructure, Buffer, BufferKind, ComputePipeline, DepositTarget,
+    DepositTransaction, Instance, MemoryExchange, NodeAccess, RequestAdapterOptions, RuntimeDescriptor, Scheme,
+    ShaderModule, SurfaceConfig, SurfaceExchange, Texture, Transaction,
 };
 use std::ops::Shr;
 use std::sync::Arc;
@@ -125,10 +124,6 @@ fn warm_gpu() -> Result<GpuWarmup> {
     );
     if !device.capabilities().ray_query {
         println!("skip: RuntimeCapabilities::ray_query is false on this adapter");
-        std::process::exit(0);
-    }
-    if device.backend_type() == BackendType::WebGpu {
-        println!("skip: WebGPU Slang path has no TraceRayInline");
         std::process::exit(0);
     }
     let ctx = device.create_context()?;

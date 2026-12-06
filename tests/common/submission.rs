@@ -44,8 +44,9 @@ pub fn clamp_test_threads(args: &mut libtest_mimic::Arguments, device: &Runtime)
         return;
     }
 
-    if device.backend_type() == BackendType::Vulkan || device.backend_type() == BackendType::Cuda {
+    if device.backend_type() == BackendType::Vulkan {
         let pool = device.max_submission_contexts().max(1) as usize;
+        // Each trial may hold up to two contexts; parallel trials share one device pool.
         let cap = (pool / 2).max(1);
         args.test_threads = Some(match args.test_threads {
             Some(n) => n.min(cap),

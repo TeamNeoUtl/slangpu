@@ -12,15 +12,9 @@ pub(crate) trait PendingSubmit: Send {
 }
 
 enum WorkerMessage {
-    /// Used by present-at-submit (graphics) and by real GPU backends (Vulkan/DX12/Metal/CUDA).
+    /// Used by present-at-submit (graphics) and by real GPU backends (Vulkan/DX12/Metal).
     #[cfg_attr(
-        not(any(
-            feature = "graphics",
-            feature = "vulkan",
-            feature = "dx12",
-            feature = "metal",
-            feature = "cuda",
-        )),
+        not(any(feature = "graphics", feature = "vulkan", feature = "dx12", feature = "metal",)),
         allow(dead_code)
     )]
     Submit {
@@ -111,13 +105,7 @@ impl SubmissionWorker {
     /// Dead only in mock-only builds (`--no-default-features`); real backends and
     /// graphics present-at-submit always use this path.
     #[cfg_attr(
-        not(any(
-            feature = "graphics",
-            feature = "vulkan",
-            feature = "dx12",
-            feature = "metal",
-            feature = "cuda",
-        )),
+        not(any(feature = "graphics", feature = "vulkan", feature = "dx12", feature = "metal",)),
         allow(dead_code)
     )]
     pub fn enqueue(&self, tv: u64, work: Box<dyn PendingSubmit>) -> Result<()> {
@@ -213,6 +201,8 @@ impl Drop for SubmissionWorker {
 
 fn advance_submitted_epoch(submitted_epoch: &AtomicU64, wait_notify: &Arc<(Mutex<()>, Condvar)>, tv: u64) {
     submitted_epoch.fetch_max(tv, Ordering::Release);
+    // Hold the wait mutex while notifying so a waiter cannot pass the epoch
+    // check and then miss the notify before condvar.wait (lost wakeup).
     notify_waiters(wait_notify);
 }
 
@@ -296,6 +286,9 @@ fn worker_loop(
         match msg {
             WorkerMessage::Submit { tv, work } => {
                 let _exec = crate::tracy_zone!("goldy.submit_worker.execute");
+                // Always execute: skipping after a latched error advances submitted_epoch
+                // without recording the CUDA completion event, so wait_until observes
+                // submitted >= tv with recorded=false and reports "not submitted".
                 match work.execute() {
                     Ok(()) => {
                         advance_submitted_epoch(&submitted_epoch, &wait_notify, tv);
@@ -338,7 +331,7 @@ pub(crate) fn allocate_timeline_value(timeline_next: &AtomicU64) -> u64 {
 }
 
 /// Highest timeline value pre-allocated on this device (may still be in the worker queue).
-#[cfg(any(feature = "vulkan", feature = "dx12", feature = "cuda"))]
+#[cfg(any(feature = "vulkan", feature = "dx12"))]
 pub(crate) fn submission_horizon(timeline_next: &AtomicU64) -> u64 {
     timeline_next.load(Ordering::Acquire).saturating_sub(1)
 }

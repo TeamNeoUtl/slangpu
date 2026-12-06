@@ -54,6 +54,7 @@ pub(crate) mod shader_timing;
 pub mod slang;
 pub mod validation_env;
 
+// Structured instrumentation for debugging and profiling
 pub(crate) mod gpu_profiler;
 pub(crate) mod instrumentation;
 pub mod tracy;
@@ -119,6 +120,7 @@ pub use task_graph::PRESENT_LEASE_SLOT_PLACEHOLDER;
 pub use temporary::Temporary;
 pub use vram_allocator::DeferredPayload;
 
+// Re-export main types
 pub use accel::{AccelInstance, AccelKind, AccelerationStructure};
 pub use buffer::StructuredBufferElement;
 pub use compute::ComputePipeline;
@@ -197,21 +199,11 @@ pub fn dx12_debug_mode() -> bool {
     false
 }
 
-/// CUDA retained-path counters exposed for structural integration tests.
-#[cfg(feature = "cuda")]
-#[doc(hidden)]
-pub mod cuda_test_stats {
-    pub use crate::backend::cuda::{CudaGraphStats, CudaGraphStatsSnapshot};
-}
-
 /// Test helpers for `--lib` and integration tests.
 ///
 /// - [`test_support::mock_runtime`] / [`test_support::with_mock`]: pure software; safe to run in parallel.
 /// - [`test_support::SerialGpuRuntime`]: real GPU device for unit tests.
 ///   - DX12 WARP: process-wide mutex for the device lifetime (WARP is not parallel-safe).
-///   - CUDA + `graphics+dx12`: process-wide **shared** device (companion attached once);
-///     each test uses its own [`crate::Context`]. An RwLock gate lets shared-device tests
-///     run concurrently while exclusive raw-`CudaBackend` / stats tests take a write lock.
 #[doc(hidden)]
 pub mod test_support {
     use crate::backend::mock::MockBackend;
@@ -219,8 +211,6 @@ pub mod test_support {
     use crate::{BackendType, DeviceType, Runtime};
     use std::ops::Deref;
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-    #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-    use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
     pub use crate::fusion_plan::SemanticRegionModel;
 
@@ -304,13 +294,6 @@ pub mod test_support {
         with_mock(device, |m| {
             m.recorded_deferred_host_writes.iter().any(|batch| !batch.is_empty())
         })
-    }
-
-    /// CUDA late-physicalization kind for a buffer parcel (`deferred`/`native`/`shared`/`native_and_twin`).
-    #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-    pub fn cuda_buffer_phys_kind(device: &Runtime, parcel: &crate::Parcel) -> Option<&'static str> {
-        let handle = parcel.buffer_handle()?;
-        device.cuda_buffer_phys_kind_for_test(handle)
     }
 
     /// Count buffer entries in the first recorded `ResourceBarrier` on the mock backend.
@@ -406,52 +389,6 @@ pub mod test_support {
         WARP_LIB_TEST_SERIAL.get_or_init(|| Mutex::new(()))
     }
 
-    /// Shared CUDA device for the lib-test process (companion attached once).
-    #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-    static SHARED_CUDA_LIB_DEVICE: OnceLock<Option<Arc<Runtime>>> = OnceLock::new();
-
-    /// Readers = shared-device tests (parallel contexts). Writer = exclusive raw backend / stats.
-    #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-    static CUDA_LIB_GATE: OnceLock<RwLock<()>> = OnceLock::new();
-
-    #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-    fn cuda_lib_gate() -> &'static RwLock<()> {
-        CUDA_LIB_GATE.get_or_init(|| RwLock::new(()))
-    }
-
-    /// Process-wide CUDA lib-test device (one companion attach for the whole run).
-    ///
-    /// Returns `None` when the active backend is not CUDA or device creation fails.
-    #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-    pub fn shared_cuda_lib_runtime() -> Option<Arc<Runtime>> {
-        SHARED_CUDA_LIB_DEVICE
-            .get_or_init(|| {
-                let instance = Instance::new().ok()?;
-                if instance.backend_type() != BackendType::Cuda {
-                    return None;
-                }
-                let adapter = instance.request_adapter(&RequestAdapterOptions::default()).ok()?;
-                let device = adapter.request_runtime(&RuntimeDescriptor::default()).ok()?;
-                Some(Arc::new(device))
-            })
-            .clone()
-    }
-
-    /// Shared-device tests: hold for the test lifetime so exclusive backends wait.
-    #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-    pub fn cuda_lib_shared_gate() -> RwLockReadGuard<'static, ()> {
-        cuda_lib_gate().read().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Exclusive ownership of the shared CUDA lib-test device.
-    ///
-    /// Blocks shared-device readers. Use for raw `CudaBackend` / graph-stats tests and
-    /// fixtures that assert on the device-global deferred VRAM ring.
-    #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-    pub fn cuda_lib_exclusive_gate() -> RwLockWriteGuard<'static, ()> {
-        cuda_lib_gate().write().unwrap_or_else(|e| e.into_inner())
-    }
-
     fn env_force_warp() -> bool {
         #[cfg(all(feature = "dx12", target_os = "windows"))]
         {
@@ -475,14 +412,10 @@ pub mod test_support {
         }
     }
 
-    #[allow(dead_code)]
+    #[allow(dead_code)] // held for RAII lock lifetime
     enum SerialGuard {
         None,
         Warp(MutexGuard<'static, ()>),
-        #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-        CudaShared(RwLockReadGuard<'static, ()>),
-        #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-        CudaExclusive(RwLockWriteGuard<'static, ()>),
     }
 
     /// Real GPU [`Runtime`] for `--lib` tests.
@@ -503,7 +436,7 @@ pub mod test_support {
     impl SerialGpuRuntime {
         /// Default adapter (`RequestAdapterOptions::default`, honors `GOLDY_DX12_FORCE_WARP`).
         pub fn new() -> Self {
-            Self::from_adapter_factory(false, |instance| {
+            Self::from_adapter_factory(|instance| {
                 instance
                     .request_adapter(&RequestAdapterOptions::default())
                     .expect("adapter")
@@ -512,7 +445,7 @@ pub mod test_support {
 
         /// Prefer an adapter of `preferred` type, unless `GOLDY_DX12_FORCE_WARP=1` (then WARP).
         pub fn preferring(preferred: DeviceType) -> Self {
-            Self::from_adapter_factory(false, |instance| {
+            Self::from_adapter_factory(|instance| {
                 if env_force_warp() && instance.backend_type() == BackendType::Dx12 {
                     return instance
                         .request_adapter(&RequestAdapterOptions {
@@ -531,40 +464,16 @@ pub mod test_support {
             })
         }
 
-        /// Sole ownership of the CUDA shared lib-test device (or a private device elsewhere).
-        ///
-        /// Use when the test asserts on device-global deferred VRAM state. On CUDA this
-        /// takes the exclusive gate and drains leftover deferred payloads after idle.
+        /// Private device for tests that assert on device-global state.
         pub fn exclusive() -> Self {
-            Self::from_adapter_factory(true, |instance| {
-                instance
-                    .request_adapter(&RequestAdapterOptions::default())
-                    .expect("adapter")
-            })
+            Self::new()
         }
 
-        fn from_adapter_factory(
-            #[allow(unused_variables)] exclusive: bool,
-            select: impl FnOnce(&Instance) -> Adapter,
-        ) -> Self {
+        fn from_adapter_factory(select: impl FnOnce(&Instance) -> Adapter) -> Self {
             let instance = Instance::new().expect("Instance::new");
             let adapter = select(&instance);
 
-            #[cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-            if instance.backend_type() == BackendType::Cuda {
-                drop(instance);
-                let shared = shared_cuda_lib_runtime().expect("shared CUDA lib-test device");
-                let device = (*shared).clone();
-                let _guard = if exclusive {
-                    let gate = cuda_lib_exclusive_gate();
-                    device.wait_idle_and_drain_deferred_for_test();
-                    SerialGuard::CudaExclusive(gate)
-                } else {
-                    SerialGuard::CudaShared(cuda_lib_shared_gate())
-                };
-                return Self { device, _guard };
-            }
-
+            // WARP: lock before `request_runtime` — adapter selection is cheap/non-racy.
             let _guard = if is_dx12_warp_adapter(&instance, &adapter) {
                 SerialGuard::Warp(warp_lib_test_serial().lock().unwrap_or_else(|e| e.into_inner()))
             } else {

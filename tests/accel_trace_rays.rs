@@ -70,7 +70,7 @@ void rchit_main(inout HitPayload p) { p.hit = 1; }
             eprintln!("skip: RuntimeCapabilities::ray_tracing_pipelines is false on this adapter");
             return;
         }
-        if matches!(device.backend_type(), BackendType::WebGpu | BackendType::Metal) {
+        if device.backend_type() == BackendType::Metal {
             eprintln!("skip: ray-tracing pipelines / SBT recording are Vulkan and DX12 only");
             return;
         }
@@ -176,7 +176,7 @@ void rchit_main(inout HitPayload p) {
             eprintln!("skip: RuntimeCapabilities::ray_tracing_pipelines is false on this adapter");
             return;
         }
-        if matches!(device.backend_type(), BackendType::WebGpu | BackendType::Metal) {
+        if device.backend_type() == BackendType::Metal {
             eprintln!("skip: ray-tracing pipelines / SBT recording are Vulkan and DX12 only");
             return;
         }

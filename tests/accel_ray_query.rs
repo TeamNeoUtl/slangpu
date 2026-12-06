@@ -5,9 +5,8 @@ mod submission;
 mod imp {
     use crate::submission::{skip_dx12_warp_ray_tracing, submission_context};
     use goldy::{
-        types::{BackendType, BufferFlags},
-        AccelInstance, AccelerationStructure, BufferKind, ComputePipeline, Instance, NodeAccess, RequestAdapterOptions,
-        Runtime, RuntimeDescriptor, Scheme, ShaderModule,
+        types::BufferFlags, AccelInstance, AccelerationStructure, BufferKind, ComputePipeline, Instance, NodeAccess,
+        RequestAdapterOptions, Runtime, RuntimeDescriptor, Scheme, ShaderModule,
     };
     use std::sync::Mutex;
 
@@ -56,12 +55,6 @@ void cs_main(Accel scene, Scattered<uint> hits, ThreadId id)
         }
         if !device.capabilities().ray_query {
             eprintln!("skip: RuntimeCapabilities::ray_query is false on this adapter");
-            return;
-        }
-        if device.backend_type() == BackendType::WebGpu {
-            eprintln!(
-                "skip: Slang WGSL has no inline ray tracing (TraceRayInline); wgpu AS create/build is wired, shader RQ is not"
-            );
             return;
         }
         let ctx = submission_context(&device);
@@ -120,10 +113,6 @@ void cs_main(Accel scene, Scattered<uint> hits, ThreadId id)
             eprintln!("skip: RuntimeCapabilities::ray_query is false on this adapter");
             return;
         }
-        if device.backend_type() == BackendType::WebGpu {
-            eprintln!("skip: WebGPU does not advertise ray_query");
-            return;
-        }
         let ctx = submission_context(&device);
 
         let positions: [[f32; 3]; 3] = [[0.0, 0.5, 0.0], [-0.5, -0.5, 0.0], [0.5, -0.5, 0.0]];
@@ -139,6 +128,8 @@ void cs_main(Accel scene, Scattered<uint> hits, ThreadId id)
             .acquire_buffer_sized::<u32>(1, BufferKind::Scattered, BufferFlags::empty())
             .expect("hits");
 
+        // Create-time max_triangles (2) is larger than max_vertices/3 so DX12
+        // prebuild must size from IndexCount, not VertexCount alone.
         let blas = AccelerationStructure::blas_triangles(&device, 2, 3, 12).expect("BLAS");
         let tlas = AccelerationStructure::tlas(&device, 1).expect("TLAS");
         let shader = ShaderModule::from_slang(&device, TRACE_SLANG).expect("compile ray query shader");
@@ -184,10 +175,6 @@ void cs_main(Accel scene, Scattered<uint> hits, ThreadId id)
         }
         if !device.capabilities().ray_query {
             eprintln!("skip: RuntimeCapabilities::ray_query is false on this adapter");
-            return;
-        }
-        if device.backend_type() == BackendType::WebGpu {
-            eprintln!("skip: WebGPU does not advertise ray_query");
             return;
         }
         eprintln!(

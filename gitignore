@@ -1,0 +1,27 @@
+# Build artifacts
+/target/
+Cargo.lock
+
+# Output files from examples (but not test reference screenshots)
+*.png
+!tests/screenshots/*.png
+!assets/goldy.png
+!docs/src/assets/goldy.png
+!docs/src/favicon.png
+
+
+# no idea
+.DS_Store
+
+# Documentation build output
+/docs/book/
+
+# Vendored Slang binaries (download with slang/download.sh)
+/slang/bin/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+

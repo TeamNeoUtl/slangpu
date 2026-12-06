@@ -68,26 +68,11 @@ mod imp {
         view.to_vec()
     }
 
-    fn float4_storage_format(device: &Runtime) -> TextureFormat {
-        match device.backend_type() {
-            BackendType::Cuda | BackendType::WebGpu => TextureFormat::Rgba32Float,
-            _ => TextureFormat::Rgba8Unorm,
-        }
-    }
-
-    fn assert_write_texture_red_pixel(device: &Runtime, output: &[u8]) {
-        if matches!(device.backend_type(), BackendType::Cuda | BackendType::WebGpu) {
-            let floats: &[f32] = bytemuck::cast_slice(output);
-            assert_eq!(floats[0], 1.0, "R channel");
-            assert_eq!(floats[1], 0.0, "G channel");
-            assert_eq!(floats[2], 0.0, "B channel");
-            assert_eq!(floats[3], 1.0, "A channel");
-        } else {
-            assert_eq!(output[0], 255, "R channel");
-            assert_eq!(output[1], 0, "G channel");
-            assert_eq!(output[2], 0, "B channel");
-            assert_eq!(output[3], 255, "A channel");
-        }
+    fn assert_write_texture_red_pixel(output: &[u8]) {
+        assert_eq!(output[0], 255, "R channel");
+        assert_eq!(output[1], 0, "G channel");
+        assert_eq!(output[2], 0, "B channel");
+        assert_eq!(output[3], 255, "A channel");
     }
 
     /// Read parcel bytes after an upload micro-scheme (grant-only verification scheme).
@@ -112,6 +97,7 @@ mod imp {
     }
 
     fn write_zeros_to_parcel(ctx: &goldy::Context, parcel: &Parcel, byte_len: usize) {
+        // Upload micro-scheme: separate from worker Scheme.
         write_to_parcel(ctx, parcel, &vec![0u8; byte_len]).expect("write_to_parcel zeros");
     }
 
@@ -276,6 +262,7 @@ mod imp {
     fn scheme_bakes_scalar_param_without_shader_cooperation(device: &Runtime) {
         use goldy::slang::virtual_main::scalar_specialization_macro;
 
+        // This test swaps pipelines by hand and counts records; keep the predictor out of it.
         let _spec = goldy::test_support::SpecializationOverride::force_disabled();
         let ctx = submission_context(&device);
 
@@ -307,6 +294,8 @@ mod imp {
         }
         let records_before = scheme.replay_stats().records;
 
+        // The recorded push payload is untouched: the same (3, 7) wire words are still baked
+        // into the command list. Only the program the site binds changes.
         scheme
             .set_node_pipeline(node, &baked)
             .expect("swap in the baked pipeline");
@@ -325,6 +314,8 @@ mod imp {
             "baking costs exactly one re-record"
         );
 
+        // Reverting to the universal program restores the runtime read, so a mispredicted
+        // site can always be walked back.
         scheme
             .set_node_pipeline(node, &universal)
             .expect("revert to the universal pipeline");
@@ -341,7 +332,8 @@ mod imp {
     fn scheme_predictor_specializes_stable_params_transparently(device: &Runtime) {
         let _spec = goldy::test_support::SpecializationOverride::force_enabled();
         let ctx = submission_context(&device);
-        let predicts = !matches!(device.backend_type(), BackendType::WebGpu | BackendType::Cpu);
+        // CPU has no bake macros, so goldy declines to predict there.
+        let predicts = device.backend_type() != BackendType::Cpu;
 
         let module = ShaderModule::from_slang(device, SCALED_BIAS_SHADER).expect("shader");
         let universal = ComputePipeline::new(device, &module).expect("pipeline");
@@ -358,6 +350,7 @@ mod imp {
             .with_param(7)
             .dispatch(1, 1, 1);
 
+        // Submit once and check every element.
         let frame_and_check = |scheme: &mut Scheme, factor: u32, bias: u32, what: &str| {
             let mut frame = scheme.submit().expect(what);
             for (i, &val) in read_grant_u32(&mut frame, &data, 64).iter().enumerate() {
@@ -365,6 +358,7 @@ mod imp {
                 assert_eq!(val, i * factor + bias, "{what}: element {i}");
             }
         };
+        // `frame_and_check` at least `min` frames, then until nothing is pending.
         let frames_and_check = |scheme: &mut Scheme, factor: u32, bias: u32, min: u32, what: &str| {
             let mut frames = settle::Frames::at_least(min);
             while let Some(f) = frames.next(scheme.compiles_pending()) {
@@ -372,6 +366,9 @@ mod imp {
             }
         };
 
+        // Neither word has changed since recording: frame 1 starts the compile baking both,
+        // and frame 2, or the first frame after the compile lands, swaps the variant in as a
+        // params-only re-record.
         frames_and_check(&mut scheme, 3, 7, 2, "frame (universal or variant)");
         let stats = scheme.replay_stats();
         if predicts {
@@ -387,9 +384,12 @@ mod imp {
             assert!(!scheme.node_is_specialized(node));
         }
 
+        // The specialized program is indistinguishable from the universal one.
         frame_and_check(&mut scheme, 3, 7, "steady state on the variant");
         assert_eq!(scheme.replay_stats().records, stats.records, "no further records");
 
+        // A baked fact changes: the node is back on the caller's pipeline before the next
+        // submit, so the new value is read at runtime and the output follows it.
         scheme.set_node_param(node, 0, 5).expect("set factor");
         assert!(!scheme.node_is_specialized(node), "demoted inside set_node_param");
         if predicts {
@@ -397,6 +397,9 @@ mod imp {
         }
         frame_and_check(&mut scheme, 5, 7, "first frame after the factor changed");
 
+        // Left alone again, the site re-earns a specialization for the new facts (bias first,
+        // since it never moved; factor once it has held long enough) and still computes the
+        // same thing.
         frames_and_check(&mut scheme, 5, 7, 25, "post-demotion frame");
         let stats = scheme.replay_stats();
         if predicts {
@@ -411,6 +414,7 @@ mod imp {
             assert_eq!(stats.specialization_promotions, 0);
         }
 
+        // And the way back always works, whichever slot is baked at the time.
         scheme.set_node_param(node, 1, 100).expect("set bias");
         assert!(!scheme.node_is_specialized(node));
         frame_and_check(&mut scheme, 5, 100, "first frame after the bias changed");
@@ -420,6 +424,7 @@ mod imp {
     /// dispatch node, and confirm the GPU runs the new program while the rest of the scheme
     /// stays retained and keeps its record count.
     fn scheme_specialized_variant_swap(device: &Runtime) {
+        // This test swaps pipelines by hand and counts records; keep the predictor out of it.
         let _spec = goldy::test_support::SpecializationOverride::force_disabled();
         let ctx = submission_context(&device);
 
@@ -508,6 +513,10 @@ mod imp {
             "the clean streak resumes on the next frame"
         );
     }
+
+    // ---------------------------------------------------------------------------
+    // Migrated from task_graph_integration.rs
+    // ---------------------------------------------------------------------------
 
     fn scheme_graph_linear_chain(device: &Runtime) {
         let ctx = submission_context(&device);
@@ -917,6 +926,10 @@ mod imp {
         }
     }
 
+    // ---------------------------------------------------------------------------
+    // Migrated from compute_integration.rs
+    // ---------------------------------------------------------------------------
+
     fn scheme_compute_dispatch_empty(device: &Runtime) {
         let ctx = submission_context(&device);
 
@@ -1147,6 +1160,7 @@ mod imp {
             );
         }
 
+        // No wait here: zero write must serialize after copy via queue order alone.
         write_zeros_to_parcel(&ctx, &output, 64 * 4);
 
         let result = {
@@ -1189,6 +1203,7 @@ mod imp {
         const PATTERN: u32 = 0xCAFE_BABE;
         let upload_data = vec![PATTERN; 64];
         let _upload_frame = write_to_parcel(&ctx, &input, bytemuck::cast_slice(&upload_data)).expect("write_to_parcel");
+        // Deliberately no wait on upload frame — queue order must serialize before worker submit.
 
         let mut scheme = Scheme::new(&ctx);
         scheme
@@ -1418,6 +1433,7 @@ mod imp {
             let mut frame = scheme.submit().expect("submit_a");
             assert_eq!(read_grant_u32(&mut frame, &output_a, N), expected_iota);
         }
+        // scheme dropped here — backing parcel returned to pool with ready epoch
 
         assert_eq!(
             ctx.transient_buffer_alloc_count(),
@@ -1455,6 +1471,10 @@ mod imp {
             assert_eq!(read_grant_u32(&mut frame, &output_b, N), expected_scale);
         }
     }
+
+    // ---------------------------------------------------------------------------
+    // Duplicated from compute_integration.rs
+    // ---------------------------------------------------------------------------
 
     const PARTICLE_SHADER: &str = r#"
     import goldy_exp;
@@ -1797,6 +1817,8 @@ mod imp {
             .acquire_buffer_with_data(&[Pair { a: 0, b: 0 }; 8], BufferKind::Scattered)
             .expect("output");
 
+        // BufRO<Pair> must bind the SRV slot; ReadWrite yields UAV and reads zeros on WARP.
+
         let mut scheme = Scheme::new(&ctx);
         scheme
             .node("typed_copy", &pipeline)
@@ -1817,7 +1839,7 @@ mod imp {
 
     fn scheme_compute_write_to_texture(device: &Runtime) {
         let ctx = submission_context(&device);
-        let format = float4_storage_format(device);
+        let format = TextureFormat::Rgba8Unorm;
 
         let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("shader");
         let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
@@ -1843,14 +1865,14 @@ mod imp {
         let output = &*loan;
         let nonzero = output.iter().filter(|&&b| b != 0).count();
         assert!(nonzero > 0, "texture readback all zeros");
-        assert_write_texture_red_pixel(device, output);
+        assert_write_texture_red_pixel(output);
     }
 
     /// Verify that a [`goldy::Texture`] from [`Runtime`] can be bound via
     /// [`goldy::scheme::SchemeNodeBuilder::with_parcel`] using its parcel stamp.
     fn scheme_with_parcel_raw_texture(device: &Runtime) {
         let ctx = submission_context(&device);
-        let format = float4_storage_format(device);
+        let format = TextureFormat::Rgba8Unorm;
 
         let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("shader");
         let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
@@ -1882,18 +1904,7 @@ mod imp {
 
         let output = read_texture_via_scheme_copy(&ctx, &texture);
 
-        if matches!(device.backend_type(), BackendType::Cuda | BackendType::WebGpu) {
-            let floats: &[f32] = bytemuck::cast_slice(&output);
-            assert_eq!(floats[0], 1.0, "R channel");
-            assert_eq!(floats[1], 0.0, "G channel");
-            assert_eq!(floats[2], 0.0, "B channel");
-            assert_eq!(floats[3], 1.0, "A channel");
-        } else {
-            assert_eq!(output[0], 255, "R channel");
-            assert_eq!(output[1], 0, "G channel");
-            assert_eq!(output[2], 0, "B channel");
-            assert_eq!(output[3], 255, "A channel");
-        }
+        assert_write_texture_red_pixel(&output);
         let nonzero = output.iter().filter(|&&b| b != 0).count();
         assert!(
             nonzero > 0,
@@ -1991,7 +2002,7 @@ mod imp {
         const N: usize = (W * H) as usize;
 
         let ctx = submission_context(&device);
-        let format = float4_storage_format(device);
+        let format = TextureFormat::Rgba8Unorm;
 
         let pool = &device;
         let tex = pool
@@ -2159,6 +2170,7 @@ mod imp {
         let data_a: Vec<u32> = (100..100 + N as u32).collect();
         let data_b: Vec<u32> = (900..900 + N as u32).collect();
 
+        // Scheme 1: write data_a into mid, copy mid → out_a, then read out_a back.
         let mut s1 = Scheme::new(&ctx);
         let deposit_a = MemoryExchange::new(&ctx)
             .bind_deposit(
@@ -2175,6 +2187,8 @@ mod imp {
             .dispatch(1, 1, 1);
         let mut sub1 = s1.submit().expect("submit 1");
 
+        // Scheme 2: submitted immediately, without waiting for sub1.
+        // The staging belt must not recycle the staging region used by s1.
         let mut s2 = Scheme::new(&ctx);
         let deposit_b = MemoryExchange::new(&ctx)
             .bind_deposit(
@@ -2196,6 +2210,10 @@ mod imp {
         assert_eq!(got_a, data_a, "output A corrupted (staging race?)");
         assert_eq!(got_b, data_b, "output B wrong");
     }
+
+    // ---------------------------------------------------------------------------
+    // Migrated from compute_integration.rs — uniform scalar params via with_param
+    // ---------------------------------------------------------------------------
 
     fn scheme_uniform_param_uint_roundtrip(device: &Runtime) {
         const SHADER: &str = r#"
@@ -2425,6 +2443,10 @@ mod imp {
         assert_eq!(read_grant_u32(&mut submission, &b, 1)[0], 9);
     }
 
+    // ---------------------------------------------------------------------------
+    // Migrated from compute_integration.rs — partitioned buffer field binding
+    // ---------------------------------------------------------------------------
+
     /// Two fields in one buffer. Shader copies from field A to field B.
     fn scheme_buffer_view_copy_between_sub_regions(device: &Runtime) {
         use goldy::{ordinal, Init};
@@ -2517,6 +2539,10 @@ mod imp {
             );
         }
     }
+
+    // ---------------------------------------------------------------------------
+    // Indirect dispatch (DispatchShape parcels)
+    // ---------------------------------------------------------------------------
 
     const WRITE_DISPATCH_SHAPE_SHADER: &str = r#"
     import goldy_exp;
@@ -2725,12 +2751,14 @@ mod imp {
         let deposit1 = memory
             .bind_deposit(&mut scheme, DepositTarget::buffer(&buf, bytes1.len() as u64))
             .expect("bind deposit 1");
+        // Phase 1: write data1 into buf, copy to out1.
         deposit1.write(0, &bytes1).expect("commit write 1");
         scheme
             .node("copy1", &copy_pipe)
             .with_parcel(&buf, NodeAccess::Read)
             .with_parcel(&out1, NodeAccess::Write)
             .dispatch((N / 64) as u32, 1, 1);
+        // Phase 2: overwrite buf with data2 (WAW), copy to out2.
         let deposit2 = memory
             .bind_deposit(&mut scheme, DepositTarget::buffer(&buf, bytes2.len() as u64))
             .expect("bind deposit 2");
@@ -2752,6 +2780,8 @@ mod imp {
             assert_eq!(val, data2[i], "out2[{i}]: expected {}, got {val}", data2[i]);
         }
     }
+
+    // ─── clear_parcel ─────────────────────────────────────────────────────
 
     fn scheme_clear_parcel_full(device: &Runtime) {
         let ctx = submission_context(&device);
@@ -2776,6 +2806,7 @@ mod imp {
     fn scheme_clear_parcel_partial_preserves_edges(device: &Runtime) {
         let ctx = submission_context(&device);
 
+        // 64 u32s: indices [0..16] = 0xAAAA, [16..48] = 0xBBBB (to be cleared), [48..64] = 0xCCCC
         const N: usize = 64;
         let mut init: Vec<u32> = Vec::with_capacity(N);
         for i in 0..N {
@@ -2793,6 +2824,7 @@ mod imp {
             .acquire_buffer_with_data(&init, BufferKind::Scattered)
             .expect("buf");
 
+        // Clear elements [16..48] → bytes 64..192, size = 32 * 4 = 128.
         let mut scheme = Scheme::new(&ctx);
         scheme.clear_parcel(&buf, 16 * 4, 32 * 4).expect("clear_parcel");
         let mut frame = scheme.submit().expect("submit");
@@ -2818,6 +2850,7 @@ mod imp {
     fn scheme_clear_parcel_size_zero_fills_to_end(device: &Runtime) {
         let ctx = submission_context(&device);
 
+        // 64 u32s: first 16 stay, rest cleared via size=0 (fill-to-end).
         const N: usize = 64;
         let init: Vec<u32> = (0..N as u32).collect();
 
@@ -2827,6 +2860,7 @@ mod imp {
             .expect("buf");
 
         let mut scheme = Scheme::new(&ctx);
+        // offset = 16 elements in, size = 0 → fill from byte 64 to end
         scheme.clear_parcel(&buf, 16 * 4, 0).expect("clear_parcel size=0");
         let mut frame = scheme.submit().expect("submit");
 
@@ -2862,6 +2896,8 @@ mod imp {
         assert!(result.is_err(), "clear_parcel should reject texture parcels");
     }
 
+    // ─── copy_buffer_parcel ───────────────────────────────────────────────────────
+
     fn scheme_copy_buffer_parcel_basic(device: &Runtime) {
         let ctx = submission_context(&device);
 
@@ -2890,6 +2926,7 @@ mod imp {
     fn scheme_copy_buffer_parcel_partial_with_offsets(device: &Runtime) {
         let ctx = submission_context(&device);
 
+        // src: 64 u32s [0..63]. Copy src[16..32] (bytes 64..128) into dst[0..16].
         const N_SRC: usize = 64;
         const N_DST: usize = 16;
         let pool = &device;
@@ -2983,7 +3020,9 @@ mod imp {
             .copy_buffer_parcel(&src, 0, &dst, 0, byte_size)
             .expect("copy_buffer_parcel");
 
+        // First submit records.
         let mut frame1 = scheme.submit().expect("first submit");
+        // Second submit should be a clean resubmit.
         let mut frame2 = scheme.submit().expect("second submit");
 
         assert_eq!(
@@ -2998,6 +3037,7 @@ mod imp {
             "second submit must be a retention hit"
         );
 
+        // Data should be correct on both frames.
         let result1 = read_grant_u32(&mut frame1, &*dst, N);
         let result2 = read_grant_u32(&mut frame2, &*dst, N);
         for i in 0..N {
@@ -3005,6 +3045,8 @@ mod imp {
             assert_eq!(result2[i], i as u32, "frame2 dst[{i}]");
         }
     }
+
+    // ─── CPU_WRITABLE staging ─────────────────────────────────────────────────────
 
     /// CPU_WRITABLE `Buffer::write` then same-frame scheme `copy_buffer_parcel`.
     ///
@@ -3021,6 +3063,7 @@ mod imp {
         let bytes: Vec<u8> = bytemuck::cast_slice(&data).to_vec();
 
         let pool = &device;
+        // Staging buffer: CPU-writable, written via parcel.write() before each submit.
         let staging = pool
             .acquire_buffer(byte_size, BufferKind::Scattered, None, BufferFlags::CPU_WRITABLE, None)
             .expect("staging");
@@ -3062,19 +3105,23 @@ mod imp {
 
         staging.write(0, &bytes1).expect("write bytes1");
 
+        // Record once: copy node + grant.
         let mut scheme = Scheme::new(&ctx);
         scheme
             .copy_buffer_parcel(&staging, 0, &dst, 0, byte_size)
             .expect("copy_buffer_parcel");
 
+        // Frame 1: staging has bytes1.
         let mut frame1 = scheme.submit().expect("frame1 submit");
         let result1 = read_grant_u32(&mut frame1, &*dst, N);
         for (i, &val) in result1.iter().enumerate() {
             assert_eq!(val, data1[i], "frame1 dst[{i}]");
         }
 
+        // Update staging (frame1 is already waited on by grant.consume above).
         staging.write(0, &bytes2).expect("write bytes2");
 
+        // Frame 2: resubmit with new staging data; topology unchanged → no re-record.
         let mut frame2 = scheme.submit().expect("frame2 submit");
         let result2 = read_grant_u32(&mut frame2, &*dst, N);
         for (i, &val) in result2.iter().enumerate() {
@@ -3089,6 +3136,8 @@ mod imp {
         #[cfg(not(feature = "metal"))]
         assert_eq!(scheme.replay_stats().resubmit_hits, 1, "frame2 must be a retention hit");
     }
+
+    // ─── write_texture ─────────────────────────────────────────────────────
 
     fn scheme_write_texture_round_trip(device: &Runtime) {
         let ctx = submission_context(&device);
@@ -3145,6 +3194,7 @@ mod imp {
         let deposit = MemoryExchange::new(&ctx)
             .bind_deposit(&mut scheme, DepositTarget::texture(&texture, 0, 0, 8, 8, capacity, 0))
             .expect("bind deposit");
+        // Partial staging fills are allowed; only exceeding declaration capacity errors.
         deposit
             .write(0, &[0u8; 10])
             .expect("undersized write should fit within capacity");
@@ -3173,6 +3223,7 @@ mod imp {
         assert!(scheme.is_dirty(), "scheme must be dirty after bind_deposit");
         deposit.write(0, &[0u8; 4 * 4 * 4]).expect("first write");
         assert!(scheme.is_dirty(), "scheme must be dirty after deposit write");
+        // Second write: scheme is already dirty, but staging another payload keeps it dirty.
         deposit.write(0, &[0u8; 4 * 4 * 4]).expect("second write");
         assert!(
             scheme.is_dirty(),
@@ -3180,11 +3231,14 @@ mod imp {
         );
     }
 
+    // ─── write_texture_region ─────────────────────────────────────────────
+
     fn scheme_write_texture_region_round_trip(device: &Runtime) {
         let ctx = submission_context(&device);
 
         const W: u32 = 8;
         const H: u32 = 8;
+        // Initialize with zeros.
         let texture = test_alloc_texture(
             &device,
             &vec![0u8; (W * H * 4) as usize],
@@ -3195,6 +3249,7 @@ mod imp {
             TextureFlags::COPY_SRC,
         );
 
+        // Write a 4×4 region at (2, 2) with a solid color.
         const RX: u32 = 2;
         const RY: u32 = 2;
         const RW: u32 = 4;
@@ -3248,8 +3303,10 @@ mod imp {
 
         let mut scheme = Scheme::new(&ctx);
         let memory = MemoryExchange::new(&ctx);
+        // Region extends beyond texture width.
         let result = memory.bind_deposit(&mut scheme, DepositTarget::texture(&texture, 6, 0, 4, 4, 4 * 4 * 4, 0));
         assert!(result.is_err(), "x+width exceeds texture width → error");
+        // Region extends beyond texture height.
         let result2 = memory.bind_deposit(&mut scheme, DepositTarget::texture(&texture, 0, 6, 4, 4, 4 * 4 * 4, 0));
         assert!(result2.is_err(), "y+height exceeds texture height → error");
     }
@@ -3269,6 +3326,7 @@ mod imp {
             TextureFlags::COPY_SRC,
         );
 
+        // Top-left 4×4 → red (255,0,0,255). Bottom-right 4×4 → blue (0,0,255,255).
         let red: Vec<u8> = vec![255u8, 0, 0, 255].repeat(16);
         let blue: Vec<u8> = vec![0u8, 0, 255, 255].repeat(16);
 
@@ -3314,6 +3372,8 @@ mod imp {
         }
     }
 
+    // ─── copy_texture_region ───────────────────────────────────────────────────
+
     fn scheme_copy_texture_region_offset_preserves_untouched(device: &Runtime) {
         let ctx = submission_context(&device);
 
@@ -3321,6 +3381,7 @@ mod imp {
         const SH: u32 = 4;
         const DW: u32 = 8;
         const DH: u32 = 8;
+        // Source: solid red.
         let src_pixels: Vec<u8> = vec![255u8, 0, 0, 255].repeat((SW * SH) as usize);
         let src = test_alloc_texture(
             &device,
@@ -3331,6 +3392,7 @@ mod imp {
             TextureKind::Direct,
             TextureFlags::COPY_SRC,
         );
+        // Destination: solid black.
         let dst = test_alloc_texture(
             &device,
             &vec![0u8; (DW * DH * 4) as usize],
@@ -3405,6 +3467,8 @@ mod imp {
     }
 
     fn scheme_copy_texture_region_then_worker_read_orders(device: &Runtime) {
+        // Upload-scheme region copy then a second scheme host claim must observe the written
+        // pixels (cross-scheme parcel ledger ordering).
         let ctx = submission_context(&device);
         const W: u32 = 4;
         const H: u32 = 4;
@@ -3440,6 +3504,8 @@ mod imp {
         assert_eq!(&output[..4], &[10, 20, 30, 255], "worker must see upload copy");
     }
 
+    // ─── copy_buffer_to_texture_parcel ───────────────────────────────────────────
+
     fn scheme_copy_buffer_to_texture_parcel_full_texture(device: &Runtime) {
         let ctx = submission_context(&device);
 
@@ -3447,6 +3513,7 @@ mod imp {
         const H: u32 = 4;
         let byte_size = (W * H * 4) as u64;
 
+        // Build a known RGBA pixel pattern.
         let pixels: Vec<u8> = (0..W * H)
             .flat_map(|i| {
                 let r = (i % W) as u8 * 60;
@@ -3455,12 +3522,14 @@ mod imp {
             })
             .collect();
 
+        // CPU-writable staging buffer.
         let pool = &device;
         let staging = pool
             .acquire_buffer(byte_size, BufferKind::Scattered, None, BufferFlags::CPU_WRITABLE, None)
             .expect("staging");
         staging.write(0, &pixels).expect("staging.write");
 
+        // Destination texture (COPY_DST for buffer→texture copy; COPY_SRC for host claim).
         let texture = test_alloc_texture(
             &device,
             &vec![0u8; (W * H * 4) as usize],
@@ -3503,8 +3572,10 @@ mod imp {
         );
 
         let mut scheme = Scheme::new(&ctx);
+        // x + width exceeds texture width.
         let result = scheme.copy_buffer_to_texture_parcel(&staging, 0, 0, &texture, 6, 0, 4, 4);
         assert!(result.is_err(), "x+width exceeds texture width → error");
+        // y + height exceeds texture height.
         let result2 = scheme.copy_buffer_to_texture_parcel(&staging, 0, 0, &texture, 0, 6, 4, 4);
         assert!(result2.is_err(), "y+height exceeds texture height → error");
     }
@@ -3513,6 +3584,7 @@ mod imp {
         let ctx = submission_context(&device);
 
         let pool = &device;
+        // Use a texture parcel (not a buffer) as the src — should error.
         let tex_parcel = pool
             .acquire_texture(
                 4,
@@ -3577,14 +3649,13 @@ mod imp {
             1,
             "copy_buffer_to_texture_parcel is identity; should record exactly once"
         );
+        // Vulkan/DX12 count a retention hit here; the field is absent on Metal.
         #[cfg(not(feature = "metal"))]
-        if !matches!(device.backend_type(), BackendType::Cuda | BackendType::WebGpu) {
-            assert_eq!(
-                scheme.replay_stats().resubmit_hits,
-                1,
-                "second submit must be a retention hit"
-            );
-        }
+        assert_eq!(
+            scheme.replay_stats().resubmit_hits,
+            1,
+            "second submit must be a retention hit"
+        );
     }
 
     /// Pitched `CopyBufferToTexture` partitions are retainable (`src_row_pitch > 0`).
@@ -3681,6 +3752,8 @@ mod imp {
         assert_eq!(output, pixels, "pitched retained upload must produce correct pixels");
     }
 
+    // ─── Cross-scheme retention (shared-parcel topology) ─────────────────────────
+
     const CROSS_RETENTION_ELEMS: usize = 64;
 
     struct CrossRetentionBuffers {
@@ -3766,6 +3839,7 @@ mod imp {
     /// Steady state for a worker observed by a *topology-visible* foreign reader/writer:
     /// one bootstrap record plus exactly one topology/prologue refresh, then resubmits.
     fn assert_worker_cross_reader_steady_state(worker: &Scheme, frames: u64) {
+        // `frames` is only consumed by the non-Metal resubmit assertion below.
         let _ = frames;
         assert_eq!(
             worker.replay_stats().records,
@@ -3788,6 +3862,7 @@ mod imp {
     /// Steady state for a worker observed only by *topology-invisible* `grant_read` leases:
     /// a single bootstrap record, zero topology refreshes, resubmits forever after.
     fn assert_worker_grant_invisible(worker: &Scheme, frames: u64) {
+        // `frames` is only consumed by the non-Metal resubmit assertion below.
         let _ = frames;
         assert_eq!(
             worker.replay_stats().records,
@@ -3959,6 +4034,8 @@ mod imp {
                     cross_retention_run_worker_then_copy_reader(&mut worker, &mut reader);
                 }
             }
+            // Keep `buffers` alive: dropping retained buffers bound to `worker` marks
+            // stamps dead and steady-state submits would return `StaleResource`.
             (worker, buffers)
         };
 
@@ -3969,6 +4046,8 @@ mod imp {
                 warmup_records <= 2,
                 "warmup costs at most one topology refresh (got {warmup_records} for reader_first={reader_first})"
             );
+            // Additional worker-only frames must not add records — the steady state is stable
+            // regardless of the order in which the edge was first observed.
             for _ in 0..3 {
                 worker.submit().expect("steady-state submit");
             }
@@ -4093,12 +4172,14 @@ mod imp {
         let mut worker = cross_retention_buffer_writer(&ctx, &pipeline, &buffers);
         let (mut grant_reader, _) = (cross_retention_buffer_reader(&ctx, &buffers.shared), ());
 
+        // Phase 1: only a grant_read observer — worker stays at one record.
         for _ in 0..3 {
             cross_retention_run_worker_then_reader(&mut worker, &mut grant_reader, &buffers.shared, &ctx);
         }
         assert_eq!(worker.replay_stats().records, 1, "grant_read phase is invisible");
         assert_eq!(worker.replay_stats().topology_records, 0);
 
+        // Phase 2: a copy reader of the same parcel appears — one topology record.
         let (mut copy_reader, _dst) = cross_retention_copy_reader(&ctx, &buffers.shared);
         for _ in 0..3 {
             worker.submit().expect("worker submit");
@@ -4168,11 +4249,13 @@ mod imp {
         }
     }
 
+    // ─── Cross-scheme texture readback (segfault repro / regression) ─────────────
+
     const CROSS_RETENTION_TEX_W: u32 = 16;
     const CROSS_RETENTION_TEX_H: u32 = 16;
 
     fn cross_retention_texture(device: &Runtime) -> goldy::Texture {
-        let format = float4_storage_format(device);
+        let format = TextureFormat::Rgba8Unorm;
         Arc::new(device.clone())
             .acquire_texture(
                 CROSS_RETENTION_TEX_W,
@@ -4238,6 +4321,7 @@ mod imp {
             "texture readback must observe writes"
         );
 
+        // Host claim is topology-invisible: worker only bootstrap-records.
         assert_eq!(
             worker.replay_stats().records,
             1,
@@ -4256,7 +4340,7 @@ mod imp {
     /// machine that has those drivers to confirm stamp retirement on those paths.
     fn scheme_return_transient_texture_invalidates_retained_scheme(device: &Runtime) {
         let ctx = submission_context(&device);
-        let format = float4_storage_format(device);
+        let format = TextureFormat::Rgba8Unorm;
         let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("texture shader");
         let pipeline = ComputePipeline::new(&device, &shader).expect("texture pipeline");
 
@@ -4271,453 +4355,19 @@ mod imp {
             .dispatch(1, 1, 1);
         scheme.submit().expect("first submit");
 
+        // Expected scratch lifecycle: return after the frame that used it.
         ctx.return_transient_texture(tex);
 
         assert!(
             matches!(scheme.submit(), Err(goldy::GoldyError::StaleResource)),
             "retained resubmit after return_transient_texture must return StaleResource \
-             (Metal/Vulkan/DX12/CUDA); returning a bound transient ends its deed"
+             (Metal/Vulkan/DX12); returning a bound transient ends its deed"
         );
     }
 
-    /// CUDA rejects BGRA array formats (no channel swizzle matching Goldy).
-    fn cuda_rejects_bgra_texture(device: &Runtime) {
-        if device.backend_type() != BackendType::Cuda {
-            return;
-        }
-        let err = device.acquire_texture(
-            4,
-            4,
-            TextureFormat::Bgra8Unorm,
-            TextureKind::Interpolated,
-            TextureFlags::COPY_DST,
-            None,
-        );
-        let err = match err {
-            Ok(_) => panic!("BGRA texture create should fail on CUDA"),
-            Err(e) => e,
-        };
-        let msg = format!("{err:#}");
-        assert!(msg.contains("BGRA") || msg.contains("Bgra"), "{msg}");
-    }
-
-    /// CUDA `DirectSpatial<float4>` + `Rgba8Unorm` uses a specialized pack/unpack surface view.
-    fn cuda_float4_writes_rgba8_unorm(device: &Runtime) {
-        if device.backend_type() != BackendType::Cuda {
-            return;
-        }
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
-        let width = 8u32;
-        let height = 8u32;
-        let pool = &device;
-        let texture = pool
-            .acquire_texture(
-                width,
-                height,
-                TextureFormat::Rgba8Unorm,
-                TextureKind::Direct,
-                TextureFlags::COPY_SRC,
-                None,
-            )
-            .expect("rgba8 texture");
-        let mut scheme = Scheme::new(&ctx);
-        scheme
-            .node("write_tex", &pipeline)
-            .with_parcel(&texture, NodeAccess::Write)
-            .dispatch(width.div_ceil(8), height.div_ceil(8), 1);
-        let mut frame = scheme.submit().expect("submit float4→rgba8");
-        let loan = (&mut frame >> &texture).take::<u8>().expect("host take");
-        assert_eq!(loan[0], 255, "R");
-        assert_eq!(loan[1], 0, "G");
-        assert_eq!(loan[2], 0, "B");
-        assert_eq!(loan[3], 255, "A");
-    }
-
-    /// Load/modify/store through the float4↔rgba8 view (filter-style RMW).
-    fn cuda_float4_rgba8_rmw(device: &Runtime) {
-        if device.backend_type() != BackendType::Cuda {
-            return;
-        }
-        const RMW: &str = r#"
-        import goldy_exp;
-        [goldy_compute]
-        [numthreads(8, 8, 1)]
-        void cs_main(DirectSpatial<float4> output, ThreadId id) {
-            uint2 dims;
-            output.GetDimensions(dims.x, dims.y);
-            if (id.x < dims.x && id.y < dims.y) {
-                int2 p = int2(id.x, id.y);
-                float4 v = output[p];
-                // Host seeded (255,128,0,255) → half green channel after pack.
-                output[p] = float4(v.x, v.y * 0.5, v.z, v.w);
-            }
-        }
-        "#;
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, RMW).expect("rmw shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
-        let width = 8u32;
-        let height = 8u32;
-        let mut seed = vec![0u8; (width * height * 4) as usize];
-        for px in seed.chunks_exact_mut(4) {
-            px[0] = 255;
-            px[1] = 128;
-            px[2] = 0;
-            px[3] = 255;
-        }
-        let pool = &device;
-        let texture = pool
-            .acquire_texture(
-                width,
-                height,
-                TextureFormat::Rgba8Unorm,
-                TextureKind::Direct,
-                TextureFlags::COPY_SRC | TextureFlags::COPY_DST,
-                Some(&seed),
-            )
-            .expect("seeded rgba8");
-        let mut scheme = Scheme::new(&ctx);
-        scheme
-            .node("rmw", &pipeline)
-            .with_parcel(&texture, NodeAccess::ReadWrite)
-            .dispatch(width.div_ceil(8), height.div_ceil(8), 1);
-        let mut frame = scheme.submit().expect("submit rmw");
-        let loan = (&mut frame >> &texture).take::<u8>().expect("host take");
-        assert_eq!(loan[0], 255, "R unchanged");
-        assert_eq!(loan[1], 64, "G halved");
-        assert_eq!(loan[2], 0, "B");
-        assert_eq!(loan[3], 255, "A");
-    }
-
-    /// Same `DirectSpatial<float4>` pipeline launches against float then unorm (two PTX variants).
-    fn cuda_float4_variant_cache_float_then_unorm(device: &Runtime) {
-        if device.backend_type() != BackendType::Cuda {
-            return;
-        }
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
-        let width = 8u32;
-        let height = 8u32;
-        let pool = &device;
-
-        let float_tex = pool
-            .acquire_texture(
-                width,
-                height,
-                TextureFormat::Rgba32Float,
-                TextureKind::Direct,
-                TextureFlags::COPY_SRC,
-                None,
-            )
-            .expect("float tex");
-        let mut scheme = Scheme::new(&ctx);
-        scheme
-            .node("write_f32", &pipeline)
-            .with_parcel(&float_tex, NodeAccess::Write)
-            .dispatch(width.div_ceil(8), height.div_ceil(8), 1);
-        let mut frame = scheme.submit().expect("submit float");
-        let loan_f = (&mut frame >> &float_tex).take::<u8>().expect("host take");
-        let floats: &[f32] = bytemuck::cast_slice(&loan_f);
-        assert_eq!(floats[0], 1.0);
-        assert_eq!(floats[3], 1.0);
-
-        let unorm_tex = pool
-            .acquire_texture(
-                width,
-                height,
-                TextureFormat::Rgba8Unorm,
-                TextureKind::Direct,
-                TextureFlags::COPY_SRC,
-                None,
-            )
-            .expect("unorm tex");
-        let mut scheme = Scheme::new(&ctx);
-        scheme
-            .node("write_u8", &pipeline)
-            .with_parcel(&unorm_tex, NodeAccess::Write)
-            .dispatch(width.div_ceil(8), height.div_ceil(8), 1);
-        let mut frame = scheme.submit().expect("submit unorm");
-        let loan_u = (&mut frame >> &unorm_tex).take::<u8>().expect("host take");
-        assert_eq!(loan_u[0], 255);
-        assert_eq!(loan_u[1], 0);
-        assert_eq!(loan_u[2], 0);
-        assert_eq!(loan_u[3], 255);
-    }
-
-    /// Same `DirectSpatial<float4>`→`Rgba8Unorm` kernel must survive CUDA graph resubmit.
-    fn cuda_float4_rgba8_retained_resubmit(device: &Runtime) {
-        if device.backend_type() != BackendType::Cuda {
-            return;
-        }
-        let _cb = goldy::test_support::CbReuseOverride::force_enabled();
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, WRITE_TEXTURE_SHADER).expect("shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
-        let width = 8u32;
-        let height = 8u32;
-        let pool = &device;
-        let texture = pool
-            .acquire_texture(
-                width,
-                height,
-                TextureFormat::Rgba8Unorm,
-                TextureKind::Direct,
-                TextureFlags::COPY_SRC,
-                None,
-            )
-            .expect("rgba8 texture");
-        let mut scheme = Scheme::new(&ctx);
-        scheme
-            .node("write_tex", &pipeline)
-            .with_parcel(&texture, NodeAccess::Write)
-            .dispatch(width.div_ceil(8), height.div_ceil(8), 1);
-        for frame_i in 0..4u32 {
-            let frame = scheme
-                .submit()
-                .unwrap_or_else(|e| panic!("submit frame {frame_i}: {e:#}"));
-            frame
-                .wait_until_settled()
-                .unwrap_or_else(|e| panic!("settle frame {frame_i}: {e:#}"));
-        }
-        assert_eq!(
-            scheme.replay_stats().records,
-            1,
-            "worker should capture once and resubmit"
-        );
-        #[cfg(not(feature = "metal"))]
-        assert!(
-            scheme.replay_stats().resubmit_hits >= 3,
-            "expected graph/CB resubmits, got {:?}",
-            scheme.replay_stats()
-        );
-        let output = read_texture_via_scheme_copy(&ctx, &texture);
-        assert_eq!(output[0], 255, "R");
-        assert_eq!(output[1], 0, "G");
-        assert_eq!(output[2], 0, "B");
-        assert_eq!(output[3], 255, "A");
-    }
-
-    /// One dispatch with float4 identity + float4↔rgba8 packed view bindings.
-    ///
-    /// Mirrors ekrano fine: float `out_image` / present scratch + rgba8 filter layers.
-    fn cuda_mixed_float4_identity_and_rgba8_copy(device: &Runtime) {
-        if device.backend_type() != BackendType::Cuda {
-            return;
-        }
-        const MIXED: &str = r#"
-        import goldy_exp;
-        [goldy_compute]
-        [numthreads(8, 8, 1)]
-        void cs_main(DirectSpatial<float4> output, DirectSpatial<float4> filter_tex0, ThreadId id) {
-            uint2 dims;
-            output.GetDimensions(dims.x, dims.y);
-            if (id.x < dims.x && id.y < dims.y) {
-                int2 p = int2(id.x, id.y);
-                float4 v = filter_tex0[p];
-                output[p] = float4(v.x, v.y * 0.5, v.z, v.w);
-            }
-        }
-        "#;
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, MIXED).expect("mixed shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
-        let width = 8u32;
-        let height = 8u32;
-        let mut seed = vec![0u8; (width * height * 4) as usize];
-        for px in seed.chunks_exact_mut(4) {
-            px[0] = 255;
-            px[1] = 128;
-            px[2] = 0;
-            px[3] = 255;
-        }
-        let pool = &device;
-        let filter_tex = pool
-            .acquire_texture(
-                width,
-                height,
-                TextureFormat::Rgba8Unorm,
-                TextureKind::Direct,
-                TextureFlags::COPY_SRC | TextureFlags::COPY_DST,
-                Some(&seed),
-            )
-            .expect("rgba8 filter");
-        let output = pool
-            .acquire_texture(
-                width,
-                height,
-                TextureFormat::Rgba32Float,
-                TextureKind::Direct,
-                TextureFlags::COPY_SRC,
-                None,
-            )
-            .expect("float output");
-        let mut scheme = Scheme::new(&ctx);
-        scheme
-            .node("mix", &pipeline)
-            .with_parcel(&output, NodeAccess::Write)
-            .with_parcel(&filter_tex, NodeAccess::Read)
-            .dispatch(width.div_ceil(8), height.div_ceil(8), 1);
-        let mut frame = scheme.submit().expect("submit mixed float+rgba8");
-        let loan = (&mut frame >> &output).take::<u8>().expect("host take");
-        let floats: &[f32] = bytemuck::cast_slice(&loan);
-        assert!((floats[0] - 1.0).abs() < 1e-3, "R={}", floats[0]);
-        assert!((floats[1] - (128.0 / 255.0) * 0.5).abs() < 1e-3, "G={}", floats[1]);
-        assert!(floats[2].abs() < 1e-3, "B={}", floats[2]);
-        assert!((floats[3] - 1.0).abs() < 1e-3, "A={}", floats[3]);
-    }
-
-    /// CUDA `DirectSpatial<uint8_t4>` may write `Rgba8Unorm` (size-matched surface store).
-    fn cuda_uint8_t4_writes_rgba8_unorm(device: &Runtime) {
-        if device.backend_type() != BackendType::Cuda {
-            return;
-        }
-        const SHADER: &str = r#"
-        import goldy_exp;
-        [goldy_compute]
-        [numthreads(8, 8, 1)]
-        void cs_main(DirectSpatial<uint8_t4> output, ThreadId id) {
-            uint2 dims;
-            output.GetDimensions(dims.x, dims.y);
-            if (id.x < dims.x && id.y < dims.y) {
-                output[int2(id.x, id.y)] = uint8_t4(uint8_t(255), uint8_t(0), uint8_t(0), uint8_t(255));
-            }
-        }
-        "#;
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("uint8_t4 shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
-        let width = 8u32;
-        let height = 8u32;
-        let pool = &device;
-        let texture = pool
-            .acquire_texture(
-                width,
-                height,
-                TextureFormat::Rgba8Unorm,
-                TextureKind::Direct,
-                TextureFlags::COPY_SRC,
-                None,
-            )
-            .expect("rgba8 texture");
-        let mut scheme = Scheme::new(&ctx);
-        scheme
-            .node("write_u8", &pipeline)
-            .with_parcel(&texture, NodeAccess::Write)
-            .dispatch(width.div_ceil(8), height.div_ceil(8), 1);
-        let mut frame = scheme.submit().expect("submit uint8_t4 write");
-        let loan = (&mut frame >> &texture).take::<u8>().expect("host take");
-        assert_eq!(loan[0], 255, "R");
-        assert_eq!(loan[1], 0, "G");
-        assert_eq!(loan[2], 0, "B");
-        assert_eq!(loan[3], 255, "A");
-    }
-
-    /// CUDA `DirectSpatial<half4>` may write `Rgba16Float` (size-matched surface store).
-    fn cuda_half4_writes_rgba16_float(device: &Runtime) {
-        if device.backend_type() != BackendType::Cuda {
-            return;
-        }
-        const SHADER: &str = r#"
-        import goldy_exp;
-        [goldy_compute]
-        [numthreads(8, 8, 1)]
-        void cs_main(DirectSpatial<half4> output, ThreadId id) {
-            uint2 dims;
-            output.GetDimensions(dims.x, dims.y);
-            if (id.x < dims.x && id.y < dims.y) {
-                output[int2(id.x, id.y)] = half4(1.0h, 0.0h, 0.0h, 1.0h);
-            }
-        }
-        "#;
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("half4 shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
-        let width = 8u32;
-        let height = 8u32;
-        let pool = &device;
-        let texture = pool
-            .acquire_texture(
-                width,
-                height,
-                TextureFormat::Rgba16Float,
-                TextureKind::Direct,
-                TextureFlags::COPY_SRC,
-                None,
-            )
-            .expect("rgba16 texture");
-        let mut scheme = Scheme::new(&ctx);
-        scheme
-            .node("write_h4", &pipeline)
-            .with_parcel(&texture, NodeAccess::Write)
-            .dispatch(width.div_ceil(8), height.div_ceil(8), 1);
-        let mut frame = scheme.submit().expect("submit half4 write");
-        let loan = (&mut frame >> &texture).take::<u8>().expect("host take");
-        let halves: &[u16] = bytemuck::cast_slice(&loan);
-        assert_eq!(halves[0], 0x3C00, "R half bits");
-        assert_eq!(halves[1], 0x0000, "G half bits");
-        assert_eq!(halves[2], 0x0000, "B half bits");
-        assert_eq!(halves[3], 0x3C00, "A half bits");
-    }
-
-    /// CUDA bakes sampler state into each CUtexObject; distinct Filters in one dispatch are rejected.
-    fn cuda_rejects_multiple_distinct_samplers(device: &Runtime) {
-        if device.backend_type() != BackendType::Cuda {
-            return;
-        }
-        const SHADER: &str = r#"
-        import goldy_exp;
-        [goldy_compute]
-        [numthreads(1, 1, 1)]
-        void cs_main(
-            Interpolated<float4> src,
-            Filter nearest_s,
-            Filter linear_s,
-            Scattered<uint> out,
-            ThreadId id
-        ) {
-            float4 a = src.Sample(nearest_s, float2(0.5, 0.5));
-            float4 b = src.Sample(linear_s, float2(0.5, 0.5));
-            out[0] = uint(a.x + b.x);
-        }
-        "#;
-        let ctx = submission_context(&device);
-        let shader = ShaderModule::from_slang(&device, SHADER).expect("shader");
-        let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
-        let pool = &device;
-        let tex = pool
-            .acquire_texture(
-                4,
-                4,
-                TextureFormat::Rgba8Unorm,
-                TextureKind::Interpolated,
-                TextureFlags::COPY_DST,
-                Some(&[0u8; 4 * 4 * 4]),
-            )
-            .expect("tex");
-        let out = pool
-            .acquire_buffer(4, BufferKind::Scattered, None, BufferFlags::empty(), None)
-            .expect("out");
-        let nearest = Sampler::nearest(&device).expect("nearest");
-        let linear = Sampler::linear(&device).expect("linear");
-        let mut scheme = Scheme::new(&ctx);
-        scheme
-            .node("sample", &pipeline)
-            .with_parcel(&tex, NodeAccess::Read)
-            .with_parcel(&nearest, NodeAccess::Read)
-            .with_parcel(&linear, NodeAccess::Read)
-            .with_parcel(&out, NodeAccess::Write)
-            .dispatch(1, 1, 1);
-        let err = scheme.submit();
-        assert!(err.is_err(), "distinct Filters in one CUDA dispatch must fail");
-        let msg = format!("{:#}", err.unwrap_err());
-        assert!(
-            msg.contains("Filter") || msg.contains("sampler") || msg.contains("CUtexObject"),
-            "{msg}"
-        );
-    }
+    // ---------------------------------------------------------------------------
+    // CPU dispatch nodes
+    // ---------------------------------------------------------------------------
 
     /// GPU → CPU → GPU chain on one parcel, resubmitted so the host node runs inside a
     /// replayed scheme and observes the previous frame's device writes.
@@ -4971,8 +4621,7 @@ mod imp {
         );
     }
 
-    /// Compute integration gate for all shipped backends, including CUDA-only builds:
-    /// `cargo test --no-default-features --features cuda --test scheme_compute_integration`
+    /// Compute integration gate for all shipped backends.
     pub fn run() {
         let device = make_device();
 
@@ -4987,7 +4636,7 @@ mod imp {
             }};
         }
         let textures = true;
-        let wave = device.backend_type() != BackendType::WebGpu;
+        let wave = true;
         let retain = true;
         macro_rules! trial_tex {
             ($f:ident) => {
@@ -5110,15 +4759,6 @@ mod imp {
         trial_retain!(cross_scheme_retained_worker_after_foreign_reader_reads_correct_values);
         trial_retain!(cross_scheme_texture_readback_retained_loop_records_twice);
         trial_tex!(scheme_return_transient_texture_invalidates_retained_scheme);
-        trial!(cuda_rejects_bgra_texture);
-        trial!(cuda_float4_writes_rgba8_unorm);
-        trial!(cuda_float4_rgba8_rmw);
-        trial!(cuda_float4_variant_cache_float_then_unorm);
-        trial!(cuda_float4_rgba8_retained_resubmit);
-        trial!(cuda_mixed_float4_identity_and_rgba8_copy);
-        trial!(cuda_uint8_t4_writes_rgba8_unorm);
-        trial!(cuda_half4_writes_rgba16_float);
-        trial!(cuda_rejects_multiple_distinct_samplers);
         trial!(scheme_cpu_dispatch_between_gpu_dispatches);
         trial!(scheme_cpu_dispatch_read_overwrite_and_params);
         trial!(scheme_cpu_dispatch_on_lease);

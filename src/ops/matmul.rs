@@ -358,7 +358,7 @@ fn env_policy() -> MatMulPolicy {
 }
 
 pub(crate) fn backend_has_native(backend: BackendType) -> bool {
-    matches!(backend, BackendType::Cuda | BackendType::Metal)
+    backend == BackendType::Metal
 }
 
 /// Goldy stdlib kernel that realizes a non-native MatMul node.
@@ -416,7 +416,6 @@ impl MatMulFallback {
 /// GPU family the default matmul routing is tuned for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MatMulHardware {
-    Cuda,
     /// Apple GPU; `generation` is the M-series number parsed from the adapter name.
     AppleSilicon {
         generation: Option<u32>,
@@ -427,7 +426,6 @@ pub(crate) enum MatMulHardware {
 impl MatMulHardware {
     pub(crate) fn detect(backend: BackendType, adapter_name: &str) -> Self {
         match backend {
-            BackendType::Cuda => Self::Cuda,
             BackendType::Metal => Self::AppleSilicon {
                 generation: apple_m_generation(adapter_name),
             },
@@ -474,13 +472,8 @@ const APPLE_M1: MatMulTuning = MatMulTuning {
 impl MatMulTuning {
     pub(crate) fn for_hardware(hardware: MatMulHardware) -> Self {
         match hardware {
-            MatMulHardware::Cuda => Self {
-                stdlib_gemv: true,
-                stdlib_panel_max: 0,
-                library_min_n: 1,
-                library_min_macs: 0,
-            },
             MatMulHardware::AppleSilicon { generation: Some(1) } => APPLE_M1,
+            // Unmeasured generations start from M1; retune with `tools/gemv_bench gemm`.
             MatMulHardware::AppleSilicon { .. } => APPLE_M1,
             MatMulHardware::Other => Self {
                 stdlib_gemv: false,
@@ -939,6 +932,7 @@ impl<'a> MatMulBuilder<'a> {
             return;
         }
         if self.desc.dtype == MatMulDType::BF16 {
+            // The BF16 kernels read `indices[first]`, so `first` starts at the index view.
             if let (Some(index), Some(ids)) = (self.desc.index.as_mut(), self.extras.first_mut()) {
                 let Some(first) = u32::try_from(ids.operand.offset_elements)
                     .ok()
@@ -1155,6 +1149,7 @@ fn window_operands(
     };
     let a_span = match desc.index {
         None => Some(a_rows),
+        // Every slab a gather may read, as one more run of rows.
         Some(index) => Some((
             a_rows.0 + (index.slabs.saturating_sub(1) * index.slab_stride).div_ceil(a.operand.leading_dim.max(1)),
             a_rows.1,
@@ -1180,6 +1175,7 @@ fn window_operands(
     )?;
     window_operand(b, 4, plain.then_some(b_rows), ResourceAccess::Read)?;
     window_operand(c, 4, plain.then_some((desc.m, desc.n)), c_access)?;
+    // Only gathers and block-scaled products read their extras.
     if !plain {
         for extra in extras {
             window_operand(extra, 4, None, ResourceAccess::Read)?;
@@ -1294,6 +1290,7 @@ fn indexed_f32_user_slots(
     b: &MatMulOperand,
     c: &MatMulOperand,
 ) -> Result<Vec<u32>, GoldyError> {
+    // Sizes travel in a parameter buffer. Confirm they fit, then leave the push block empty.
     indexed_gather_words(desc, a, b, c, 0)?;
     Ok(vec![])
 }
@@ -1450,6 +1447,7 @@ mod tests {
         let metal = BackendType::Metal;
         let m1_tuning = MatMulTuning::for_hardware(MatMulHardware::detect(metal, "Apple M1"));
         for extent in 1..=4 {
+            // Column panel C[2048, 1..=4] = A[2048, 768] @ B[768, 1..=4].
             let col_desc = MatMulDesc::gemm(2048, extent, 768);
             let (a, b, c) = (operand(0, 768), operand(0, extent), operand(0, extent));
             let col_fb = MatMulFallback::for_node(&col_desc, &a, &b, &c);
@@ -1462,6 +1460,7 @@ mod tests {
                 "n={extent} must stay on stdlib on Apple Silicon"
             );
 
+            // Row panel C[1..=4, 2048] = A[1..=4, 768] @ B[2048, 768]^T.
             let mut row_tb = MatMulDesc::gemm(extent, 2048, 768);
             row_tb.transpose_b = true;
             let (ra, rb, rc) = (operand(0, 768), operand(0, 768), operand(0, 2048));
@@ -1472,6 +1471,7 @@ mod tests {
                 "m={extent} transpose_b must stay on stdlib on Apple Silicon"
             );
 
+            // Row panel C[1..=4, 2048] = A[1..=4, 768] @ B[768, 2048].
             let row_nt = MatMulDesc::gemm(extent, 2048, 768);
             let (na, nb, nc) = (operand(0, 768), operand(0, 2048), operand(0, 2048));
             let row_nt_fb = MatMulFallback::for_node(&row_nt, &na, &nb, &nc);
@@ -1481,6 +1481,7 @@ mod tests {
                 "m={extent} !transpose_b must stay on stdlib on Apple Silicon"
             );
         }
+        // Larger GEMMs (>= 5 on both axes and >= 512K MACs) still route to MPS.
         let wide = MatMulDesc::gemm(8, 2048, 768);
         let (wa, wb, wc) = (operand(0, 768), operand(0, 2048), operand(0, 2048));
         assert_eq!(MatMulFallback::for_node(&wide, &wa, &wb, &wc), MatMulFallback::Gemm);
@@ -1509,16 +1510,13 @@ mod tests {
                 stdlib_ok,
             )
         };
-        let (cuda, metal, m1) = (BackendType::Cuda, BackendType::Metal, "Apple M1");
-        assert!(!route(Default, cuda, "RTX", 1, Gemv, true));
-        assert!(route(Default, cuda, "RTX", 2, Gemm, true));
+        let (metal, m1) = (BackendType::Metal, "Apple M1");
         assert!(!route(Default, metal, m1, 1, Gemv, true));
         assert!(!route(Default, metal, m1, 3, Gemm, true));
         assert!(route(Default, metal, m1, 3, Gemm, false), "stdlib cannot run it");
         assert!(route(Default, metal, m1, 4, Gemm, true));
         assert!(!route(Default, metal, "Apple M4 Max", 1, Gemv, true));
         assert!(route(Library, metal, m1, 1, Gemv, true));
-        assert!(!route(Fallback, cuda, "RTX", 64, Gemm, true));
         assert!(!route(Library, BackendType::Vulkan, "any", 64, Gemm, true));
 
         let m1_tuning = MatMulTuning::for_hardware(MatMulHardware::detect(metal, m1));

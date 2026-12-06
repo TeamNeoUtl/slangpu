@@ -142,6 +142,10 @@ impl TextureFormat {
     }
 }
 
+// ============================================================================
+// Dispatch Types
+// ============================================================================
+
 /// Workgroup-count triple for compute dispatch (direct or indirect).
 ///
 /// Matches `goldy_exp.types.DispatchShape` in shaders. When held in a device
@@ -167,6 +171,10 @@ impl From<(u32, u32, u32)> for DispatchShape {
         Self::new(x, y, z)
     }
 }
+
+// ============================================================================
+// Access Pattern Types
+// ============================================================================
 
 /// Use-time access direction for a resource descriptor slot.
 ///
@@ -322,6 +330,9 @@ impl From<TextureKind> for ResourceCategory {
         match access {
             TextureKind::Interpolated => ResourceCategory::Texture,
             TextureKind::Direct => ResourceCategory::StorageImage,
+            // Primary slot for DirectInterpolated is the storage (UAV) handle.
+            // The secondary sampled (SRV) handle is obtained via
+            // `Texture::handle(ResourceAccess::Read)`.
             TextureKind::DirectInterpolated => ResourceCategory::StorageImage,
         }
     }
@@ -653,11 +664,6 @@ pub enum BackendType {
     Vulkan,
     Metal,
     Dx12,
-    /// Portable WebGPU backend (compute + raster via wgpu).
-    WebGpu,
-    /// NVIDIA CUDA backend (compute + Windows DX12 presentation/raster when
-    /// `cuda+graphics+dx12` are enabled).
-    Cuda,
     /// Host-callable CPU compute (Slang JIT). Never a platform default.
     ///
     /// Selected with `GOLDY_BACKEND=cpu`. Compute-only: no textures, samplers,
@@ -684,7 +690,10 @@ impl Vertex2D {
 
     /// Get the vertex buffer layout for this vertex type.
     pub fn layout() -> VertexBufferLayout {
-        VertexBufferLayout::from_formats::<Self>(&[VertexFormat::Float32x2, VertexFormat::Float32x4])
+        VertexBufferLayout::from_formats::<Self>(&[
+            VertexFormat::Float32x2, // position
+            VertexFormat::Float32x4, // color
+        ])
     }
 }
 
@@ -707,13 +716,21 @@ impl Vertex2DUv {
 
     /// Get the vertex buffer layout for this vertex type.
     pub fn layout() -> VertexBufferLayout {
-        VertexBufferLayout::from_formats::<Self>(&[VertexFormat::Float32x2, VertexFormat::Float32x2])
+        VertexBufferLayout::from_formats::<Self>(&[
+            VertexFormat::Float32x2, // position
+            VertexFormat::Float32x2, // uv
+        ])
     }
 }
 
+// StructuredBufferElement impls for public vertex types
 use crate::buffer::StructuredBufferElement;
 impl StructuredBufferElement for Vertex2D {}
 impl StructuredBufferElement for Vertex2DUv {}
+
+// ============================================================================
+// Depth Buffer Types
+// ============================================================================
 
 /// Depth/stencil texture format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -782,6 +799,10 @@ impl Default for DepthStencilState {
         }
     }
 }
+
+// ============================================================================
+// Texture Types
+// ============================================================================
 
 bitflags! {
     /// Additional texture flags for copy and render operations.
@@ -916,7 +937,7 @@ mod tests {
     #[test]
     fn test_vertex2d_layout() {
         let layout = Vertex2D::layout();
-        assert_eq!(layout.stride, 24);
+        assert_eq!(layout.stride, 24); // 2 floats + 4 floats = 6 * 4 = 24
         assert_eq!(layout.attributes.len(), 2);
         assert_eq!(layout.attributes[0].location, 0);
         assert_eq!(layout.attributes[1].location, 1);
@@ -925,7 +946,7 @@ mod tests {
     #[test]
     fn test_vertex2duv_layout() {
         let layout = Vertex2DUv::layout();
-        assert_eq!(layout.stride, 16);
+        assert_eq!(layout.stride, 16); // 2 floats + 2 floats = 4 * 4 = 16
         assert_eq!(layout.attributes.len(), 2);
     }
 
@@ -957,6 +978,7 @@ mod tests {
         assert_eq!(IndexFormat::default(), IndexFormat::Uint16);
     }
 
+    // Depth buffer tests
     #[test]
     fn test_depth_format_has_stencil() {
         assert!(!DepthFormat::Depth16Unorm.has_stencil());
@@ -979,6 +1001,7 @@ mod tests {
         assert_eq!(state.depth_compare, CompareFunction::Less);
     }
 
+    // Texture types tests
     #[test]
     fn test_dispatch_shape_size() {
         assert_eq!(std::mem::size_of::<DispatchShape>(), 12);

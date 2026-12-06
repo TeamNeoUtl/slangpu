@@ -234,13 +234,6 @@ fn read_tight_vertex(verts: &[TightVertex], out: &mut [f32]) {
     }
 }
 
-fn float4_storage_format(device: &goldy::Runtime) -> TextureFormat {
-    match device.backend_type() {
-        BackendType::Cuda | BackendType::WebGpu => TextureFormat::Rgba32Float,
-        _ => TextureFormat::Rgba8Unorm,
-    }
-}
-
 fn main() {
     let mut args = libtest_mimic::Arguments::from_args();
     let instance = Instance::new().expect("instance");
@@ -526,7 +519,7 @@ fn main() {
             move || {
                 let ctx = device.create_context()?;
                 let pool = &device;
-                let format = float4_storage_format(&device);
+                let format = TextureFormat::Rgba8Unorm;
                 let width = 8u32;
                 let height = 8u32;
                 let texture =

@@ -55,13 +55,6 @@
 - [Debugging and Observability](./debugging/overview.md)
 - [CPU host-callable shaders](./debugging/cpu-host-callable.md)
 
-# Bindings
-
-- [Python](./bindings/python.md)
-- [.NET](./bindings/dotnet.md)
-- [C++](./bindings/cpp.md)
-- [Rust FFI Client](./bindings/rust-ffi-client.md)
-
 # Examples
 
 - [Examples Gallery](./examples/gallery.md)
