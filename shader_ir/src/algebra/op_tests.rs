@@ -73,7 +73,6 @@ fn assert_sequential(graph: &Graph, env: &Environment) {
 
 #[test]
 fn contraction_labels_classify_axes() {
-    // C[b, i, j] = sum{s}(A[b, i, s] * B[b, s, j]), labels b, i, j, s.
     let batched = contraction(
         ["A", "B", "C"],
         [0, 1, 2],
@@ -88,7 +87,6 @@ fn contraction_labels_classify_axes() {
     op(OpKind::Contraction(batched.clone())).expand().unwrap();
 
     let expand = |c: Contraction| op(OpKind::Contraction(c)).expand().map(drop);
-    // A label only one factor carries must index the result.
     let dangling = contraction(
         ["A", "B", "C"],
         [0, 1, 2],
@@ -97,7 +95,6 @@ fn contraction_labels_classify_axes() {
         ReduceOrder::Sequential,
     );
     assert_eq!(expand(dangling), Err(OpError::Labels));
-    // An outer product sums nothing.
     let outer = contraction(
         ["a", "b", "C"],
         [0, 1, 2],
@@ -106,7 +103,6 @@ fn contraction_labels_classify_axes() {
         ReduceOrder::Sequential,
     );
     assert_eq!(expand(outer), Err(OpError::Labels));
-    // A lane order names one sum.
     let two_sums = contraction(
         ["A", "B", "c"],
         [0, 1, 2],
@@ -129,7 +125,6 @@ fn contraction_expands_to_its_sum_of_products() {
         "y[i0] = sum{s1<100 by 32x2}(A[i0, s1] * x[s1])"
     );
 
-    // A transposed GEMM is strides: A is stored k by m.
     let (m, n, k) = (4, 3, 5);
     let mut gemm = contraction(
         ["A", "B", "C"],
@@ -222,7 +217,6 @@ fn a_graph_forwards_between_operations() {
     let m = 9;
     let mut graph = Graph::new();
     graph.push(gemv(["W", "h", "y"], [0, 1, 2], m, 40)).unwrap();
-    // The residual reads `y` and updates `x` in place.
     graph
         .push(map(&[("x", 3), ("y", 2)], ("x", 3), m, Term::arg(0) + Term::arg(1)))
         .unwrap();
@@ -250,7 +244,6 @@ fn a_graph_forwards_between_operations() {
     );
     assert_eq!(structure.readers(0), [graph.values(1).1[0]]);
 
-    // An operation that does not compose leaves the graph as it was.
     let before = graph.clone();
     let overlapping = map(&[("y", 2)], ("z", 2), m - 1, Term::arg(0));
     assert!(matches!(
@@ -289,7 +282,6 @@ fn sibling_contractions_share_their_input() {
     let mut graph = Graph::new();
     graph.push(gemv(["W1", "x", "gate"], [0, 2, 3], m, k)).unwrap();
     graph.push(gemv(["W3", "x", "up"], [1, 2, 4], m, k)).unwrap();
-    // silu(gate) * up.
     let g = Term::arg(0);
     let silu = g.clone() / ((-g).exp() + Term::lit(1.0));
     graph
@@ -319,7 +311,6 @@ fn sibling_contractions_share_their_input() {
     );
     assert!(structure.to_string().ends_with("shared rhs of gate and rhs of up\n"));
 
-    // The same weights against different inputs share the weights, row for row.
     let mut rows = Graph::new();
     rows.push(gemv(["W", "a", "ya"], [0, 1, 2], m, k)).unwrap();
     rows.push(gemv(["W", "b", "yb"], [0, 3, 4], m, k)).unwrap();
@@ -331,8 +322,6 @@ fn sibling_contractions_share_their_input() {
         }]
     );
 
-    // Both lane-ordered sums run in one strided loop that loads `x` once per step, and
-    // in one tree.
     let lowered = lower(graph.region(), &[]).unwrap();
     assert!(matches!(
         lowered.schedule,
@@ -345,11 +334,9 @@ fn sibling_contractions_share_their_input() {
     assert_eq!(lowered.workgroup_bytes, 2 * LANE_WORKGROUP_THREADS * 4);
     let slang = source(&lowered);
     assert_eq!(slang.matches("while (").count(), 2, "{slang}");
-    // Two accumulator steps in the loop and one in the tail.
     assert_eq!(slang.matches("p2[").count(), 3, "{slang}");
     assert_eq!(slang.matches("p0[").count(), 3, "{slang}");
 
-    // A subgroup that holds whole lane groups exchanges without workgroup memory.
     let subgroup = Target {
         subgroup: Some(32),
         matrix: false,
@@ -369,7 +356,6 @@ fn sibling_contractions_share_their_input() {
         slang.contains("WaveReadLaneAt(") && !slang.contains("groupshared"),
         "{slang}"
     );
-    // A subgroup narrower than a lane group cannot.
     let narrow = Target {
         subgroup: Some(16),
         matrix: false,
@@ -413,8 +399,6 @@ fn an_operation_ending_in_a_product_rounds_it_for_its_readers() {
         ]),
     );
     let slang = source(&lower(graph.region(), &[]).unwrap());
-    // The square the residual reads is rounded, as is the residual; the products
-    // inside the contraction are its own and may contract as they do unfused.
     assert!(
         slang.contains("goldy_exact_add(goldy_exact_mul(p0[((uint)c5)], p0[((uint)c5)]), p0[((uint)c5)])"),
         "{slang}"
@@ -440,8 +424,6 @@ fn a_contracting_target_declines_what_its_compiler_may_fuse() {
         |graph: &Graph, target: &Target| lower_graph_relaxed(graph, &[], target, ContractionPrecision::Exact).is_ok();
     let contracting = [FpContraction::Expression, FpContraction::Unmarked];
 
-    // Products rounded as operations' results, and those a contraction sums, contract
-    // alike fused and unfused.
     let mut rounded = Graph::new();
     rounded
         .push(map(&[("x", 0)], ("sq", 1), m, Term::arg(0) * Term::arg(0)))
@@ -453,7 +435,6 @@ fn a_contracting_target_declines_what_its_compiler_may_fuse() {
     for c in contracting {
         assert!(lowers(&rounded, &at(c)).is_ok(), "{c:?}");
     }
-    // One kernel computing both maps as written adds the square unrounded.
     assert_eq!(contracted_output(rounded.region(), FpContraction::Never, false), None);
     assert_eq!(
         contracted_output(rounded.region(), FpContraction::Expression, true),
@@ -464,7 +445,6 @@ fn a_contracting_target_declines_what_its_compiler_may_fuse() {
         Some("out")
     );
 
-    // A multiply-add inside one operation, as a recorded kernel would contract it.
     let mut inner = Graph::new();
     inner
         .push(map(&[("x", 0)], ("sq", 1), m, Term::arg(0) + Term::lit(1.0)))
@@ -487,7 +467,6 @@ fn a_contracting_target_declines_what_its_compiler_may_fuse() {
         assert!(relaxed(&inner, &at(c)), "{c:?}");
     }
 
-    // A negated product is not rounded as a result, so it reaches its reader's sum.
     let mut negated = Graph::new();
     negated
         .push(map(&[("x", 0)], ("neg", 1), m, -(Term::arg(0) * Term::arg(0))))
@@ -504,7 +483,6 @@ fn a_contracting_target_declines_what_its_compiler_may_fuse() {
         );
     }
 
-    // A compiler free to rewrite marked operations too leaves exact lowering nothing.
     let anywhere = at(FpContraction::Anywhere);
     for graph in [&rounded, &inner, &negated] {
         assert!(matches!(lowers(graph, &anywhere), Err(LowerError::Contraction { .. })));
@@ -532,8 +510,6 @@ fn a_rounded_quotient_stays_a_division() {
         &env(&[(0, data(1, m)), (1, vec![0.0; m as usize]), (2, vec![0.0; m as usize])]),
     );
     let slang = source(&lower(graph.region(), &[]).unwrap());
-    // Each operation's quotient is rounded on its own, so the two constant divisors
-    // never combine into one multiply.
     assert!(
         slang.contains("goldy_exact_div(goldy_exact_div(p0[((uint)c3)], 3.0), 7.0)"),
         "{slang}"
@@ -555,7 +531,6 @@ fn a_function_of_a_function_stays_two_functions() {
         &env(&[(0, data(1, m)), (1, vec![0.0; m as usize]), (2, vec![0.0; m as usize])]),
     );
     let slang = source(&lower(graph.region(), &[]).unwrap());
-    // Each function is computed on its own, so the device cannot cancel the pair.
     assert!(
         slang.contains("goldy_exact_log(goldy_exact_exp(p0[((uint)c3)]))"),
         "{slang}"
@@ -623,8 +598,6 @@ fn a_reduction_then_updates_in_place() {
 
 #[test]
 fn products_of_different_rows_run_side_by_side() {
-    // Query, key and value projections of one input into disjoint ranges of one
-    // buffer: the key and value share a grid, the query runs beside them.
     let (k, rows) = (40, [12, 4, 4]);
     let mut graph = Graph::new();
     let mut offset = 0;
@@ -643,8 +616,6 @@ fn products_of_different_rows_run_side_by_side() {
     }
     let lowered = lower(graph.region(), &[]).unwrap();
     assert_eq!(lowered.parts, 2);
-    // Four rows a workgroup: three workgroups of query rows, then one of key and
-    // value rows side by side.
     assert_eq!(lowered.groups, [4, 1, 1]);
     let slang = source(&lowered);
     assert_eq!(slang.matches("p4[").count(), 3, "{slang}");
@@ -699,12 +670,10 @@ fn matrix_units_take_contractions_only_when_rounding_is_admitted() {
     let slang = source(&lowered);
     assert_eq!(slang.matches("linalg.coopMatMulAdd").count(), 1, "{slang}");
     assert_eq!(slang.matches("groupshared half").count(), 2, "{slang}");
-    // The epilogue reads the tile, and both results are stored.
     assert!(slang.contains("max("), "{slang}");
     assert_eq!(slang.matches("p2[").count(), 1, "{slang}");
     assert_eq!(slang.matches("p3[").count(), 1, "{slang}");
 
-    // Exact contractions, or a device without matrix units, keep the exact schedule.
     let exact = lower_graph(&graph, &[], &device, ContractionPrecision::Exact).unwrap();
     assert_eq!(
         exact.schedule,
@@ -715,7 +684,6 @@ fn matrix_units_take_contractions_only_when_rounding_is_admitted() {
     let portable = lower_graph(&graph, &[], &Target::default(), ContractionPrecision::F16Factors).unwrap();
     assert_eq!(portable.schedule, exact.schedule);
     assert_eq!(source(&portable), source(&exact));
-    // So does a contraction that is not two-dimensional.
     let mut gemv_graph = Graph::new();
     gemv_graph.push(gemv(["W", "x", "y"], [0, 1, 2], m, k)).unwrap();
     assert!(matches!(
@@ -746,7 +714,6 @@ fn a_reduction_prologue_stays_inside_a_factor() {
             finish: Term::arg(0) / Term::lit(n as f32),
         })))
         .unwrap();
-    // The mean broadcast over `x`: a zero stride.
     let broadcast = Operand::new("ms", &[n], Storage::strided(ParcelId(2), 0, &[0]));
     graph
         .push(op(OpKind::Map(Map {
@@ -777,25 +744,16 @@ fn a_reduction_prologue_stays_inside_a_factor() {
     };
     assert!(matches!(c.lhs, Term::Read { .. }));
     assert_eq!(c.rhs.reductions().len(), 1, "the norm is the rhs prologue");
-    // The normalized input does not vary with the output row, and its scale does not
-    // vary with the summed index either.
     let rows = c.rhs.invariants(&c.domain);
     assert!(rows.len() == 1 && rows[0].term.alpha_eq(&c.rhs), "{rows:?}");
     let scale = c.rhs.invariants(&[c.summed[0].0]);
     assert!(scale.len() == 1 && scale[0].free.is_empty(), "{scale:?}");
-    // The square and normalized input, the scalar mean, and the product's lanes over
-    // its five rows run side by side: three parts of one kernel.
     let lowered = lower(graph.region(), &[]).unwrap();
     assert_eq!(lowered.parts, 3);
-    // The scale depends on no index, so each thread of the product computes it once
-    // before its loop, rather than once per term: besides the product's own loop and
-    // its lane exchange, one loop over `x` in each part.
     let slang = source(&lowered);
     assert_eq!(slang.matches("while (").count(), 5, "{slang}");
     assert_eq!(slang.matches("sqrt(").count(), 2, "{slang}");
 
-    // Reassociation may compute the scale's reduction once per workgroup. Exact
-    // lowering above keeps a sequential loop on every thread.
     let relaxed = source(&lower_graph_relaxed(&graph, &[], &Target::default(), ContractionPrecision::Exact).unwrap());
     assert!(relaxed.contains("GroupMemoryBarrierWithGroupSync"), "{relaxed}");
     assert!(

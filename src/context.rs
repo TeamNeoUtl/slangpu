@@ -61,9 +61,6 @@ impl GpuTimingAccumulator {
         if !(start_s.is_finite() && end_s.is_finite() && start_s > 0.0 && end_s > start_s) {
             return;
         }
-        // Anchor one hour before the first observed timestamp so an earlier command
-        // buffer whose completion handler arrives slightly later still converts to a
-        // positive relative nanosecond offset well within f64's 53-bit integer range.
         let base_s = *st.base_time_s.get_or_insert_with(|| (start_s - 3600.0).max(0.0));
         let rel_start_ns = ((start_s - base_s).max(0.0) * 1e9).round() as u64;
         let rel_end_ns = ((end_s - base_s).max(0.0) * 1e9).round() as u64;
@@ -152,18 +149,13 @@ impl Drop for ContextInner {
     fn drop(&mut self) {
         self.deposit_pool.drain_backend(&self.device, self.handle);
         self.host_read_pool.drain_backend(&self.device, self.handle);
-        // Drop the transient pool (and its parked parcels) while the device is alive.
         if let Ok(mut pool_guard) = self.transient_pool.lock() {
             *pool_guard = TransientPool::new();
         }
-        // Release cloned per-context backend handles before teardown.
-        // Backends expect sole ownership of the per-context Arc at teardown.
         self.deletion_flush.take();
         self.gpu_progress.take();
         self.reclamation_scope.take();
         self.submit_session.take();
-        // Runs while `Context` still holds `Arc<Runtime>`; joins per-context pollers
-        // (Vulkan/DX12) before [`DeviceInner::drop`] calls `device_wait_idle`.
         crate::backend::destroy_context(&self.device.inner.backend, self.handle);
     }
 }
@@ -478,8 +470,6 @@ impl Context {
         };
         let backend_mutex = &self.inner.device.inner.backend;
         if !already_complete {
-            // Do not call `classify` while holding the backend mutex: `classify` →
-            // `Runtime::is_device_lost` re-locks the same mutex (non-recursive → deadlock).
             let submission_wait = {
                 let _lock = crate::tracy_zone!("context.wait_until.lock");
                 let backend = backend_mutex.lock().unwrap();
@@ -520,7 +510,6 @@ impl Context {
         let already_complete = self.gpu_progress() >= value;
         let backend_mutex = &self.inner.device.inner.backend;
         if !already_complete {
-            // See `wait_until_context`: classify must not run under the backend lock.
             let submission_wait = {
                 let _lock = crate::tracy_zone!("context.wait_until.lock");
                 let backend = backend_mutex.lock().unwrap();
@@ -652,14 +641,6 @@ impl Context {
         }
         {
             let _tz = crate::tracy_zone!("context.boundary_crossed.drain_transient_pool");
-            // `Context::release_*` parks parcels here for epoch-gated reuse (leases,
-            // future scheme-held transients). When callers park buffers here but do not
-            // acquire through the transient pool, those parked buffers are not re-issued
-            // — only dropped once `ready_after` retires. Without this drain at every frame
-            // boundary, `release` leaks GPU heap (e.g. Metal buffer heaps exhausted).
-            //
-            // `drain_ready` snapshots GPU progress once (after `flush_pre` already polled
-            // the ledger) rather than querying per parked parcel.
             self.with_transient_pool(|pool| pool.drain_ready(self));
         }
         {
@@ -866,13 +847,9 @@ mod tests {
     #[test]
     fn gpu_timing_accumulator_unions_overlapping_intervals() {
         let acc = super::GpuTimingAccumulator::default();
-        // [100.001, 100.003] -> 2.0 ms
         acc.record_interval_secs(100.001, 100.003);
-        // [100.0025, 100.0045] overlaps by 0.5 ms -> adds 1.5 ms (total 3.5 ms)
         acc.record_interval_secs(100.0025, 100.0045);
-        // [100.0030, 100.0040] nested inside [100.001, 100.0045] -> adds 0 ms
         acc.record_interval_secs(100.0030, 100.0040);
-        // [100.0055, 100.0065] disjoint after 1 ms gap -> adds 1.0 ms (total 4.5 ms)
         acc.record_interval_secs(100.0055, 100.0065);
 
         let snap = acc.snapshot();
@@ -883,12 +860,9 @@ mod tests {
     #[test]
     fn gpu_timing_accumulator_handles_out_of_order_completions() {
         let acc = super::GpuTimingAccumulator::default();
-        // Later CB's handler runs first on a concurrent completion queue: [500.010, 500.012] -> 2.0 ms
         acc.record_interval_secs(500.010, 500.012);
-        // Earlier CBs arrive out of order: [500.002, 500.005] -> 3.0 ms, [500.004, 500.007] -> +2.0 ms
         acc.record_interval_secs(500.004, 500.007);
         acc.record_interval_secs(500.002, 500.005);
-        // Bridge interval merging [500.002, 500.007] and [500.010, 500.012] across [500.006, 500.011] -> total [500.002, 500.012] = 10.0 ms
         acc.record_interval_secs(500.006, 500.011);
 
         let snap = acc.snapshot();

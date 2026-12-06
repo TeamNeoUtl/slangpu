@@ -793,7 +793,6 @@ impl ShaderLibraryRegistry {
             return Ok(vec![]);
         }
 
-        // Create temp directory if needed
         if self.temp_dir.is_none() {
             let unique_id = REGISTRY_COUNTER.fetch_add(1, Ordering::Relaxed);
             let temp_dir = std::env::temp_dir().join(format!("goldy-shaders-{}-{}", std::process::id(), unique_id));
@@ -801,20 +800,17 @@ impl ShaderLibraryRegistry {
             self.temp_dir = Some(temp_dir);
         }
 
-        // Write library files if dirty
         if self.dirty {
             let temp_dir = self.temp_dir.as_ref().unwrap();
 
             for library in self.libraries.values() {
                 for (module_path, source) in library.modules() {
-                    // Convert module path (with forward slashes) to OS-appropriate file path
                     let mut file_path = temp_dir.clone();
                     for component in module_path.split('/') {
                         file_path = file_path.join(component);
                     }
                     file_path.set_extension("slang");
 
-                    // Ensure parent directories exist
                     if let Some(parent) = file_path.parent() {
                         std::fs::create_dir_all(parent).context("Failed to create module directory")?;
                     }
@@ -833,7 +829,6 @@ impl ShaderLibraryRegistry {
 
 impl Drop for ShaderLibraryRegistry {
     fn drop(&mut self) {
-        // Clean up temp directory
         if let Some(temp_dir) = self.temp_dir.take() {
             let _ = std::fs::remove_dir_all(temp_dir);
         }
@@ -841,10 +836,6 @@ impl Drop for ShaderLibraryRegistry {
 }
 
 impl Runtime {
-    // =======================================================================
-    // VramAllocator
-    // =======================================================================
-
     /// Returns the currently installed [`VramAllocator`].
     ///
     /// The default is [`DefaultVramAllocator`] which delegates directly to the
@@ -859,7 +850,7 @@ impl Runtime {
     /// Returns a clone of the [`Arc`] holding the current buffer allocator.
     ///
     /// [`VramAllocatorAlloc`]: crate::vram_allocator::VramAllocatorAlloc
-    #[allow(dead_code)] // device alias tests
+    #[allow(dead_code)]
     pub(crate) fn vram_allocator_arc(&self) -> Arc<dyn crate::vram_allocator::VramAllocatorAlloc> {
         Arc::clone(&self.inner.vram_allocator)
     }
@@ -872,7 +863,7 @@ impl Runtime {
     /// unaffected.
     ///
     /// [`VramAllocator`]: crate::vram_allocator::VramAllocator
-    #[allow(dead_code)] // device alias tests
+    #[allow(dead_code)]
     pub(crate) fn with_vram_allocator(&self, allocator: Arc<dyn crate::vram_allocator::VramAllocatorAlloc>) -> Self {
         Self {
             inner: Arc::new(DeviceInner {
@@ -1029,10 +1020,6 @@ impl Runtime {
             .alloc_texture(self, width, height, format, access, flags)?;
         self.finish_texture_alloc(tex)
     }
-
-    // =======================================================================
-    // Runtime metadata
-    // =======================================================================
 
     /// Physical adapter this device was created from.
     pub fn adapter(&self) -> &Adapter {
@@ -1267,8 +1254,6 @@ impl Runtime {
     pub fn storage_binding_range(&self) -> u64 {
         self.inner.storage_binding_range
     }
-
-    // --- Shader Library Management ---
 
     /// Register a shader library for use in shader imports.
     ///
@@ -1585,19 +1570,12 @@ impl Drop for DeviceInner {
             owns_backend = self.owns_backend_device,
             "Dropping GPU device handle"
         );
-        // Wait for all GPU work on this device to complete before tearing down resources.
-        // Contexts must be dropped before DeviceInner; device_wait_idle is the device-wide fence.
-        // Skip if already lost: the hardware cannot make progress and destroy_device orders teardown.
         if let Ok(mut backend) = self.backend.lock() {
             if !backend.is_device_lost(self.handle) {
                 let _ = backend.device_wait_idle(self.handle);
             }
         }
-        // Drop all deferred payloads after the idle wait.
         self.vram_allocator.drain();
-        // The placement heap is owned per-`Context` and dropped in `ContextInner::drop`,
-        // which runs before this (contexts hold a `Runtime` clone, so they outlive nothing
-        // but are dropped first by users tearing down renderers before devices).
         if let Some(slang) = self.slang.get() {
             slang.flush_disk_cache();
         }
@@ -1759,7 +1737,6 @@ mod tests {
         let paths = device.get_shader_search_paths().unwrap();
         assert_eq!(paths.len(), 1);
 
-        // Verify goldy_exp files were written
         let goldy_file = paths[0].join("goldy_exp.slang");
         assert!(goldy_file.exists(), "goldy_exp.slang should exist at {:?}", goldy_file);
 

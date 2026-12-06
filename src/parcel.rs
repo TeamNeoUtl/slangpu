@@ -238,16 +238,8 @@ impl ParcelStamp {
                 true
             }
             PromiseState::Resolved(tv) => {
-                // Fold into every context already present in the ledger; if empty, stamp ctx 0
-                // is avoided — wait path uses wait_until_retired on the max Waiting tv.
                 let keys: Vec<_> = sync.merged().keys().collect();
                 if keys.is_empty() {
-                    // No prior contexts: record against a destroyed-context sentinel by
-                    // using foreign_reads with the resolved tv on a synthetic wait via
-                    // inserting into last_reads of no context — instead mark write table
-                    // max via a dedicated path: put tv into foreign_reads keyed by 0 and
-                    // rely on context_gpu_progress(0) → CONTEXT_DESTROYED or 0.
-                    // Prefer: track as last_reads on first available — use mark on ctx 0.
                     sync.record_foreign_read(0, tv);
                 } else {
                     for c in keys {
@@ -329,8 +321,6 @@ impl Clone for Parcel {
                     offset: *offset,
                     len: *len,
                 },
-                // Non-owning view only — never clone an owning TextureBacking, or Drop
-                // on the clone would destroy_texture while the original Texture lives.
                 ParcelBacking::Texture(t) => ParcelBacking::Texture(t.borrow()),
             },
             stamp: self.stamp.clone_shared_cells(),
@@ -587,7 +577,6 @@ impl Parcel {
 
     pub(crate) fn grant_texture_keepalive(&self) -> Result<TextureBacking, anyhow::Error> {
         match &self.backing {
-            // Never clone an owning backing: Drop on the clone would destroy the live GPU texture.
             ParcelBacking::Texture(t) => Ok(t.borrow()),
             _ => anyhow::bail!("grant_read_texture requires texture parcel"),
         }
@@ -861,7 +850,6 @@ impl Buffer {
         }
         self.release_bookkeeping();
         self.handoff = true;
-        // Clone the unit parcel; `handoff` skips stamp-death when `self` drops.
         Ok(self.units[0].clone())
     }
 
@@ -871,7 +859,7 @@ impl Buffer {
     }
 
     /// Extract the backing allocation from a single-unit buffer.
-    #[allow(dead_code)] // retained-pool migration tests
+    #[allow(dead_code)]
     pub(crate) fn detach_allocation(mut self) -> anyhow::Result<Allocation> {
         if matches!(
             self.storage,
@@ -881,7 +869,6 @@ impl Buffer {
         }
         self.release_bookkeeping();
         self.handoff = true;
-        // Drop the whole-buffer parcel before unwrapping; it holds a second Arc ref.
         self.units.clear();
         match std::mem::replace(&mut self.storage, BufferStorage::Detached) {
             BufferStorage::Single(b) => Arc::try_unwrap(b)
@@ -907,9 +894,6 @@ impl Drop for Buffer {
         if self.handoff {
             return;
         }
-        // Runtime outranks Scheme: dropping this buffer invalidates every scheme stamp
-        // that still references it. Backend destroy (via Allocation Drop) then evicts retained
-        // CBs that pin its bindless slots so deferred free can proceed.
         for parcel in &self.units {
             parcel.mark_stamp_dead();
         }
@@ -1108,8 +1092,6 @@ impl Texture {
         if let Some(guard) = self.bookkeeping.take() {
             self.parcel.attach_bookkeeping(guard);
         }
-        // Move the parcel out. `ManuallyDrop` skips [`Texture::Drop`] (stamp-death) and
-        // avoids `clone()` which would drop bookkeeping and free the lease early.
         let mut this = std::mem::ManuallyDrop::new(self);
         unsafe {
             let parcel = std::ptr::read(&this.parcel);
@@ -1352,14 +1334,12 @@ mod tests {
         assert!(!view.is_owned());
         assert_eq!(tex.gpu_handle(), view.gpu_handle());
 
-        // Simulate "cache last presented frame" then replace it next frame.
         let mut held = Some(tex.clone());
-        drop(held.take()); // drops previous clone — must not destroy_texture
+        drop(held.take());
         held = Some(tex.clone());
         drop(held);
         drop(view);
 
-        // Original tex is still in scope and must still resolve in the backend.
         let mut scheme = Scheme::new(&ctx);
         let mut submission = scheme.submit().expect("submit should not see destroyed src texture");
         let _ = (&mut submission >> &tex).take::<u8>().expect("host take");

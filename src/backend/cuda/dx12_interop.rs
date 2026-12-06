@@ -58,7 +58,6 @@ impl CudaImportedTexture {
 impl Drop for CudaImportedTexture {
     fn drop(&mut self) {
         let _ = self.cuda_ctx.bind_to_thread();
-        // Destroy CUDA views before the graphics resource (caller drops d3d12 last).
         let mip = std::mem::replace(&mut self.mipmapped, std::ptr::null_mut());
         if !mip.is_null() {
             let _ = unsafe { sys::cuMipmappedArrayDestroy(mip) };
@@ -71,7 +70,6 @@ impl Drop for CudaImportedTexture {
     }
 }
 
-// SAFETY: created/destroyed under backend lock with CUDA context bound.
 unsafe impl Send for CudaImportedTexture {}
 unsafe impl Sync for CudaImportedTexture {}
 
@@ -174,7 +172,6 @@ pub(crate) struct SharedBufferBacking {
     pub pending_host_sync: std::sync::atomic::AtomicBool,
 }
 
-// SAFETY: COM + CUDA handles used under Goldy's backend lock / submission worker.
 unsafe impl Send for SharedBufferBacking {}
 unsafe impl Sync for SharedBufferBacking {}
 
@@ -198,7 +195,6 @@ impl Drop for CudaImportedBuffer {
     }
 }
 
-// SAFETY: see [`CudaImportedTexture`].
 unsafe impl Send for CudaImportedBuffer {}
 unsafe impl Sync for CudaImportedBuffer {}
 
@@ -227,7 +223,6 @@ pub(super) fn create_shared_buffer_backing(
         let _ = CloseHandle(handle);
     }
 
-    // Zero via driver API (not a CudaSlice) so we never risk cuMemFree on the mapping.
     unsafe { cudarc::driver::result::memset_d8_async(import.device_ptr, 0, size as usize, stream.cu_stream()) }
         .context("CUDA/DX12: cuMemsetD8Async on shared buffer failed")?;
     stream
@@ -248,7 +243,7 @@ pub(super) fn create_shared_buffer_backing(
 ///
 /// The slice **must** be [`leak`](cudarc::driver::CudaSlice::leak)ed before
 /// [`SharedBufferBacking`] is dropped.
-#[allow(dead_code)] // available for experiments with kernel-direct shared buffers
+#[allow(dead_code)]
 pub(super) fn create_shared_buffer(
     companion: &Dx12Companion,
     cuda_ctx: &Arc<CudaContext>,
@@ -256,7 +251,6 @@ pub(super) fn create_shared_buffer(
     size: u64,
 ) -> Result<(cudarc::driver::CudaSlice<u8>, SharedBufferBacking)> {
     let backing = create_shared_buffer_backing(companion, cuda_ctx, stream, size)?;
-    // SAFETY: mapped external allocation; freed only via destroying `backing.import`.
     let slice = unsafe { stream.upgrade_device_ptr::<u8>(backing.import.device_ptr, size.max(4) as usize) };
     Ok((slice, backing))
 }
@@ -499,7 +493,6 @@ mod tests {
         assert_eq!(scratch.width, 64);
         assert_eq!(scratch.height, 48);
         assert_eq!(scratch.cuda_texture.format, SURFACE_COMPUTE_FORMAT);
-        // Surf object must be creatable for DirectSpatial writes.
         scratch
             .cuda_texture
             .surf_object()

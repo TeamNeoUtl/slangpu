@@ -13,7 +13,6 @@ pub(super) fn device_retired(state: &Dx12State, device: DeviceHandle) -> u64 {
         .get(&device)
         .map(|d| d.retired_floor.load(std::sync::atomic::Ordering::Relaxed))
         .unwrap_or(0);
-    // Use context_fences for a lock-free scan over per-context fence completion values.
     let fences = state.context_fences.read().unwrap();
     let max_ctx = fences
         .values()
@@ -49,9 +48,6 @@ pub(super) fn create(state: &mut Dx12State, device: DeviceHandle) -> Result<Cont
     let fence: ID3D12Fence = unsafe { ld.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }
         .context("Failed to create per-context DX12 fence")?;
 
-    // Own COMPUTE queue per context (see `Dx12SubmissionContext::command_queue`): a
-    // GPU-side cross-context `Wait` enqueued here only ever stalls this context.
-    // Graphics and present use `LogicalDevice::command_queue` (DIRECT).
     let queue_desc = D3D12_COMMAND_QUEUE_DESC {
         Type: D3D12_COMMAND_LIST_TYPE_COMPUTE,
         Priority: D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
@@ -94,8 +90,6 @@ pub(super) fn create(state: &mut Dx12State, device: DeviceHandle) -> Result<Cont
     let frame_table = super::frame_table::init_context(state, device, &ld)?;
     let last_submitted_seq = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
 
-    // Register the fence in the lock-free index before inserting the context so that
-    // any concurrent drain_ready_slot_reclamations sees a consistent view.
     state
         .context_fences
         .write()
@@ -264,9 +258,6 @@ impl ContextDestroyHandle for Dx12ContextDestroyWork {
                 sc.fence.clone(),
             )
         };
-        // Flush drains every enqueued Execute/Signal on this device. Do not treat the
-        // device-global worker epoch as proof that *this* context's fence reached
-        // `last_submitted` — other contexts share the same timeline value space.
         self.ld.submission_worker.flush()?;
         self.ld.submission_worker.check_error()?;
         if last_submitted > 0 {
@@ -285,10 +276,6 @@ impl ContextDestroyHandle for Dx12ContextDestroyWork {
 pub(super) fn detach_for_destroy(state: &Dx12State, ctx: ContextHandle) -> Option<Dx12ContextDestroyWork> {
     let sc = state.contexts.write().unwrap().remove(&ctx)?;
 
-    // Cloned per-context handles (`ContextDeferredDeletionFlush`, `ContextReclamationScope`, …)
-    // must be dropped by [`crate::Context`] before this runs; see `ContextInner::drop`.
-    // Pending compute submits also clone `sc`; [`ContextDestroyHandle::wait`] flushes the
-    // submission worker before [`finish_destroy`] unwraps exclusive ownership.
     let device = sc.lock().unwrap().device;
     let ld = state.devices.get(&device)?.clone();
 
@@ -303,9 +290,6 @@ pub(super) fn detach_for_destroy(state: &Dx12State, ctx: ContextHandle) -> Optio
 }
 
 fn finish_destroy(work: Dx12ContextDestroyWork) {
-    // Serialize with device create/destroy / backend drop — the D3D12 debug layer is
-    // process-global and races when one thread Releases DXGI/device objects while another
-    // tears down a context (observed as AV reading ~0xEB40 during parallel test teardown).
     let _lifetime = super::DEVICE_LIFETIME_LOCK.lock().unwrap();
     let Dx12ContextDestroyWork {
         ctx,
@@ -333,10 +317,6 @@ fn finish_destroy(work: Dx12ContextDestroyWork) {
         super::api_log::log_device_removed(device, hresult);
     }
 
-    // Keep `ctx` in `context_fences` until all descriptor/bindless teardown below
-    // completes. Concurrent `drain_ready_slot_reclamations` must not treat a context as
-    // retired until its fence entry is removed at the end of this function.
-
     let completed = unsafe { sc.fence.GetCompletedValue() };
     ld.retired_floor
         .fetch_max(completed, std::sync::atomic::Ordering::Relaxed);
@@ -362,11 +342,9 @@ fn finish_destroy(work: Dx12ContextDestroyWork) {
         }
     }
 
-    // GPU is idle for this context (waited before detach); destroy per-context staging resources.
     unsafe { sc.staging_belt.destroy_all() };
     unsafe { sc.texture_staging_pool.destroy_all() };
 
-    // Drain any remaining per-context pending deletions now that the GPU is idle.
     let batch = sc.deletion_queue.drain_everything();
     if !batch.is_empty() {
         let mut registry = ld.descriptors.lock().unwrap();
@@ -398,8 +376,6 @@ pub(super) fn drain_context_deletion_queue_up_to(
     }
     let mut registry = ld.descriptors.lock().unwrap();
     for resource in batch {
-        // Per-context queue entries are already gated on this context's fence; no
-        // cross-context requirement set is attached at enqueue time.
         super::types::destroy_pending_deletion(ld, &mut registry, resource, Vec::new());
     }
 }

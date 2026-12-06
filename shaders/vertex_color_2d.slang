@@ -1,5 +1,3 @@
-// Simple 2D vertex + fragment shader for colored vertices.
-// Used by: triangle, particles, starfield, bouncing_lines, spinning_cube, instancing, waveform
 
 struct VertexInput {
     float2 position : POSITION;

@@ -101,9 +101,6 @@ pub(super) fn destroy(state: &mut MetalState, sampler_handle: SamplerHandle) {
         let deletion = super::types::PendingDeletion::Sampler {
             sampler: sampler.sampler,
         };
-        // Hot path: route to the owning context's per-context deletion queue.
-        // Falls back to device-level queue (async GC safety net) when no
-        // reclamation context is installed on the current thread.
         let ctx_h = super::context::context_handle_for_thread(state, device_handle);
         if let Some(h) = ctx_h {
             if let Some(sc_arc) = state.contexts.get(&h) {

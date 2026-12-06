@@ -2,7 +2,6 @@
 //!
 //! Format conversions and memory helpers.
 
-// Allow manual find loops for Vulkan memory type selection (common pattern)
 #![allow(clippy::manual_find)]
 
 use crate::types::{
@@ -123,7 +122,7 @@ pub fn find_memory_type(
 pub fn depth_format_to_vk(format: DepthFormat) -> vk::Format {
     match format {
         DepthFormat::Depth16Unorm => vk::Format::D16_UNORM,
-        DepthFormat::Depth24Plus => vk::Format::D32_SFLOAT, // Use D32 for better precision
+        DepthFormat::Depth24Plus => vk::Format::D32_SFLOAT,
         DepthFormat::Depth24PlusStencil8 => vk::Format::D24_UNORM_S8_UINT,
         DepthFormat::Depth32Float => vk::Format::D32_SFLOAT,
         DepthFormat::Depth32FloatStencil8 => vk::Format::D32_SFLOAT_S8_UINT,

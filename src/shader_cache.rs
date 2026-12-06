@@ -200,8 +200,6 @@ pub(crate) fn compile_cache_key(
         }
     }
     h = hash_string(h, REFLECTION_STRIDE_SCHEMA);
-    // Mix in the goldy_exp library hash so that edits to access.slang, bindless.slang,
-    // etc. produce different cache keys even when the user's shader source is unchanged.
     h = hash_string(h, GOLDY_EXP_HASH);
     let t_sp = std::time::Instant::now();
     h = hash_search_path_slang_sources(h, search_paths);
@@ -807,8 +805,6 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
         assert!(c.is_empty());
     }
 
-    // ----- GOLDY_EXP_HASH / reflection-schema sensitivity tests ----------------
-
     /// The cache key must differ when REFLECTION_STRIDE_SCHEMA changes.
     /// This is the mechanism that invalidated stale Broadcast-stride entries
     /// when we bumped v2→v3.  We simulate it by using an internal helper that
@@ -816,16 +812,15 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
     #[test]
     fn compile_cache_key_reflects_stride_schema_in_hash() {
         fn keyed(src: &str, extra: &str) -> u64 {
-            // Mix the schema tag in the same way compile_cache_key does.
             let mut h = FNV_OFFSET;
             h = hash_string(h, src);
             h = fnv_mix(h, &[ShaderTarget::Spirv as u8]);
             h = fnv_mix(h, &1u64.to_le_bytes());
             h = hash_string(h, "main");
             h = fnv_mix(h, &[stage_tag(SlangStage::Fragment)]);
-            h = fnv_mix(h, &0u64.to_le_bytes()); // 0 defines
-            h = fnv_mix(h, &0u64.to_le_bytes()); // 0 layout checks
-            h = hash_string(h, extra); // schema or exp_hash
+            h = fnv_mix(h, &0u64.to_le_bytes());
+            h = fnv_mix(h, &0u64.to_le_bytes());
+            h = hash_string(h, extra);
             h = fnv_mix(h, &[OptimizationLevel::Default as u8]);
             h
         }
@@ -841,13 +836,6 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
     fn compile_cache_key_sensitive_to_goldy_exp_hash() {
         let (src, tgt, eps, defs, layouts, opt) = base_compile_args();
 
-        // compile_cache_key mixes in GOLDY_EXP_HASH (a build-time constant).  We
-        // can't override that constant here, so instead we verify that two keys built
-        // with *different source* — which changes the FNV chain the same way a
-        // different GOLDY_EXP_HASH would — are distinct.  The real protection is that
-        // build.rs emits a new GOLDY_EXP_HASH whenever a .slang file changes and the
-        // constant is baked into the binary, so any deployed build with a goldy_exp
-        // edit automatically carries a different GOLDY_EXP_HASH.
         let k1 = compile_cache_key(src, tgt, &eps, &[], &defs, &layouts, opt);
         let k2 = compile_cache_key("// different library source", tgt, &eps, &[], &defs, &layouts, opt);
         assert_ne!(k1, k2);
@@ -857,7 +845,6 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
     #[test]
     fn goldy_exp_hash_is_non_empty() {
         assert!(!GOLDY_EXP_HASH.is_empty(), "GOLDY_EXP_HASH must be emitted by build.rs");
-        // 16 hex chars = 64-bit hash.
         assert_eq!(
             GOLDY_EXP_HASH.len(),
             16,
@@ -962,8 +949,8 @@ float4 fs_main(Interpolated<float4> tex, Filter smp, Varying input) : SV_Target 
         uncompressed.extend_from_slice(GOLDY_SHADER_CACHE_MAGIC.as_slice());
         uncompressed.extend_from_slice(GOLDY_CACHE_VERSION.as_bytes());
         uncompressed.push(b'\n');
-        uncompressed.extend_from_slice(&1u64.to_le_bytes()); // claim 1 entry
-        uncompressed.extend_from_slice(&0u64.to_le_bytes()); // incomplete entry
+        uncompressed.extend_from_slice(&1u64.to_le_bytes());
+        uncompressed.extend_from_slice(&0u64.to_le_bytes());
         std::fs::write(&path, write_compressed_shader_blob(&uncompressed)).unwrap();
         let c = ShaderBytecodeDiskCache::new_at_path(path);
         assert!(c.is_empty());

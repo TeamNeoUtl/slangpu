@@ -170,22 +170,14 @@ impl MetalBackend {
         let _span = goldy_span!("backend.metal.init").entered();
         tracing::info!("Initializing Metal backend");
 
-        // Initialise API call logger (GOLDY_API_LOG) as early as possible so
-        // even device-creation calls can be captured if desired.
         api_log::init();
 
-        // `MTL_SHADER_VALIDATION` / `METAL_CAPTURE_ENABLED` must be set before the
-        // first MTLDevice is created. Use a process-wide Once so parallel test
-        // threads do not race on `setenv`.
         METAL_VALIDATION_INIT.call_once(|| {
             if validation.gpu_api && std::env::var_os("MTL_SHADER_VALIDATION").is_none() {
-                // SAFETY: called exactly once per process, before `Runtime::all()` below.
                 unsafe { std::env::set_var("MTL_SHADER_VALIDATION", "1") };
                 tracing::info!("Set MTL_SHADER_VALIDATION=1 (GOLDY_VALIDATION api)");
             }
-            // Programmatic MTLCaptureManager requires METAL_CAPTURE_ENABLED=1 outside Xcode.
             if metal_capture::enabled() && std::env::var_os("METAL_CAPTURE_ENABLED").is_none() {
-                // SAFETY: same Once as above; before first device creation.
                 unsafe { std::env::set_var("METAL_CAPTURE_ENABLED", "1") };
                 tracing::info!("Set METAL_CAPTURE_ENABLED=1 (GOLDY_METAL_CAPTURE)");
             }
@@ -553,7 +545,6 @@ impl GpuBackend for MetalBackend {
     }
 
     fn buffer_bindless_srv_index(&self, buffer: BufferHandle) -> Option<u32> {
-        // Metal uses the same argument buffer slot for both StructuredBuffer and RWStructuredBuffer
         buffer::bindless_index(&self.state, buffer)
     }
 
@@ -901,7 +892,6 @@ impl GpuBackend for MetalBackend {
                 surface,
                 image,
                 context: ctx,
-                // Metal bindless slot and returned image index both use current_frame.
                 frame_slot: image as u32,
                 present_slot,
             },
@@ -1055,13 +1045,6 @@ impl GpuBackend for MetalBackend {
     }
 
     fn reset_buffer_heaps(&mut self, device: DeviceHandle) {
-        // Safety: dropping the old primary heap and clearing overflow heaps
-        // is only sound once every command buffer that allocated buffers from
-        // them has finished. Wait on all outstanding fences (bounded; see
-        // wait_all_in_flight) and drain deferred-release slots before
-        // mutating the allocator. If the wait fails we log and skip the
-        // reset — leaving memory slightly over-committed is far cheaper than
-        // yanking a heap out from under a still-running dispatch.
         if let Err(e) = wait_all_in_flight(&self.state) {
             tracing::warn!("reset_buffer_heaps skipped: could not confirm GPU idle ({e})");
             return;
@@ -1207,7 +1190,6 @@ impl MetalCommandBufferBlockingWait {
 #[inline]
 fn wait_for_event() {
     #[cfg(target_arch = "aarch64")]
-    // SAFETY: `wfe` only suspends the core until the next event or event-stream tick.
     unsafe {
         std::arch::asm!("wfe", options(nomem, nostack, preserves_flags));
     }
@@ -1305,8 +1287,6 @@ impl crate::backend::ContextDeferredDeletionFlush for MetalContextDeferredDeleti
         } else {
             return;
         };
-        // Metal uses a single shared queue, so this context's progress is the device
-        // retired value for items enqueued up to this context's last submission.
         let device_retired = self
             .ld
             .retired_floor
@@ -1315,7 +1295,6 @@ impl crate::backend::ContextDeferredDeletionFlush for MetalContextDeferredDeleti
         if let Ok(mut sc) = self.sc.lock() {
             drain_context_deletion_queue_up_to(&self.ld, &mut sc, ctx_signaled);
         }
-        // Physical frees only — full slot reclaim needs a device-wide context snapshot.
         self.ld.process_deletion_queue_up_to(device_retired, None);
     }
 }
@@ -1395,7 +1374,6 @@ mod tests {
             features.family_summary()
         );
         assert_eq!(plan, features.plan());
-        // `plan.discrete` includes GOLDY_METAL_PLACEMENT=discrete on Apple silicon.
         let shared_heaps = !plan.discrete;
         let heap_mode = if shared_heaps {
             ::metal::MTLStorageMode::Shared
@@ -1449,7 +1427,6 @@ mod tests {
             assert!(!host_state.is_device_allocated);
             assert!(host_state.placement.host_mapped());
         } else {
-            // Unflagged parcels are Private heap allocations under discrete placement.
             assert_eq!(host_state.buffer.storage_mode(), ::metal::MTLStorageMode::Private);
             assert!(!host_state.is_device_allocated);
             assert!(!host_state.placement.host_mapped());
@@ -1457,7 +1434,6 @@ mod tests {
 
         let gpu_state = backend.state.buffers.get(&gpu).unwrap();
         assert_eq!(gpu_state.buffer.storage_mode(), ::metal::MTLStorageMode::Private);
-        // Apple silicon: GPU_ONLY stays a device allocation. Discrete: Private heap.
         assert_eq!(gpu_state.is_device_allocated, shared_heaps);
         assert!(!gpu_state.placement.host_mapped());
 
@@ -1524,7 +1500,6 @@ mod tests {
         let (buf_enc, tex_enc, si_enc, smp_enc, accel_enc) =
             create_argument_encoders(&device).expect("argument encoder strides");
 
-        // All four encoders must report the same 8-byte stride.
         assert_eq!(
             smp_enc.encoded_length(),
             8,
@@ -1555,8 +1530,6 @@ mod tests {
             );
         }
 
-        // The stride must evenly divide ARGUMENT_BUFFER_SIZE so that all 6
-        // resource categories fit without overflow.
         assert_eq!(
             ARGUMENT_BUFFER_SIZE % smp_enc.encoded_length(),
             0,

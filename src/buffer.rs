@@ -307,7 +307,6 @@ impl Allocation {
     ///
     /// See [`Allocation::new`] for access pattern documentation.
     pub(crate) fn with_bytes(device: &Runtime, data: &[u8], access: BufferKind) -> Result<Self> {
-        // For raw bytes, use stride of 1 (byte-addressable)
         Self::with_bytes_stride_and_flags(device, data, access, 1, BufferFlags::empty())
     }
 
@@ -887,20 +886,13 @@ mod tests {
 
     #[test]
     fn test_padded_size_single_allocation() {
-        // 64 u32s = 256 bytes, aligned to 256, no padding
         assert_eq!(scattered_suballoc_padded_size(&[(64, size_of::<u32>())]), 256);
     }
 
     #[test]
     fn test_padded_size_multiple_allocations() {
-        // Multiple mesh buffers: static_vb, static_ib, sky_vb, sky_ib, decor_vb, decor_ib.
-        // With varying strides, alignment padding is inserted between allocs
-        let size = scattered_suballoc_padded_size(&[
-            (100, size_of::<u32>()), // 400 bytes
-            (200, size_of::<u32>()), // 800 bytes
-            (50, 52),                // SpriteVertex-like stride
-            (75, 52),
-        ]);
+        let size =
+            scattered_suballoc_padded_size(&[(100, size_of::<u32>()), (200, size_of::<u32>()), (50, 52), (75, 52)]);
         assert!(
             size > 400 + 800 + 50 * 52 + 75 * 52,
             "padded_size should exceed raw sum"

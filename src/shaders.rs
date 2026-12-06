@@ -138,8 +138,6 @@ mod tests {
 
         let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
 
-        // Examples inject this via `from_slang_with_gpu_types`; the raw shader
-        // no longer embeds the struct definition.
         #[goldy::gpu]
         struct TimeUniforms {
             time: f32,
@@ -161,7 +159,6 @@ mod tests {
         );
         assert!(result.is_ok(), "PLASMA failed to compile for SPIRV: {:?}", result.err());
 
-        // Only run on Windows since DXC compiler is not available on other platforms
         #[cfg(windows)]
         {
             let result = compiler.compile_bindless_with_reflection_and_defines(
@@ -204,7 +201,6 @@ mod tests {
         let shader_path = manifest_dir.join("shaders");
         let shader_path_str = shader_path.to_string_lossy();
 
-        // Load the test shader
         let test_shader = std::fs::read_to_string(shader_path.join("test_descriptor_handle.slang"))
             .expect("Failed to read test_descriptor_handle.slang");
 

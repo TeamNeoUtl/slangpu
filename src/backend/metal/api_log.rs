@@ -25,8 +25,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Instant;
 
-// ── Config ────────────────────────────────────────────────────────────────────
-
 pub struct ApiLogConfig {
     pub path: PathBuf,
     pub sync: bool,
@@ -43,8 +41,6 @@ impl ApiLogConfig {
     }
 }
 
-// ── Process-start epoch ───────────────────────────────────────────────────────
-
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 #[inline]
@@ -60,9 +56,6 @@ fn tid_name() -> String {
         .unwrap_or_else(|| format!("{:?}", std::thread::current().id()))
 }
 
-// ── Background writer ─────────────────────────────────────────────────────────
-
-// Channel capacity: 4096 records. Drops on overflow rather than stalling render.
 const CHAN_CAP: usize = 4096;
 
 static SENDER: OnceLock<std::sync::mpsc::SyncSender<String>> = OnceLock::new();
@@ -75,7 +68,6 @@ pub(super) fn init() {
         return;
     };
 
-    // Truncate/create the output file.
     let file = match std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -93,8 +85,6 @@ pub(super) fn init() {
     ENABLED.store(true, Ordering::Relaxed);
 
     if cfg.sync {
-        // Synchronous path: write directly, no background thread.
-        // SYNC_WRITER is checked first in `emit`; `writeln!` brings in `Write` inline.
         let writer = std::io::BufWriter::new(file);
         let (tx, _rx) = std::sync::mpsc::sync_channel::<String>(1);
         let _ = SENDER.set(tx);
@@ -112,7 +102,6 @@ pub(super) fn init() {
             let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
             while let Ok(line) = rx.recv() {
                 let _ = writeln!(writer, "{line}");
-                // Flush lazily: drain the channel first, then flush.
                 while let Ok(extra) = rx.try_recv() {
                     let _ = writeln!(writer, "{extra}");
                 }
@@ -124,8 +113,6 @@ pub(super) fn init() {
 }
 
 static SYNC_WRITER: OnceLock<std::sync::Mutex<std::io::BufWriter<std::fs::File>>> = OnceLock::new();
-
-// ── Hot-path emit ─────────────────────────────────────────────────────────────
 
 /// Emit a pre-formatted NDJSON line.  
 /// On the async path: `try_send` (non-blocking, drops on overflow).  
@@ -143,8 +130,6 @@ fn emit(line: String) {
         let _ = tx.try_send(line);
     }
 }
-
-// ── Public logging helpers ────────────────────────────────────────────────────
 
 #[inline]
 pub(super) fn enabled() -> bool {

@@ -11,7 +11,6 @@ use std::os::raw::c_char;
 
 pub(super) fn catch_objc<T>(label: &str, f: impl FnOnce() -> T) -> Result<T> {
     eprintln!("[goldy-mesh] enter {label}");
-    // `objc_exception::try` uses the ObjC runtime, not Rust `catch_unwind`.
     match unsafe { objc_exception::r#try(f) } {
         Ok(value) => {
             eprintln!("[goldy-mesh] leave {label}");

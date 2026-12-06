@@ -45,7 +45,6 @@ def main():
     script_dir = Path(__file__).parent
     goldy_root = script_dir.parent
 
-    # Load manifest
     manifest_path = goldy_root / "slang" / "manifest.json"
     if not manifest_path.exists():
         print(f"Error: {manifest_path} not found")
@@ -54,7 +53,6 @@ def main():
     with open(manifest_path) as f:
         manifest = json.load(f)
 
-    # Get platform info
     platform_key = get_platform_key()
     if not platform_key:
         print(f"Error: Unsupported platform: {platform.system()} {platform.machine()}")
@@ -72,11 +70,9 @@ def main():
         print("Run slang/download.sh to download Slang binaries")
         sys.exit(1)
 
-    # Destination directory
     dest_dir = script_dir / "python" / "goldy"
     dest_dir.mkdir(parents=True, exist_ok=True)
 
-    # Copy files
     copied = 0
     for filename in platform_info["files"]:
         src = slang_dir / filename

@@ -50,7 +50,6 @@ pub(super) fn create(
             .resource_registry
             .register_sampler(handle);
 
-        // Update the global descriptor set with this sampler
         if let Some(descriptor_set) = bindless_descriptor_set {
             let sampler_info = vk::DescriptorImageInfo::default().sampler(sampler);
 
@@ -94,8 +93,6 @@ pub(super) fn destroy(
 ) {
     if let Some(sampler) = samplers.write().unwrap().entries.remove(&sampler_handle) {
         if let Some(logical_device) = devices.get(&sampler.device_handle) {
-            // Defer reclamation: sampler slot must not be reused until all
-            // in-flight submissions that referenced it have retired.
             logical_device
                 .descriptors
                 .lock()

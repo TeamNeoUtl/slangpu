@@ -1,10 +1,3 @@
-// Algebraic abstractions for parallel GPU algorithms (EXPERIMENTAL)
-// Part of the goldy_exp module
-//
-// Provides:
-//   IMonoid — interface for types with an associative binary operation and identity element.
-//             The core abstraction for workgroup scan/reduce: any type conforming to IMonoid
-//             can be used with generic parallel prefix operations.
 
 implementing goldy_exp;
 

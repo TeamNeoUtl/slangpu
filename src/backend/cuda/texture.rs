@@ -269,8 +269,6 @@ impl Drop for CudaArray {
     }
 }
 
-// SAFETY: created/destroyed with the owning CUDA context bound; shared only under
-// Goldy's backend lock / submission-worker serialization.
 unsafe impl Send for CudaArray {}
 unsafe impl Sync for CudaArray {}
 
@@ -449,7 +447,6 @@ impl Drop for CudaTextureResource {
     }
 }
 
-// SAFETY: see [`CudaArray`].
 unsafe impl Send for CudaTextureResource {}
 unsafe impl Sync for CudaTextureResource {}
 
@@ -857,7 +854,6 @@ mod tests {
             "vector<uint8_t, 4>",
             TextureFormat::Rgba8Unorm
         ));
-        // Mismatched sizes stay rejected for raw stores (conversion uses specialized PTX).
         assert!(!storage_shader_compatible("float4", TextureFormat::Rgba8Unorm));
         assert!(!storage_shader_compatible("float4", TextureFormat::Rgba16Float));
         assert!(!storage_shader_compatible("half4", TextureFormat::Rgba32Float));

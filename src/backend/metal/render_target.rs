@@ -153,9 +153,6 @@ pub(super) fn render_to(
     command_buffer.commit();
     command_buffer.wait_until_completed();
 
-    // GPU is done — record the ring row as retired so the ring guard knows it is
-    // safe to reuse.  We record `completed` (the timeline value at prologue time);
-    // future `wait_required` checks will see tok <= device_retired() and not stall.
     if let Some(row) = prologue_row {
         if let Some(ld) = state.devices.get(&device_handle) {
             super::frame_table::record_submission_for_device(ld, row, completed);

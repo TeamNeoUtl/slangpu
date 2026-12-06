@@ -213,8 +213,6 @@ impl WarmJob {
 
 impl Drop for WarmJob {
     fn drop(&mut self) {
-        // The scheme keeps its own reference and still files a compile that already started
-        // in its cache.
         self.job.holders.fetch_sub(1, Ordering::AcqRel);
     }
 }
@@ -392,7 +390,6 @@ impl SitePredictor {
             return Some(now + 1);
         }
         if let Some(c) = &self.ready {
-            // Every baked slot must reach the promote threshold.
             return c
                 .baked
                 .iter()
@@ -401,7 +398,6 @@ impl SitePredictor {
                 .max()
                 .or(Some(now + 1));
         }
-        // The target widens when the first unbaked changed slot reaches its threshold.
         let baked = self.promoted.as_ref().map(|c| c.baked.as_slice()).unwrap_or(&[]);
         (0..self.last.len())
             .filter(|&s| !self.is_certain(s as u32) && !baked.iter().any(|&(b, _)| b == s as u32))
@@ -567,7 +563,6 @@ impl SchemePredictor {
                 None => self.retire_site(site),
             }
         }
-        // Scheduled node indices are stale; step every site once to reschedule it.
         self.wake.clear();
         self.awake = self.sites.keys().copied().collect();
     }
@@ -701,7 +696,6 @@ impl SchemePredictor {
                 continue;
             };
             if user_slots.len() != site.last.len() {
-                // Shape drift is not something the builder allows; be defensive anyway.
                 continue;
             }
             site.submitted = true;
@@ -842,7 +836,6 @@ impl SchemePredictor {
             return NodeChange::None;
         }
 
-        // Words normally change through `on_param_changed`; catch any that moved another way.
         let mut demote = false;
         for (s, &word) in slots.iter().enumerate() {
             if !site.set_word(s, word, now) {
@@ -874,7 +867,6 @@ impl SchemePredictor {
             return NodeChange::Bind(site.universal);
         }
 
-        // Collect a finished compile.
         if let Some(outcome) = site.job.as_ref().and_then(WarmJob::poll) {
             let job = site.job.take().expect("checked");
             match outcome {
@@ -909,7 +901,6 @@ impl SchemePredictor {
             }
         }
 
-        // Promote a ready variant once every baked slot has proven itself.
         if site
             .ready
             .as_ref()
@@ -932,7 +923,6 @@ impl SchemePredictor {
             return NodeChange::Bind(handle);
         }
 
-        // Nothing in flight: decide whether to warm a (wider) variant.
         if site.job.is_none() && site.ready.is_none() {
             let target = site.bake_target(now);
             let already = site.promoted.as_ref().map(|c| c.baked.as_slice()).unwrap_or(&[]);
@@ -947,8 +937,6 @@ impl SchemePredictor {
                     }
                     None => {
                         let key = site.variant_key();
-                        // Joining whether or not the compile has finished keeps the site's path
-                        // independent of compile timing.
                         let joined = inflight
                             .iter()
                             .find(|j| j.key == key && j.baked == target)
@@ -1005,13 +993,11 @@ fn spawn_compile(
         let job = worker_job;
         #[cfg(test)]
         device.pass_compile_gate();
-        // A site polls until an outcome lands, so even a panic must land one.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             compile_variant(&device, &provenance, &entry, &label, &job.baked, &job.holders)
         }));
         let outcome = match result {
             Ok(Ok(Some(pipeline))) => Ok(Arc::new(pipeline)),
-            // Abandoned before it did any work: nobody polls it, nothing to cache.
             Ok(Ok(None)) => Err("abandoned before it started".into()),
             Ok(Err(err)) => Err(err),
             Err(_) => Err("specialization worker panicked".into()),
@@ -1049,8 +1035,6 @@ fn compile_variant(
         .map(|&(slot, word)| (bake_macro(entry, slot), format!("{word}u")))
         .collect();
     let define_refs: Vec<(&str, &str)> = defines.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    // Once Slang is running, abandonment is advisory: the module compile cannot be
-    // aborted, but a result that arrives after every holder let go is still worth caching.
     let module = ShaderModule::from_provenance(device, provenance, &define_refs).map_err(|e| format!("{e:#}"))?;
     let pipeline =
         ComputePipeline::new_with_label(device, &module, Some(label.as_str())).map_err(|e| format!("{e:#}"))?;
@@ -1114,17 +1098,14 @@ mod tests {
         let numel = tensor_fact_slot(1, 1);
         let mut site = two_scalar_site(&[(numel, 4096)], &policy);
 
-        // Recorded words and layout facts bake at the first submit, already proven.
         let all = vec![(0, 7), (1, 9), (numel, 4096)];
         assert_eq!(site.bake_target(1), all);
         assert!(site.all_baked_proven(&all, 1, policy.promote_after));
 
-        // A change before the first submit is still recording.
         assert!(site.set_word(1, 8, 1));
         assert!(site.is_certain(1));
         site.submitted = true;
 
-        // After it, slot 1 is predicted from the submit that first runs its new word.
         assert!(site.set_word(1, 4, 5));
         assert!(!site.set_word(1, 4, 6), "same word is not a change");
         assert!(!site.is_certain(1));

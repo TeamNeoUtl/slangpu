@@ -11,11 +11,9 @@ int main() {
     try {
         std::cout << "Testing Goldy C++ package...\n";
 
-        // Create instance - this verifies the library loads correctly
         goldy::Instance instance;
         std::cout << "  Created instance: OK\n";
 
-        // Check backend
         auto backend = instance.backend_type();
         std::cout << "  Backend type: ";
         switch (backend) {
@@ -26,14 +24,12 @@ int main() {
         }
         std::cout << " OK\n";
 
-        // Enumerate adapters
         auto adapters = instance.enumerate_adapters();
         std::cout << "  Found " << adapters.size() << " adapter(s): OK\n";
 
         if (adapters.empty()) {
             std::cout << "  Warning: No GPU adapters found\n";
         } else {
-            // Try to create a device
             goldy::Runtime device = instance.create_runtime_for_adapter(adapters[0].id);
             std::cout << "  Created device: OK\n";
             std::cout << "  Runtime is valid: " << (device.is_valid() ? "yes" : "no") << "\n";

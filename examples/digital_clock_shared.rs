@@ -22,17 +22,17 @@ impl ClockVertex {
 /// Seven-segment display patterns.
 /// Order: top, top-left, top-right, middle, bottom-left, bottom-right, bottom
 pub const SEGMENT_PATTERNS: [[bool; 7]; 11] = [
-    [true, true, true, false, true, true, true],       // 0
-    [false, false, true, false, false, true, false],   // 1
-    [true, false, true, true, true, false, true],      // 2
-    [true, false, true, true, false, true, true],      // 3
-    [false, true, true, true, false, true, false],     // 4
-    [true, true, false, true, false, true, true],      // 5
-    [true, true, false, true, true, true, true],       // 6
-    [true, false, true, false, false, true, false],    // 7
-    [true, true, true, true, true, true, true],        // 8
-    [true, true, true, true, false, true, true],       // 9
-    [false, false, false, false, false, false, false], // 10 = blank (for colon position)
+    [true, true, true, false, true, true, true],
+    [false, false, true, false, false, true, false],
+    [true, false, true, true, true, false, true],
+    [true, false, true, true, false, true, true],
+    [false, true, true, true, false, true, false],
+    [true, true, false, true, false, true, true],
+    [true, true, false, true, true, true, true],
+    [true, false, true, false, false, true, false],
+    [true, true, true, true, true, true, true],
+    [true, true, true, true, false, true, true],
+    [false, false, false, false, false, false, false],
 ];
 
 pub const COLORS: [Color; 8] = [

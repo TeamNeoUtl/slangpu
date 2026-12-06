@@ -21,7 +21,6 @@ pub struct GuardedPages {
 }
 
 unsafe impl Send for GuardedPages {}
-// Backend mutex serializes access; Cell is used only under that lock.
 unsafe impl Sync for GuardedPages {}
 
 impl GuardedPages {
@@ -31,7 +30,6 @@ impl GuardedPages {
         let data_len = logical_len.max(1).div_ceil(page) * page;
         let map_len = data_len.checked_add(page).context("guarded mapping overflow")?;
         let ptr = map_rw(map_len)?;
-        // Zero is already guaranteed for anonymous maps; lock the whole range including the guard.
         protect(ptr, map_len, Access::None)?;
         Ok(Self {
             ptr,
@@ -278,7 +276,6 @@ mod tests {
         match pid {
             -1 => panic!("fork failed"),
             0 => {
-                // Child: this should SIGSEGV / SIGBUS.
                 unsafe {
                     std::ptr::read_volatile(ptr);
                 }

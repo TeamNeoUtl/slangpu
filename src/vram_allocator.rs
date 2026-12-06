@@ -73,10 +73,6 @@ use std::any::Any;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, RwLock};
 
-// -----------------------------------------------------------------------
-// DeferredPayload
-// -----------------------------------------------------------------------
-
 /// A type-erased bundle of GPU resources to be held alive until a GPU timeline epoch retires.
 ///
 /// Passed to the VRAM allocator's deferred-release path to register resources for
@@ -114,10 +110,6 @@ impl Default for DeferredPayload {
     }
 }
 
-// -----------------------------------------------------------------------
-// ParcelType
-// -----------------------------------------------------------------------
-
 /// Zoning / telemetry label for a freed parcel (buffer-kind vs texture-kind).
 ///
 /// Not used for separate accounting code paths — only passed to [`VramAllocator::notify_freed`].
@@ -147,10 +139,6 @@ impl ParcelDeed {
         }
     }
 }
-
-// -----------------------------------------------------------------------
-// Trait
-// -----------------------------------------------------------------------
 
 /// A pluggable strategy for allocating GPU memory (buffers and textures).
 ///
@@ -278,10 +266,6 @@ pub(crate) trait VramAllocatorAlloc: VramAllocator {
         TextureBacking::new(device, width, height, format, access, flags)
     }
 }
-
-// -----------------------------------------------------------------------
-// Default implementation
-// -----------------------------------------------------------------------
 
 /// The default allocator: delegates directly to raw buffer / texture constructors
 /// with no tracking, budgeting, or overhead.
@@ -466,10 +450,6 @@ impl VramAllocator for DefaultVramAllocator {
     }
 }
 
-// -----------------------------------------------------------------------
-// Helpers
-// -----------------------------------------------------------------------
-
 pub(crate) fn bytesize(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
         format!("{:.1} GiB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
@@ -481,10 +461,6 @@ pub(crate) fn bytesize(bytes: u64) -> String {
         format!("{bytes} B")
     }
 }
-
-// -----------------------------------------------------------------------
-// Tests
-// -----------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -663,10 +639,6 @@ mod tests {
         assert_eq!(bytesize(1024 * 1024 * 1024), "1.0 GiB");
     }
 
-    // -----------------------------------------------------------------------
-    // DeferredPayload tests
-    // -----------------------------------------------------------------------
-
     #[test]
     fn deferred_payload_push_and_len() {
         let mut p = DeferredPayload::new();
@@ -683,15 +655,10 @@ mod tests {
         assert!(p.is_empty());
     }
 
-    // -----------------------------------------------------------------------
-    // DefaultVramAllocator deferred ring tests
-    // -----------------------------------------------------------------------
-
     #[test]
     fn default_allocator_boundary_crossed_drops_retired_entries() {
         let alloc = DefaultVramAllocator::new();
 
-        // Track drops via an Arc.
         let alive = Arc::new(());
         let weak = Arc::downgrade(&alive);
 
@@ -699,11 +666,9 @@ mod tests {
         p.push(alive);
         alloc.defer_release(5, p);
 
-        // epoch=5, gpu_progress=4 — should NOT reclaim yet.
         assert_eq!(alloc.boundary_crossed(4), 0);
         assert!(weak.upgrade().is_some(), "resource should still be alive");
 
-        // gpu_progress=5 — should reclaim and drop.
         assert_eq!(alloc.boundary_crossed(5), 1);
         assert!(weak.upgrade().is_none(), "resource should have been dropped");
     }
@@ -725,12 +690,10 @@ mod tests {
         p2.push(alive_late);
         alloc.defer_release(10, p2);
 
-        // Reclaim only up to epoch 2.
         assert_eq!(alloc.boundary_crossed(2), 1);
         assert!(weak_early.upgrade().is_none(), "epoch=2 should be dropped");
         assert!(weak_late.upgrade().is_some(), "epoch=10 should survive");
 
-        // Reclaim the rest.
         assert_eq!(alloc.boundary_crossed(10), 1);
         assert!(weak_late.upgrade().is_none(), "epoch=10 should now be dropped");
     }
@@ -746,7 +709,6 @@ mod tests {
         p.push(alive);
         alloc.defer_release(9999, p);
 
-        // drain() should drop everything regardless of epoch.
         alloc.drain();
         assert!(weak.upgrade().is_none(), "drain should drop all resources");
     }
@@ -754,9 +716,7 @@ mod tests {
     #[test]
     fn default_allocator_empty_payload_skipped() {
         let alloc = DefaultVramAllocator::new();
-        // Deferring an empty payload should not add an entry.
         alloc.defer_release(1, DeferredPayload::new());
-        // boundary_crossed returns 0 (nothing was added).
         assert_eq!(alloc.boundary_crossed(100), 0);
     }
 }

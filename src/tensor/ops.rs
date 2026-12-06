@@ -205,7 +205,6 @@ impl<'a> TensorRecorder<'a> {
             return Err(GoldyError::Validation("tensor fill: scalar dtype mismatch".into()));
         }
         let n = out.numel_u32().max(1);
-        // The source operand is never read by a fill.
         if out.dtype() == TensorDType::F32 {
             let node = self
                 .kernels
@@ -270,7 +269,6 @@ impl<'a> TensorRecorder<'a> {
         if src.dtype() == dst.dtype() {
             return self.copy(label, src, dst);
         }
-        // Elements pair up in logical order.
         let n = dst.numel_u32().max(1);
         let ops = &self.kernels.ops;
         match (src.dtype(), dst.dtype()) {
@@ -369,8 +367,6 @@ impl<'a> TensorRecorder<'a> {
         self.binary_into(label, a, b, out, OP_ADD)
     }
 
-    // Into an existing view, which may be one of the inputs: each element is read
-    // before it is written by the same invocation.
     pub fn neg_into(&mut self, label: &str, src: TensorView<'_>, out: TensorView<'_>) -> Result<(), GoldyError> {
         self.unary_into(label, src, out, OP_NEG)
     }
@@ -881,7 +877,6 @@ impl<'a> TensorRecorder<'a> {
             return self.copy(label, a, out);
         }
         let a = a.broadcast_to(out.shape())?;
-        // `b` is never read by a scalar op.
         let node = self
             .kernels
             .ops

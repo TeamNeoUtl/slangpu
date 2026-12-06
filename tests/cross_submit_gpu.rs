@@ -105,7 +105,6 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             .acquire_buffer_with_data(&[7u32; 1], BufferKind::Scattered)
             .expect("buf");
 
-        // Independent schemes, no CPU wait — writer must synchronize against the reader's epoch (WAR).
         let mut reader = Scheme::new(&ctx);
         reader
             .node("read", &read_pipe)
@@ -149,7 +148,6 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             .with_parcel(&buf, NodeAccess::Write)
             .dispatch(1, 1, 1);
 
-        // Bootstrap: writer may re-record once after the reader first appears (WAR prologue bake).
         reader.submit().expect("reader record");
         let mut first_write = writer.submit().expect("writer record");
         assert_eq!(read_u32(&mut first_write, &*buf), 42);
@@ -200,7 +198,6 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
     }
 
     fn assert_retained_resubmit_stats(device: &Runtime, reader: &Scheme, expected_resubmit_hits: u64) {
-        // Metal re-records each submit; retention counters are Vulkan/DX12 only.
         if device.backend_type() == BackendType::Metal {
             return;
         }
@@ -381,8 +378,6 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             .dispatch(1, 1, 1);
         writer.submit().expect("writer record");
 
-        // Topology dirty flag is meaningful on all backends: the writer joining
-        // the shared parcel must mark the reader dirty exactly once.
         assert!(reader.is_topology_dirty());
         reader.submit().expect("reader topology re-record");
         assert!(!reader.is_topology_dirty());
@@ -391,15 +386,8 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             reader.submit().expect("reader stable resubmit");
         }
 
-        // topology_records is meaningful on all backends: exactly one re-record
-        // was triggered by a foreign-scheme topology change (not a structural
-        // mutation). Metal re-records on every submit but still tracks why.
         assert_eq!(reader.replay_stats().topology_records, 1);
 
-        // records and resubmit_hits diverge by backend: on Metal every submit
-        // is a re-record (no CB reuse), so records == total submits (4) and
-        // resubmit_hits is not tracked. On Vulkan/DX12 the two stable submits
-        // are served from the retained command list.
         if device.backend_type() != BackendType::Metal {
             assert_eq!(reader.replay_stats().records, 2);
             #[cfg(not(feature = "metal"))]
@@ -530,7 +518,6 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
 
     fn retained_resubmit_applies_deferred_host_write_before_gpu(device: &Runtime) {
         if !device.capabilities().host_sidecar_on_submit_worker {
-            // Metal still applies host writes on the render thread.
             return;
         }
 

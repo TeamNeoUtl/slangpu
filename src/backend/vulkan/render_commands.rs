@@ -23,9 +23,7 @@ pub(super) fn record(
 ) -> anyhow::Result<()> {
     for command in commands {
         match command {
-            RenderCommand::ClearDepth(_) => {
-                // Depth clear is applied as attachment load at pass begin.
-            }
+            RenderCommand::ClearDepth(_) => {}
             RenderCommand::SetPipeline(pipeline_handle) | RenderCommand::SetMeshPipeline(pipeline_handle) => {
                 *current_pipeline = Some(*pipeline_handle);
                 if let Some(pipeline) = pipelines.get(pipeline_handle) {
@@ -36,9 +34,6 @@ pub(super) fn record(
                             pipeline.pipeline,
                         );
 
-                        // Bind the global bindless descriptor set.
-                        // Use the pipeline's layout (not bindless_pipeline_layout alone)
-                        // when layouts combine bindless + user sets.
                         if let Some(bindless_set) = logical_device.bindless_descriptor_set {
                             logical_device.device.cmd_bind_descriptor_sets(
                                 cmd,

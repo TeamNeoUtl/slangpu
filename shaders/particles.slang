@@ -1,11 +1,9 @@
-// Particle rain/snow demo
-// Toggle between rain and snow modes via uniform
 
 import goldy_exp;
 
 struct ParticleParams {
     float time;
-    float is_snow;  // 0.0 = rain, 1.0 = snow
+    float is_snow;
     float _pad1;
     float _pad2;
 };

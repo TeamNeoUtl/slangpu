@@ -1,15 +1,6 @@
-// Compile-only test for IMonoid conformance extensions on representative GPU types.
-//
-// Validates that struct types resembling a 2D renderer's TagMonoid, DrawMonoid,
-// and Bic can conform to IMonoid and be used with generic groupshared T[N] functions.
-//
-// Self-contained: all types defined locally (no external dependency).
-//
-// Run via: cargo test test_monoids_compiles
 
 import goldy_exp;
 
-// --- Simplified 2D-renderer-like types ---
 
 struct TagMonoid {
     uint trans_ix;
@@ -31,7 +22,6 @@ struct Bic {
     uint b;
 };
 
-// --- IMonoid conformance ---
 
 extension TagMonoid : IMonoid {
     static TagMonoid identity() {
@@ -78,7 +68,6 @@ extension Bic : IMonoid {
     }
 }
 
-// --- Generic reduce using IMonoid ---
 
 [ForceInline]
 T test_reduce<T : IMonoid, let N : int>(

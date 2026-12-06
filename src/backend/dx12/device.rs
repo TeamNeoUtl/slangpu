@@ -163,8 +163,6 @@ pub(super) fn adapter_capabilities(
     caps.mesh_shaders = adapter.mesh_shaders;
     caps.amplification_shaders = adapter.amplification_shaders;
     caps.subgroup_width = adapter.subgroup_width;
-    // Hardware drivers fuse a multiply into an add unless HLSL marks it `precise`;
-    // WARP rounds each operation as written.
     caps.fp_contraction = match utils::device_type_from_flags(DXGI_ADAPTER_FLAG(adapter.desc.Flags as i32)) {
         crate::types::DeviceType::Cpu => crate::FpContraction::Never,
         _ => crate::FpContraction::Unmarked,
@@ -181,7 +179,6 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
         .find(|a| a.adapter_id == adapter_id)
         .context("Invalid adapter ID")?;
 
-    // Create D3D12 device
     let mut device: Option<ID3D12Device> = None;
     unsafe { D3D12CreateDevice(&adapter.adapter, D3D_FEATURE_LEVEL_12_0, &mut device) }
         .context("Failed to create D3D12 device")?;
@@ -214,7 +211,6 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
         "DxgiAdapterInfo reserved-buffer flag out of sync with live query"
     );
 
-    // Create command queue
     let queue_desc = D3D12_COMMAND_QUEUE_DESC {
         Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
         Priority: D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
@@ -225,15 +221,13 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
     let command_queue: ID3D12CommandQueue =
         unsafe { device.CreateCommandQueue(&queue_desc) }.context("Failed to create command queue")?;
 
-    // Create command allocator
     let command_allocator: ID3D12CommandAllocator =
         unsafe { device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT) }
             .context("Failed to create command allocator")?;
 
-    // Create RTV descriptor heap
     let rtv_heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
         Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-        NumDescriptors: 256, // Should be enough for most cases
+        NumDescriptors: 256,
         Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
         NodeMask: 0,
     };
@@ -243,7 +237,6 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
 
     let rtv_descriptor_size = unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
 
-    // Create DSV descriptor heap
     let dsv_heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
         Type: D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
         NumDescriptors: 256,
@@ -256,10 +249,9 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
 
     let dsv_descriptor_size = unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV) };
 
-    // Create CBV/SRV/UAV descriptor heap (large for bindless rendering)
     let cbv_srv_uav_heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
         Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-        NumDescriptors: 16384, // Large heap for bindless resource access
+        NumDescriptors: 16384,
         Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
         NodeMask: 0,
     };
@@ -270,10 +262,9 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
     let cbv_srv_uav_descriptor_size =
         unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) };
 
-    // Create sampler descriptor heap (large for bindless rendering)
     let sampler_heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
         Type: D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
-        NumDescriptors: 2048, // Large heap for bindless sampler access
+        NumDescriptors: 2048,
         Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
         NodeMask: 0,
     };
@@ -284,11 +275,8 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
     let sampler_descriptor_size =
         unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER) };
 
-    // Bindless rendering via Slang's direct DXIL output (SM 6.6).
-    // Shaders must use ResourceDescriptorHeap[index] with root constants for indices.
     tracing::info!("DX12 bindless (SM 6.6 via Slang DXIL)");
 
-    // Create shared bindless root signature (reused by all graphics and compute pipelines)
     let bindless_root_signature = {
         let root_constants = D3D12_ROOT_PARAMETER1 {
             ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
@@ -338,9 +326,6 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
         Some(root_sig)
     };
 
-    // Create compute indirect dispatch command signature (for ExecuteIndirect)
-    // Dispatch-only indirect command signatures must pass pRootSignature = NULL
-    // because they contain no root-argument-changing commands.
     let compute_dispatch_indirect_signature = {
         let arg_desc = D3D12_INDIRECT_ARGUMENT_DESC {
             Type: D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH,
@@ -348,27 +333,18 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
         };
         let arg_descs = [arg_desc];
         let cmd_sig_desc = D3D12_COMMAND_SIGNATURE_DESC {
-            ByteStride: 12, // 3 * sizeof(uint32) for x, y, z
+            ByteStride: 12,
             NumArgumentDescs: 1,
             pArgumentDescs: arg_descs.as_ptr(),
             NodeMask: 0,
         };
         let mut sig: Option<ID3D12CommandSignature> = None;
-        unsafe {
-            device.CreateCommandSignature(
-                &cmd_sig_desc,
-                None, // NULL root signature for dispatch-only
-                &mut sig,
-            )
-        }
-        .context("Failed to create compute indirect command signature")?;
+        unsafe { device.CreateCommandSignature(&cmd_sig_desc, None, &mut sig) }
+            .context("Failed to create compute indirect command signature")?;
         tracing::debug!("Created compute indirect dispatch command signature");
         sig
     };
 
-    // Command signature for batched dispatch: push-constants + dispatch per entry.
-    // Requires the bindless root signature so that INDIRECT_ARGUMENT_TYPE_CONSTANT
-    // can reference root parameter 0.
     let compute_batch_dispatch_signature = if let Some(ref root_sig) = bindless_root_signature {
         use crate::backend::shared::TOTAL_PUSH_BYTES;
         let arg_descs = [
@@ -387,7 +363,7 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
                 Anonymous: unsafe { std::mem::zeroed() },
             },
         ];
-        let stride = (TOTAL_PUSH_BYTES + 3 * 4) as u32; // PushLayout + [wg_x, wg_y, wg_z]
+        let stride = (TOTAL_PUSH_BYTES + 3 * 4) as u32;
         let cmd_sig_desc = D3D12_COMMAND_SIGNATURE_DESC {
             ByteStride: stride,
             NumArgumentDescs: arg_descs.len() as u32,
@@ -395,13 +371,7 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
             NodeMask: 0,
         };
         let mut sig: Option<ID3D12CommandSignature> = None;
-        let result = unsafe {
-            device.CreateCommandSignature(
-                &cmd_sig_desc,
-                root_sig, // must match all pipelines using this signature
-                &mut sig,
-            )
-        };
+        let result = unsafe { device.CreateCommandSignature(&cmd_sig_desc, root_sig, &mut sig) };
         if let Err(e) = result {
             tracing::warn!(
                 "Failed to create batch dispatch command signature: {e}; DispatchBatch will use per-dispatch fallback"
@@ -416,9 +386,6 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
         None
     };
 
-    // Zero-filled UPLOAD-heap buffer used as the source for CopyBufferRegion clears.
-    // UPLOAD heaps are zero-initialized by the D3D12 runtime; no explicit memset needed.
-    // Size matches UPLOAD_CHUNK_SIZE in buffer.rs so any single chunk fits in one copy.
     let zero_buffer_desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
         Alignment: 0,
@@ -449,7 +416,6 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
     .context("Failed to create zero buffer")?;
     let zero_buffer = zero_buffer_opt.context("CreateCommittedResource returned null for zero buffer")?;
 
-    // Create device sync fence (Signal+wait paths only; per-context fences track submissions)
     let fence: ID3D12Fence =
         unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.context("Failed to create fence")?;
 
@@ -524,7 +490,6 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
         }),
     );
 
-    // Synthetic context handle for device-queue epoch stamps (render partitions under compute style).
     let owner_id = state.next_context_id;
     state.next_context_id = state.next_context_id.saturating_add(1);
     let ld = state.devices.get(&handle).unwrap();

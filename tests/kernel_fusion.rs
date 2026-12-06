@@ -510,7 +510,6 @@ fn main() {
                 };
                 let init = [input_data(), sentinel(), sentinel(), sentinel()];
                 let (fused, got) = fuse_and_compare(&device, &k, &init, fork_join)?;
-                // k0_input, k0_output, k0_count, k1_output, ...: both branch outputs reach the join.
                 assert_eq!(fused.definition().forwarded, [1, 3]);
 
                 let resources: Vec<_> = fused
@@ -602,7 +601,6 @@ fn main() {
             let device = Arc::clone(&device);
             move || {
                 let _spec = goldy::test_support::SpecializationOverride::force_enabled();
-                // WebGPU layouts follow shader usage and CPU has no bake macros; neither predicts.
                 let predicts = !matches!(device.backend_type(), BackendType::WebGpu | BackendType::Cpu);
                 let k = Gated {
                     scale: scale::Kernel::prepare(&device)?,
@@ -613,7 +611,6 @@ fn main() {
                 let disabled = gated_reference(false);
                 assert_ne!(enabled[2], disabled[2], "the gate must change the output");
 
-                // The universal fused program matches the unfused sequence.
                 let (fused, universal) = fuse_and_compare(&device, &k, &init, gated)?;
                 assert_eq!(universal, enabled);
                 let gate = fused.scalar_slot(1, "enabled").expect("stage 1 binds `enabled`");
@@ -628,8 +625,6 @@ fn main() {
                 scheme.set_automatic_fusion(false);
                 let node = fused.record(&mut scheme, "scale+damp", &gated(&k, &p))?.node();
 
-                // Frame 1 records; stable fused slots warm on frame 3 and promote on frame 11
-                // or, if the compile has not landed by then, the first frame after it does.
                 check_until_settled(&mut scheme, &p, &enabled, 11, "frame")?;
                 let stats = scheme.replay_stats();
                 if predicts {
@@ -641,7 +636,6 @@ fn main() {
                 }
                 submit_and_check(&mut scheme, &p, &enabled, "specialized fused program")?;
 
-                // Changing a baked scalar demotes to the universal fused program at once.
                 scheme.set_node_param(node, gate, 0)?;
                 assert!(!scheme.node_is_specialized(node), "demoted inside set_node_param");
                 if predicts {
@@ -650,7 +644,6 @@ fn main() {
                 submit_and_check(&mut scheme, &p, &disabled, "first frame after the gate changed")?;
                 assert_eq!(scheme.ir_node_count(), 1, "demotion keeps the dispatch fused");
 
-                // Left alone, the site re-earns a variant for the new facts.
                 check_until_settled(&mut scheme, &p, &disabled, 25, "post-demotion frame")?;
                 if predicts {
                     assert!(scheme.node_is_specialized(node), "re-promoted with the gate off");
@@ -696,7 +689,6 @@ fn main() {
                     "{r}"
                 );
 
-                // `gid.x` names one thread per x only while the grid is one row deep.
                 let r = rejection(FusedKernel::prepare(
                     &device,
                     &[
@@ -724,7 +716,6 @@ fn main() {
                 ));
                 assert!(matches!(r, FusionRejection::OpaqueDefinition { stage: 1, .. }), "{r}");
 
-                // A fused kernel only records invocations that share parcels as it was prepared.
                 let prepared_for = chain(&chain_k, &p);
                 let fused = FusedKernel::prepare(&device, &prepared_for)?;
                 let unshared = [
@@ -752,8 +743,6 @@ fn main() {
                 let mut scheme = fusing(&ctx);
                 record_chain(&mut scheme, &k, &p)?;
 
-                // Frame 1 settles the structure and frame 2 starts the compile; frame 3, or
-                // the first frame after the compile lands, promotes.
                 for f in 1..=3 {
                     assert_eq!(scheme.executed_node_count(), 2, "frame {f} runs as recorded");
                     submit_and_check(&mut scheme, &p, &want, &format!("frame {f}"))?;
@@ -789,16 +778,12 @@ fn main() {
                 let want = chain_reference(1.0, false);
                 let ctx = device.create_context()?;
 
-                // The sibling settles and plans the chain, leaving its compile in flight.
                 let sibling_p = buffers(&device, &[input_data(), sentinel(), sentinel()])?;
                 let mut sibling = fusing(&ctx);
                 record_chain(&mut sibling, &k, &sibling_p)?;
                 submit_and_check(&mut sibling, &sibling_p, &want, "sibling frame 1")?;
                 drop(sibling.submit()?);
 
-                // Whether that compile is running, done, or was cached before, this scheme
-                // settles and plans on the same frames as a cold one, and the planning frame
-                // does not promote.
                 let p = buffers(&device, &[input_data(), sentinel(), sentinel()])?;
                 let mut scheme = fusing(&ctx);
                 record_chain(&mut scheme, &k, &p)?;
@@ -849,8 +834,6 @@ fn main() {
                 if device.capabilities().fp_contraction != FpContraction::Never {
                     return Ok(());
                 }
-                // (1 + 2^-12)^2 = 1 + 2^-11 + 2^-24 rounds to 1 + 2^-11, so the sum is
-                // zero; a fused multiply-add keeps 2^-24.
                 let a = 1.0 + f32::powi(2.0, -12);
                 let c = -(1.0 + f32::powi(2.0, -11));
                 let k = multiply_add::Kernel::prepare(&device)?;
@@ -917,16 +900,12 @@ fn main() {
                 check_until_settled(&mut scheme, &p, &want, 3, "frame")?;
                 assert_eq!(scheme.executed_node_count(), 1);
 
-                // A constituent's scalar reaches the fused dispatch without dropping the plan.
                 scheme.set_node_param(bias_node, 1, 4.0f32.to_bits())?;
                 let mut want = chain_reference(4.0, false);
                 want.push(sentinel());
                 submit_and_check(&mut scheme, &p, &want, "after set_node_param")?;
                 assert_eq!(scheme.executed_node_count(), 1);
 
-                // A neighbour read of the fused output stays unfused; recording drops the
-                // plan, and the cached fused pipeline promotes again on the same frames as
-                // a cold compile, without compiling again.
                 shift_k
                     .invoke(&p[2], &p[3], N)
                     .over_1d(N)

@@ -41,13 +41,11 @@ fn allocate_mtl_texture(
 ) -> Result<(mtl::Texture, bool)> {
     {
         let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
-        // Attempt 1: fast path.
         if let Some(tex) = logical_device.texture_heap.lock().unwrap().allocate(descriptor) {
             return Ok((tex, true));
         }
     }
 
-    // Attempt 2 (non-blocking): drain signaled work, compact empty overflow heaps.
     {
         let _tz = crate::tracy_zone!("mtl.texture_heap_allocator.drain_reclaim");
         let retired = super::context::device_retired(state, device_handle);
@@ -63,8 +61,6 @@ fn allocate_mtl_texture(
         }
     }
 
-    // Attempt 3 (blocking): wait on the oldest in-flight CB to reclaim one frame's
-    // worth of archive — a runtime boundary action, invisible to the caller.
     let oldest_cb = super::context::oldest_in_flight_cb(state, device_handle);
 
     if let Some(cb) = oldest_cb {
@@ -85,10 +81,6 @@ fn allocate_mtl_texture(
         }
     }
 
-    // Attempt 4 (pressure-relief valve): overflow heaps are pinned by in-use textures
-    // (e.g. resize churn with pooled obsolete sizes). Satisfy from a standalone device
-    // texture so the caller can proceed; steady state returns to the heap once drops
-    // free overflow heaps. Signals Oversubscribed for diagnostics / client policy.
     crate::signal::push_sync_signal(crate::signal::Signal::Oversubscribed {
         reason: crate::signal::OversubscribedReason::TextureHeap,
         size_hint: descriptor.width() * descriptor.height(),
@@ -122,35 +114,19 @@ pub(super) fn create(
             mtl_usage |= MTLTextureUsage::ShaderRead;
         }
         TextureKind::Direct => {
-            // Storage images (RWTexture2D / DirectSpatial) need both read and
-            // write usage bits. Metal's `texture2d<T, access::read_write>` —
-            // which Slang emits for DirectSpatial — requires ShaderRead even
-            // when the shader only writes, and filter passes (filter_pass.slang)
-            // do read from src/dst via integer loads. Without ShaderRead the
-            // GPU faults on the first dispatch that reads the texture, which
-            // then cascades into kIOGPUCommandBufferCallbackErrorSubmissionsIgnored
-            // on every subsequent frame.
             mtl_usage |= MTLTextureUsage::ShaderWrite | MTLTextureUsage::ShaderRead;
         }
         TextureKind::DirectInterpolated => {
-            // Dual-access: writable as a storage image (UAV) and readable via
-            // hardware sampling (SRV). Needs ShaderRead | ShaderWrite.
             mtl_usage |= MTLTextureUsage::ShaderWrite | MTLTextureUsage::ShaderRead;
         }
     }
     if flags.contains(TextureFlags::RENDER_TARGET) {
         mtl_usage |= MTLTextureUsage::RenderTarget;
     }
-    // COPY_SRC: the blit encoder copies Shared and Private textures without a
-    // dedicated usage bit. ShaderRead mirrors Vulkan TRANSFER_SRC so internal
-    // assertions stay consistent across backends.
     if flags.contains(TextureFlags::COPY_SRC) {
         mtl_usage |= MTLTextureUsage::ShaderRead;
     }
     descriptor.set_usage(mtl_usage);
-    // Match the texture heap. Shared on Apple-family GPUs; Private on Intel and
-    // discrete Macs (Shared textures are illegal there, and heaps reject Managed).
-    // CPU uploads are blit copies from Shared staging buffers either way.
     let storage_mode = {
         let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
         crate::backend::metal_storage::debug_refuse_shared_resource(
@@ -188,7 +164,6 @@ pub(super) fn create(
         (local, ResourceRegistry::texture_global_index(local))
     };
 
-    // For DirectInterpolated, additionally register in the sampled-texture pool.
     let sampled_arg_buffer_index = if matches!(access, TextureKind::DirectInterpolated) {
         let local = logical_device
             .descriptors
@@ -221,8 +196,6 @@ pub(super) fn create(
         is_storage_image,
     );
 
-    // Use the appropriate encoder: storage images need ReadWrite access in the
-    // argument buffer descriptor, sampled textures only need ReadOnly.
     let encoder = if is_storage_image {
         &logical_device.storage_image_encoder
     } else {

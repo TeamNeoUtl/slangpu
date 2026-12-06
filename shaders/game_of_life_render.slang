@@ -1,5 +1,3 @@
-// Game of Life rendering shader
-// Renders the grid as a fullscreen quad with cell colors
 
 import goldy_exp;
 

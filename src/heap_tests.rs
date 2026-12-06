@@ -28,18 +28,12 @@ mod heap_tests {
     }
 
     fn make_device() -> SerialGpuRuntime {
-        // Runtime-global deferred VRAM ring: exclusive so parallel shared-device tests
-        // cannot leave foreign epochs that block `has_deferred_payloads` asserts.
         SerialGpuRuntime::exclusive()
     }
 
     fn scheme_submit_pipelined(ctx: &crate::Context) -> crate::timeline::TimelineValue {
         scheme_advance_timeline(ctx)
     }
-
-    // ===========================================================================
-    // Allocation heap introspection
-    // ===========================================================================
 
     #[cfg(all(target_os = "macos", feature = "metal"))]
     #[test]
@@ -63,10 +57,6 @@ mod heap_tests {
         assert_eq!(s.texture_count, 0);
         assert_eq!(s.overflow_count, 0);
     }
-
-    // ===========================================================================
-    // Basic allocation tracking
-    // ===========================================================================
 
     #[cfg(all(target_os = "macos", feature = "metal"))]
     #[test]
@@ -111,11 +101,6 @@ mod heap_tests {
         let device = make_device();
         let ctx = submission_context(&device);
 
-        // Both submits clear this one buffer, which sits in the primary heap. A
-        // buffer acquired after the big allocations would land in the overflow
-        // heap, and Metal releases a command buffer's references to it at some
-        // point after the timeline signals, so it could still keep that heap
-        // occupied when the test compacts.
         let target = device
             .acquire_buffer(256, BufferKind::Scattered, None, BufferFlags::empty(), None)
             .unwrap();
@@ -125,11 +110,9 @@ mod heap_tests {
             scheme.submit().unwrap().timeline_value()
         };
 
-        // Submit trivial work so timeline advances.
         let tv = clear_and_submit();
         ctx.wait_until(tv).unwrap();
 
-        // Allocate a large buffer to create overflow.
         let alloc_size = 32 * 1024 * 1024u64;
         let big_bufs: Vec<Allocation> = (0..3)
             .map(|_| {
@@ -141,10 +124,8 @@ mod heap_tests {
         let overflow_during = device.buffer_heap_stats().unwrap().overflow_count;
         assert!(overflow_during > 0, "should have overflow with 3×32MB buffers");
 
-        // Drop the big buffers.
         drop(big_bufs);
 
-        // Submit + wait so the deletion queue processes the drops.
         let tv2 = clear_and_submit();
         ctx.wait_until(tv2).unwrap();
         ctx.flush_deferred_deletions();
@@ -157,18 +138,12 @@ mod heap_tests {
         );
     }
 
-    // ===========================================================================
-    // Overflow heap lifecycle
-    // ===========================================================================
-
     #[cfg(all(target_os = "macos", feature = "metal"))]
     #[test]
     fn many_buffers_create_overflow_heaps() {
         let device = make_device();
         let primary_size = device.buffer_heap_stats().unwrap().primary_heap_bytes;
 
-        // Allocate buffers until we need at least one overflow heap.
-        // Each buffer is 8MB — primary is 64MB, so 9 buffers should overflow.
         let mut buffers = Vec::new();
         let alloc_size = 8 * 1024 * 1024;
         for _ in 0..12 {
@@ -195,7 +170,6 @@ mod heap_tests {
         let ctx = submission_context(&device);
         let alloc_size = 8 * 1024 * 1024u64;
 
-        // Fill primary + create overflow
         let mut buffers = Vec::new();
         for _ in 0..12 {
             match device.alloc_buffer(alloc_size, BufferKind::Scattered, None, BufferFlags::empty()) {
@@ -206,7 +180,6 @@ mod heap_tests {
 
         let overflow_before = device.buffer_heap_stats().unwrap().overflow_count;
 
-        // Drop all buffers and flush
         drop(buffers);
         ctx.flush_deferred_deletions();
         device.compact_overflow_heaps();
@@ -220,21 +193,15 @@ mod heap_tests {
         }
     }
 
-    // ===========================================================================
-    // Self-regulation: allocation under pressure
-    // ===========================================================================
-
     #[test]
     fn allocation_survives_heap_pressure_with_gpu_work() {
         let device = make_device();
         let ctx = submission_context(&device);
         let alloc_size = 4 * 1024 * 1024u64;
 
-        // Submit some trivial GPU work so we have a timeline and in-flight CBs.
         let tv = scheme_submit_pipelined(&ctx);
         assert!(tv > 0, "submission should advance timeline");
 
-        // Now defer some buffers at that timeline value.
         let mut payload = crate::DeferredPayload::new();
         let held_buffers: Vec<Allocation> = (0..8)
             .map(|_| {
@@ -248,13 +215,9 @@ mod heap_tests {
         }
         ctx.defer_release(tv, payload);
 
-        // Now allocate more buffers. The heap may be under pressure, but the
-        // self-regulation logic should wait for tv to retire, flush, and succeed.
-        // First, make sure the GPU has completed (wait).
         ctx.wait_until(tv).unwrap();
         ctx.flush_deferred_deletions();
 
-        // Now allocating should succeed because we reclaimed the deferred buffers.
         let _fresh = device
             .alloc_buffer(alloc_size, BufferKind::Scattered, None, BufferFlags::empty())
             .expect("allocation should succeed after reclaiming deferred buffers");
@@ -269,7 +232,6 @@ mod heap_tests {
         let frames = 30;
 
         for frame in 0..frames {
-            // Each "frame" allocates a few buffers, submits a graph, and defers them.
             let buffers: Vec<Allocation> = (0..4)
                 .map(|_| {
                     device
@@ -280,18 +242,15 @@ mod heap_tests {
 
             let tv = scheme_submit_pipelined(&ctx);
 
-            // Defer the buffers for cleanup after GPU finishes this frame.
             let mut payload = crate::DeferredPayload::new();
             for b in buffers {
                 payload.push(b);
             }
             ctx.defer_release(tv, payload);
 
-            // Flush any completed work from previous frames.
             ctx.flush_deferred_deletions();
         }
 
-        // If we got here without panicking, the heap self-regulated successfully.
         let stats = device.buffer_heap_stats().unwrap();
         assert!(
             stats.overflow_count <= 16,
@@ -308,7 +267,6 @@ mod heap_tests {
         let warmup_frames = 10;
         let steady_frames = 30;
 
-        // Warmup: establish the pool (allocate + defer + flush pattern).
         for _ in 0..warmup_frames {
             let buffers: Vec<Allocation> = (0..3)
                 .map(|_| {
@@ -330,10 +288,8 @@ mod heap_tests {
         }
         device.compact_overflow_heaps();
 
-        // After warmup, snapshot the overflow count.
         let baseline_overflow = device.buffer_heap_stats().unwrap().overflow_count;
 
-        // Steady state: same allocation pattern, overflow should not grow.
         let mut max_overflow = baseline_overflow;
         for _ in 0..steady_frames {
             let buffers: Vec<Allocation> = (0..3)
@@ -427,10 +383,6 @@ mod heap_tests {
         );
     }
 
-    // ===========================================================================
-    // Texture heap self-regulation
-    // ===========================================================================
-
     #[cfg(all(target_os = "macos", feature = "metal"))]
     #[test]
     fn texture_allocation_increments_count() {
@@ -473,7 +425,6 @@ mod heap_tests {
         }
 
         let overflow = device.texture_heap_stats().unwrap().overflow_count;
-        // Textures are 512x512 RGBA = 1MB each, primary heap varies but likely overflows.
         if overflow > 0 {
             drop(textures);
             ctx.flush_deferred_deletions();
@@ -492,10 +443,8 @@ mod heap_tests {
         let device = make_device();
         let ctx = submission_context(&device);
 
-        // Submit trivial GPU work.
         let tv = scheme_submit_pipelined(&ctx);
 
-        // Allocate textures and defer them.
         let mut payload = crate::DeferredPayload::new();
         for _ in 0..8 {
             let tex = device
@@ -511,11 +460,9 @@ mod heap_tests {
         }
         ctx.defer_release(tv, payload);
 
-        // Wait and flush.
         ctx.wait_until(tv).unwrap();
         ctx.flush_deferred_deletions();
 
-        // Should succeed now.
         let _tex = device
             .alloc_texture(
                 256,
@@ -527,16 +474,11 @@ mod heap_tests {
             .expect("texture allocation should succeed after reclaim");
     }
 
-    // ===========================================================================
-    // VramAllocator deferred ring tests
-    // ===========================================================================
-
     #[test]
     fn flush_deferred_deletions_advances_with_gpu_progress() {
         let device = make_device();
         let ctx = submission_context(&device);
 
-        // Submit 3 frames worth of work.
         let mut timelines = Vec::new();
         for _ in 0..3 {
             let buf = device
@@ -549,11 +491,9 @@ mod heap_tests {
 
         assert!(ctx.has_deferred_payloads());
 
-        // Wait for the first frame and flush.
         ctx.wait_until(timelines[0]).unwrap();
         ctx.flush_deferred_deletions();
 
-        // Remaining deferred entries (if any) must still be gated on later epochs.
         if ctx.has_deferred_payloads() {
             ctx.wait_until(*timelines.last().unwrap()).unwrap();
             ctx.flush_deferred_deletions();
@@ -582,10 +522,6 @@ mod heap_tests {
 
         assert!(!ctx.has_deferred_payloads());
     }
-
-    // ===========================================================================
-    // In-flight command buffer tracking
-    // ===========================================================================
 
     /// Submit a clear without dropping the [`Scheme`] yet.
     ///
@@ -648,10 +584,6 @@ mod heap_tests {
         );
     }
 
-    // ===========================================================================
-    // Timeline advancement and gpu_progress
-    // ===========================================================================
-
     #[test]
     fn gpu_progress_advances_after_wait() {
         let device = make_device();
@@ -681,16 +613,11 @@ mod heap_tests {
         }
     }
 
-    // ===========================================================================
-    // Deletion queue processing
-    // ===========================================================================
-
     #[test]
     fn deletion_queue_populated_after_buffer_drop() {
         let device = make_device();
         let ctx = submission_context(&device);
 
-        // Submit so we have a non-zero timeline barrier.
         let tv = scheme_submit_pipelined(&ctx);
 
         let _before = ctx.deferred_deletion_pending_count();
@@ -705,16 +632,11 @@ mod heap_tests {
         ctx.flush_deferred_deletions();
         let after = ctx.deferred_deletion_pending_count();
 
-        // Should have processed at least the one we dropped.
         assert!(
             after <= pending,
             "deletion queue should drain: pending={pending} after={after}"
         );
     }
-
-    // ===========================================================================
-    // Stress tests: rapid frame submission without wait (tests self-regulation)
-    // ===========================================================================
 
     #[test]
     fn rapid_submit_without_explicit_wait_survives_50_frames() {
@@ -722,8 +644,6 @@ mod heap_tests {
         let ctx = submission_context(&device);
         let alloc_size = 1024 * 1024u64;
 
-        // Submit 50 frames as fast as possible, with NO explicit wait between frames.
-        // The self-regulation logic in allocate_mtl_storage_buffer must kick in.
         for frame in 0..50 {
             let buffers: Vec<Allocation> = (0..3)
                 .map(|_| {
@@ -741,7 +661,6 @@ mod heap_tests {
             }
             ctx.defer_release(tv, payload);
 
-            // Only non-blocking flush (no wait) — the allocator must self-regulate.
             ctx.flush_deferred_deletions();
         }
     }
@@ -772,22 +691,17 @@ mod heap_tests {
         }
     }
 
-    // ===========================================================================
-    // Overflow heap cap enforcement (raw allocator behavior without self-regulation)
-    // ===========================================================================
-
     #[cfg(all(target_os = "macos", feature = "metal"))]
     #[test]
     fn overflow_count_never_exceeds_16() {
         let device = make_device();
 
-        // Hold all buffers alive (no deferred release) — pure pressure test.
         let alloc_size = 8 * 1024 * 1024u64;
         let mut buffers = Vec::new();
         for _ in 0..200 {
             match device.alloc_buffer(alloc_size, BufferKind::Scattered, None, BufferFlags::empty()) {
                 Ok(buf) => buffers.push(buf),
-                Err(_) => break, // Expected: heap exhaustion
+                Err(_) => break,
             }
         }
 
@@ -798,10 +712,6 @@ mod heap_tests {
             stats.overflow_count
         );
     }
-
-    // ===========================================================================
-    // Mixed buffer and texture pressure
-    // ===========================================================================
 
     #[cfg(feature = "graphics")]
     #[test]
@@ -841,16 +751,11 @@ mod heap_tests {
         }
     }
 
-    // ===========================================================================
-    // Allocation resize under heap pressure (abstract-gpu-vram: growable buffers)
-    // ===========================================================================
-
     #[test]
     fn buffer_resize_works_under_heap_pressure() {
         let device = make_device();
         let ctx = submission_context(&device);
 
-        // Allocate a buffer, submit work so it has a timeline.
         let mut buf = device
             .alloc_buffer(1024, BufferKind::Scattered, None, BufferFlags::empty())
             .unwrap();
@@ -858,7 +763,6 @@ mod heap_tests {
         let tv = scheme_submit_pipelined(&ctx);
         ctx.wait_until(tv).unwrap();
 
-        // Resize multiple times (triggers realloc + blit-copy on Metal).
         for size in [4096u64, 16384, 65536, 262144] {
             buf.resize_to(size).unwrap_or_else(|e| {
                 panic!("resize_to({size}) failed: {e}");
@@ -878,16 +782,13 @@ mod heap_tests {
                 .unwrap(),
         );
 
-        // Grow the buffer (triggers blit-copy internally).
         let new_size = 1024;
         Arc::get_mut(&mut arc).unwrap().resize_to(new_size).unwrap();
         assert_eq!(arc.size(), new_size);
 
-        // Submit a fence to ensure the internal blit-copy has completed.
         let tv = scheme_submit_pipelined(&ctx);
         ctx.wait_until(tv).unwrap();
 
-        // Withdraw — first 256 bytes should be preserved.
         let parcel = Parcel::from_whole_buffer(Arc::clone(&arc), Arc::downgrade(&device.inner));
         let mut scheme = Scheme::new(&ctx);
         let mut sub = scheme.submit().expect("submit");
@@ -895,10 +796,6 @@ mod heap_tests {
         let result: &[u32] = bytemuck::cast_slice(&readback[..256]);
         assert_eq!(&result[..64], &initial_data[..]);
     }
-
-    // ===========================================================================
-    // Deferred release + rapid reuse pattern (owned-shared lifecycle)
-    // ===========================================================================
 
     #[test]
     fn deferred_buffers_returned_to_caller_after_flush() {
@@ -908,7 +805,6 @@ mod heap_tests {
         let ctx = submission_context(&device);
         let pending: Arc<Mutex<Vec<Allocation>>> = Arc::new(Mutex::new(Vec::new()));
 
-        // Simulate a deferred-owned-allocations token pattern.
         struct Token {
             pending: Arc<Mutex<Vec<Allocation>>>,
             buffers: Vec<Allocation>,
@@ -920,7 +816,6 @@ mod heap_tests {
             }
         }
 
-        // Frame 1: allocate buffers, submit, defer.
         let bufs: Vec<Allocation> = (0..3)
             .map(|_| {
                 device
@@ -937,10 +832,8 @@ mod heap_tests {
         };
         ctx.defer_until(tv, token);
 
-        // Before GPU completes: pending should be empty.
         assert_eq!(pending.lock().unwrap().len(), 0);
 
-        // Wait and flush: token drops, buffers move to pending.
         ctx.wait_until(tv).unwrap();
         ctx.flush_deferred_deletions();
 
@@ -948,15 +841,10 @@ mod heap_tests {
         assert_eq!(returned, 3, "all 3 buffers should be returned to pending after flush");
     }
 
-    // ===========================================================================
-    // Edge cases
-    // ===========================================================================
-
     #[test]
     fn zero_byte_flush_is_no_op() {
         let device = make_device();
         let ctx = submission_context(&device);
-        // Calling flush with no deferred work should not panic or error.
         ctx.flush_deferred_deletions();
         assert!(!ctx.has_deferred_payloads());
     }
@@ -973,7 +861,6 @@ mod heap_tests {
 
         ctx.wait_until(tv).unwrap();
         ctx.flush_deferred_deletions();
-        // Second flush should be safe and not crash.
         ctx.flush_deferred_deletions();
         assert!(!ctx.has_deferred_payloads());
     }
@@ -982,10 +869,7 @@ mod heap_tests {
     fn wait_until_timeout_returns_error_on_far_future() {
         let device = make_device();
         let ctx = submission_context(&device);
-        // Waiting for a timeline value nobody submitted should timeout.
         let result = ctx.wait_until_timeout(u64::MAX / 2, 10);
-        // Should either succeed (if GPU is actually idle at that value) or timeout.
-        // On a fresh device with no work, timeline is 0 so this should timeout.
         assert!(result.is_err(), "waiting for far-future timeline should timeout");
     }
 }

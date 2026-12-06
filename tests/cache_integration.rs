@@ -44,8 +44,6 @@ fn vk_pipeline_cache_file_written_on_drop() {
     let shader = ShaderModule::from_slang(&device, CACHE_TEST_COMPUTE).expect("compile CACHE_TEST_COMPUTE");
     let _pipeline = ComputePipeline::new(&device, &shader).expect("compute pipeline");
 
-    // Drop pipeline and shader first so their Arc<DeviceInner> refs are released,
-    // allowing `drop(device)` to actually trigger DeviceInner::drop → backend destroy.
     drop(_pipeline);
     drop(shader);
     drop(device);

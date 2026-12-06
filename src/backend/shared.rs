@@ -26,10 +26,6 @@ use super::DeviceHandle;
 ))]
 use super::ShaderHandle;
 
-// ──────────────────────────────────────────────────────────────────────────────
-// Push-constant layout
-// ──────────────────────────────────────────────────────────────────────────────
-
 /// Resources one dispatch may bind. Independent of the push-layout size: the
 /// frame table holds the indices, not push constants.
 pub const MAX_DISPATCH_RESOURCES: usize = 24;
@@ -64,8 +60,6 @@ pub struct PushLayout {
 
 const _: () = assert!(std::mem::size_of::<PushLayout>() == TOTAL_PUSH_BYTES);
 
-// Safety: PushLayout is a plain-old-data type with a statically-verified size
-// and no padding bytes (verified by the size assertion above plus repr(C)).
 unsafe impl bytemuck::Pod for PushLayout {}
 unsafe impl bytemuck::Zeroable for PushLayout {}
 
@@ -80,10 +74,6 @@ impl PushLayout {
         bytemuck::bytes_of(self)
     }
 }
-
-// ──────────────────────────────────────────────────────────────────────────────
-// Push-layout fill helpers
-// ──────────────────────────────────────────────────────────────────────────────
 
 /// First `PushLayout._reserved` word carrying a launch word (`_rs3` in generated wrappers).
 pub const LAUNCH_WORD_BASE: usize = 3;
@@ -173,10 +163,6 @@ pub fn patch_dispatch_batch_frame_table_slots(arg_data: &mut [u8], count: usize,
     }
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// Slot allocator
-// ──────────────────────────────────────────────────────────────────────────────
-
 /// A simple free-list slot allocator.
 ///
 /// Allocates monotonically-increasing `u32` indices, recycling freed slots
@@ -255,10 +241,6 @@ impl SlotAllocator {
         }
     }
 }
-
-// ──────────────────────────────────────────────────────────────────────────────
-// Deferred queue
-// ──────────────────────────────────────────────────────────────────────────────
 
 /// A keyed queue of deferred values, drained once the key threshold is met.
 ///
@@ -360,10 +342,6 @@ impl<K, V> DeferredQueue<K, V> {
     }
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// Staging belt core
-// ──────────────────────────────────────────────────────────────────────────────
-
 /// Byte alignment applied to every write offset in a staging belt chunk.
 pub const STAGING_COPY_ALIGN: u64 = 256;
 /// Default staging chunk size used by both Vulkan and DX12 belts.
@@ -428,7 +406,6 @@ impl<C: BeltChunk> StagingBeltCore<C> {
         }
         let len = data.len() as u64;
 
-        // Try to fit into the last active chunk.
         if let Some(ch) = self.active.last_mut() {
             let start = align_up(ch.offset(), STAGING_COPY_ALIGN);
             if start + len <= ch.capacity() {
@@ -442,9 +419,6 @@ impl<C: BeltChunk> StagingBeltCore<C> {
 
         let alloc_size = self.chunk_size.max(align_up(len, STAGING_COPY_ALIGN));
 
-        // Linear scan from the back (most-recently-freed first) to avoid the
-        // push-then-immediately-pop loop when every free chunk is smaller than
-        // `len`.
         let mut chunk = if let Some(pos) = self.free.iter().rposition(|c| c.capacity() >= len) {
             let mut c = self.free.swap_remove(pos);
             c.reset();
@@ -599,14 +573,12 @@ mod tests {
         assert_eq!(core.in_flight[0].0, 42, "token preserved");
         assert_eq!(core.in_flight[0].1.len(), 1, "one chunk in batch");
 
-        // A second write must NOT touch the in-flight chunk.
         let payload_b = b"world";
         let (idx_b, _start_b) = core.write(payload_b, |sz| Ok(MockChunk::new(sz))).unwrap();
         assert_eq!(core.active.len(), 1, "new active chunk opened");
         assert_eq!(core.in_flight.len(), 1, "in-flight batch is untouched");
         assert_eq!(idx_b, 0, "second write is in a fresh active chunk at index 0");
 
-        // The in-flight chunk still holds payload_a unmodified.
         let inflight_chunk = &core.in_flight[0].1[0];
         assert_eq!(
             &inflight_chunk.backing[start_a as usize..start_a as usize + payload_a.len()],
@@ -624,7 +596,6 @@ mod tests {
         core.finish(1);
         assert_eq!(core.in_flight.len(), 1);
 
-        // Simulate reclaim: token 1 has completed.
         let (token, mut chunks) = core.in_flight.remove(0);
         assert_eq!(token, 1);
         for ch in &mut chunks {
@@ -633,7 +604,6 @@ mod tests {
         core.free.extend(chunks);
         assert_eq!(core.free.len(), 1, "chunk available for reuse");
 
-        // The allocation closure must NOT be called — the free chunk is reused.
         let alloc_called = std::cell::Cell::new(false);
         core.write(b"second", |sz| {
             alloc_called.set(true);
@@ -647,10 +617,6 @@ mod tests {
     }
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// Clear-size resolution
-// ──────────────────────────────────────────────────────────────────────────────
-
 /// Resolve the effective byte count for a `clear_buffer` call.
 ///
 /// A `size` of `0` is the sentinel for "clear to end of buffer"; in that case
@@ -663,10 +629,6 @@ pub fn resolve_clear_size(buffer_size: u64, offset: u64, size: u64) -> u64 {
         size
     }
 }
-
-// ──────────────────────────────────────────────────────────────────────────────
-// Shader / pipeline creation descriptors (shared across backends)
-// ──────────────────────────────────────────────────────────────────────────────
 
 /// Deferred shader creation parameters shared by every GPU backend.
 #[derive(Debug)]

@@ -155,14 +155,6 @@ fn inflight_backing_forces_extra_alloc_then_reuses() {
     );
     scheme_b.submit().unwrap();
 
-    // Retire A's original backing so a later write can reuse the pool.
-    // Mock progress already exceeds 0; clearing the forced ready_after by
-    // parking at 0 via a drop-path is not needed — wait until B settles and
-    // A writes again after we drop the forced inflight by submitting A once
-    // A can take B's retired backing or its own once progress catches it.
-    // Force both parked backings ready by using a huge progress skip: mark
-    // neither inflight (B already submitted; A still marked). Re-park A at 0
-    // by writing A after we clear inflight via a second mark at tv=0.
     scheme_a.test_mark_deposit_inflight(&deposit_a, 0);
     deposit_a.write(0, &[3u8; 32]).unwrap();
     scheme_a.submit().unwrap();
@@ -290,7 +282,6 @@ fn claim_paths_write_drop_and_repeat() {
     );
     scheme.submit().unwrap();
 
-    // Unsubmitted drop returns the pending backing immediately.
     let mut pending = Scheme::new(&ctx);
     let d2 = MemoryExchange::new(&ctx)
         .bind_deposit(&mut pending, DepositTarget::buffer(dst.whole(), 16))

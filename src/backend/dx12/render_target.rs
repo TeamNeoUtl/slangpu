@@ -30,7 +30,6 @@ pub(super) fn create_with_depth(
 ) -> Result<RenderTargetHandle> {
     let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Create color render target texture
     let heap_properties = D3D12_HEAP_PROPERTIES {
         Type: D3D12_HEAP_TYPE_DEFAULT,
         CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
@@ -73,8 +72,6 @@ pub(super) fn create_with_depth(
     .context("Failed to create render target texture")?;
     let texture = texture.context("CreateCommittedResource returned null")?;
 
-    // Create RTV
-    // Must match `device.rs` RTV heap `NumDescriptors`.
     const RTV_HEAP_CAPACITY: u32 = 256;
     let rtv_offset = if let Some(off) = state.free_rtv_offsets.pop() {
         off
@@ -99,7 +96,6 @@ pub(super) fn create_with_depth(
         logical_device.device.CreateRenderTargetView(&texture, None, rtv_handle);
     }
 
-    // Create depth buffer if requested
     let (depth_texture, dsv_offset) = if let Some(df) = depth_format {
         let depth_desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -157,7 +153,6 @@ pub(super) fn create_with_depth(
         (None, None)
     };
 
-    // Create command list for this render target
     let command_list: ID3D12GraphicsCommandList = unsafe {
         logical_device.device.CreateCommandList(
             0,
@@ -169,7 +164,6 @@ pub(super) fn create_with_depth(
     .context("Failed to create command list")?;
     let command_list: ID3D12GraphicsCommandList7 = command_list.cast().context("ID3D12GraphicsCommandList7")?;
 
-    // Close the command list initially
     unsafe { command_list.Close() }.ok();
 
     let handle = state.render_targets.write().unwrap().alloc_handle();
@@ -208,7 +202,6 @@ pub(super) fn destroy(state: &mut Dx12State, target: RenderTargetHandle) {
     if let Some(dsv) = rt.dsv_offset {
         state.free_dsv_offsets.push(dsv);
     }
-    // `rt` drop releases ID3D12Resource / command list COM refs.
 }
 
 /// Records COMMON -> RENDER_TARGET barriers, clear, viewport/scissor, descriptor heap
@@ -258,7 +251,6 @@ pub(super) fn record_render_pass_to_list_with_record(
         })
         .unwrap_or(1.0);
 
-    // COMMON -> render target layout for color + optional depth.
     let color_tex = barriers::texture_barrier_full(
         &render_target.texture,
         D3D12_BARRIER_SYNC_NONE,
@@ -375,7 +367,6 @@ pub(super) fn record_render_pass_to_list_with_record(
 
     render_commands::record(cmd_list, &lowered, device_handle, record)?;
 
-    // RENDER_TARGET -> COPY_SOURCE for potential readback
     let to_copy = barriers::texture_barrier_full(
         &render_target.texture,
         D3D12_BARRIER_SYNC_RENDER_TARGET,
@@ -427,12 +418,6 @@ pub(super) fn render(
 ) -> Result<()> {
     let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Reset the single shared command allocator. This is safe only because we do
-    // a blocking CPU wait at the end of every render_to_target call (see below);
-    // that guarantees no GPU work recorded with this allocator is still in-flight.
-    // The compute/submit_graph paths avoid this stall by using a pool of allocators
-    // (ComputeAllocatorSlot) where each slot is reset only after its fence retires.
-    // Upgrading render_to_target to a pool would eliminate the wait but is not yet done.
     unsafe { logical_device.command_allocator.Reset() }.context("Failed to reset command allocator")?;
 
     let cmd = {
@@ -467,10 +452,7 @@ pub(super) fn render(
 
     let cmd_list: ID3D12CommandList = cmd_gfx.cast().context("Failed to cast command list")?;
     let fence_value = execute_command_lists_and_signal_device(logical_device, &[Some(cmd_list)])?;
-    // Record before wait: if wait fails, the row must still track in-flight GPU use.
     row_guard.commit(fence_value);
-    // Blocking wait — required so the shared command_allocator can be safely
-    // Reset() before the next render_to_target call (see comment above Reset()).
     wait_for_fence(&logical_device.fence, fence_value)?;
 
     Ok(())

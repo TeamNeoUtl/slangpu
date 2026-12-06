@@ -273,7 +273,6 @@ fn expr(e: &Expr) -> TokenStream {
         Expr::LitU32(v) => quote! { ::goldy::kernel::ir::Expr::LitU32(#v) },
         Expr::LitI32(v) => quote! { ::goldy::kernel::ir::Expr::LitI32(#v) },
         Expr::LitF32(v) => {
-            // Bit pattern: exact, and valid for literals that parsed to infinity.
             let bits = v.to_bits();
             quote! { ::goldy::kernel::ir::Expr::LitF32(::core::primitive::f32::from_bits(#bits)) }
         }

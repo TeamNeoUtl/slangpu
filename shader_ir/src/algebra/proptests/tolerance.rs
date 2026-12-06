@@ -24,7 +24,6 @@ struct ReductionSpec {
 }
 
 fn reduction() -> impl Strategy<Value = ReductionSpec> {
-    // Mostly long sums of data in several lanes, which is where orders differ.
     let long_input = (input(), LONG..=u8::MAX).prop_map(|(mut input, e)| {
         input.shape.truncate(1);
         input.shape.resize(1, e);
@@ -141,7 +140,6 @@ fn reductions(spec: &ReductionSpec) -> Reductions {
                 extent,
             )
         }
-        // With every index variable in scope the builder emits the body alone.
         body => (def.domain.clone(), value.shape.clone(), body, 1),
     };
     let parcel = ParcelId(built.parcels.len() as u32);
@@ -259,7 +257,6 @@ fn reordered_reductions_stay_within_rounding_bound() {
             for (e, (seq, lanes, terms)) in evaluate(&r, &data)?.into_iter().enumerate() {
                 let what = || format!("element {e}: {seq:?} and {lanes:?} for {terms:?}\n{}", r.built.region);
                 if spec.op != ReduceOp::Sum {
-                    // Max and min ignore NaN terms; only the sign of a zero may differ.
                     prop_assert!(seq == lanes || (seq.is_nan() && lanes.is_nan()), "{}", what());
                     continue;
                 }
@@ -278,7 +275,6 @@ fn reordered_reductions_stay_within_rounding_bound() {
                     }
                     continue;
                 }
-                // Each order is within `γ_{n-1}·Σ|t|` of the exact sum.
                 let bound = 2.0 * gamma(terms.len().saturating_sub(1)) * finite * (1.0 + 1e-9);
                 let diff = (f64::from(seq) - f64::from(lanes)).abs();
                 prop_assert!(diff <= bound, "difference {} over bound {}: {}", diff, bound, what());

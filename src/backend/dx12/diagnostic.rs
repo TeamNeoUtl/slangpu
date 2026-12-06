@@ -20,9 +20,7 @@ pub(crate) fn log_warp_module_path_once() {
             }
         }
         #[cfg(not(windows))]
-        {
-            // Non-Windows targets do not use WARP.
-        }
+        {}
     });
 }
 
@@ -30,7 +28,6 @@ pub(crate) fn log_warp_module_path_once() {
 #[cfg(windows)]
 pub(crate) fn prepare_dred_env() {
     if std::env::var("D3D12_ENABLE_DRED").is_err() {
-        // SAFETY: `DEBUG_LAYER_INIT` runs once before any D3D12 device creation.
         unsafe { std::env::set_var("D3D12_ENABLE_DRED", "1") };
     }
 }

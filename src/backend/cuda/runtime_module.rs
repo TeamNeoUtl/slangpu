@@ -53,7 +53,7 @@ extern "C" __global__ void goldy_apply_dispatch_shape(
 pub(super) const APPLY_DISPATCH_SHAPE_FN: &str = "goldy_apply_dispatch_shape";
 
 /// Oversized-grid diagnostic written by the updater (distinct from CUDA error codes).
-#[allow(dead_code)] // mirrored in device source; kept for host-side status decoding
+#[allow(dead_code)]
 pub(super) const STATUS_OVERSIZED_GRID: i32 = -1;
 
 /// Loaded updater module + entry point, pinned for the device lifetime.
@@ -138,10 +138,7 @@ fn nvrtc_arch(compute_capability: (i32, i32)) -> &'static str {
         (9, 0) => "sm_90",
         (10, 0) => "sm_100",
         (12, 0) => "sm_120",
-        _ => {
-            // Leak a formatted arch string once per unseen CC (device init is rare).
-            Box::leak(format!("sm_{major}{minor}").into_boxed_str())
-        }
+        _ => Box::leak(format!("sm_{major}{minor}").into_boxed_str()),
     }
 }
 

@@ -44,7 +44,7 @@ GoldyTextureFlags copy_readback_flags() {
     return flags;
 }
 
-} // namespace
+}
 
 int main() {
     try {

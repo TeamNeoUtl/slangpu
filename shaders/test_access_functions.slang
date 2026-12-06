@@ -1,6 +1,3 @@
-// Test shader for unified access pattern functions
-//
-// Run: cargo test --package goldy test_access_functions -- --nocapture
 
 import goldy_exp;
 
@@ -19,7 +16,6 @@ float4 fs_main(TimeUniforms uniforms, FullscreenVarying input) : SV_Target {
     
     float2 uv = scale_uv(input.uv, 4.0);
     
-    // Classic plasma formula
     float v = sin(uv.x + t);
     v += sin(uv.y + t);
     v += sin(uv.x + uv.y + t);

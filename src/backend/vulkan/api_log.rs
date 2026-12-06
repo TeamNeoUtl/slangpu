@@ -30,7 +30,6 @@ pub(super) fn configure_and_layer(entry: &Entry) -> Option<*const c_char> {
         return None;
     }
 
-    // SAFETY: called once before the first `vkCreateInstance` in this process.
     unsafe {
         std::env::set_var("VK_LUNARG_API_DUMP_FILE", "true");
         std::env::set_var("VK_API_DUMP_FILE", "true");

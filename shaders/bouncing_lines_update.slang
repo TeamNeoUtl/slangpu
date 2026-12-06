@@ -1,5 +1,3 @@
-// Bouncing lines compute shader
-// Updates line endpoint positions with wall bouncing physics
 
 import goldy_exp;
 
@@ -15,11 +13,9 @@ void cs_main(Scattered<Line> LINES, ThreadId id) {
     
     Line line = LINES[idx];
     
-    // Update positions
     line.p1 += line.v1;
     line.p2 += line.v2;
     
-    // Bounce endpoint 1 off walls
     if (line.p1.x < -1.0 || line.p1.x > 1.0) {
         line.v1.x = -line.v1.x;
         line.p1.x = clamp(line.p1.x, -1.0, 1.0);
@@ -29,7 +25,6 @@ void cs_main(Scattered<Line> LINES, ThreadId id) {
         line.p1.y = clamp(line.p1.y, -1.0, 1.0);
     }
     
-    // Bounce endpoint 2 off walls
     if (line.p2.x < -1.0 || line.p2.x > 1.0) {
         line.v2.x = -line.v2.x;
         line.p2.x = clamp(line.p2.x, -1.0, 1.0);

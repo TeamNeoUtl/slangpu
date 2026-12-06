@@ -68,7 +68,6 @@ impl MetalCaptureConfig {
             }
             let lower = part.to_ascii_lowercase();
             if matches!(lower.as_str(), "1" | "true" | "yes") {
-                // Developer Tools destination (no file).
                 output = None;
                 saw_destination = true;
                 continue;
@@ -78,7 +77,6 @@ impl MetalCaptureConfig {
         }
 
         if !saw_destination {
-            // Only skip=/frames= tokens: still enable Developer Tools capture.
             output = None;
         }
 
@@ -163,7 +161,6 @@ pub fn begin_submit(command_queue: &mtl::CommandQueueRef) -> bool {
                     let _ = std::fs::create_dir_all(parent);
                 }
             }
-            // Metal refuses to overwrite an existing .gputrace.
             if path.exists() {
                 let _ = std::fs::remove_dir_all(path);
                 let _ = std::fs::remove_file(path);

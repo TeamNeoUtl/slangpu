@@ -153,8 +153,6 @@ pub(super) fn create(
         let mut table = state.accels.write().unwrap();
         table.alloc_handle()
     };
-    // BLAS must not be written into ACCELERATION_STRUCTURE_KHR descriptors (VUID-03579).
-    // Only TLAS (and generic) are valid for shader ray-query / trace bindings.
     let bindless_index = if ty == vk::AccelerationStructureTypeKHR::TOP_LEVEL {
         let index = ld.descriptors.lock().unwrap().resource_registry.register_accel(handle);
         write_accel_descriptor(&ld, as_handle, index);
@@ -411,8 +409,6 @@ fn record_build_inner(
         dest.max_primitives
     );
     let scratch_addr = buffer_device_address(&ld.device, dest.scratch);
-    // Host-visible instance buffers and vertex uploads must be visible to the
-    // AS-build stage (not just TRANSFER / COMPUTE).
     let pre = vk::MemoryBarrier2::default()
         .src_stage_mask(
             vk::PipelineStageFlags2::HOST
@@ -473,7 +469,6 @@ mod instance_bytes {
     use super::*;
     pub fn instance_to_bytes(i: &vk::AccelerationStructureInstanceKHR) -> [u8; 64] {
         const _: () = assert!(std::mem::size_of::<vk::AccelerationStructureInstanceKHR>() == 64);
-        // SAFETY: Vulkan instance desc is exactly 64 bytes.
         unsafe { std::mem::transmute_copy(i) }
     }
 }

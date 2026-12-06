@@ -1,4 +1,3 @@
-// Instancing compute shader - updates rotation and color for each quad instance
 
 import goldy_exp;
 

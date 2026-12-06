@@ -35,12 +35,9 @@ struct Tile {
 /// threads, if its domain is two-dimensional and it has a contraction the schedule
 /// applies to.
 pub(super) fn lower(graph: &Graph, sources: &[IndexSource], subgroup: u32) -> Option<Lowered> {
-    // Tile coordinates are not the contraction's index variables, so a source whose
-    // element depends on one of those variables stays on the lane or thread schedule.
     if sources.iter().any(|s| s.element.as_constant().is_none()) {
         return None;
     }
-    // Staged factors are f16; an encoded element may not fit one.
     if graph
         .region()
         .values()
@@ -160,7 +157,6 @@ fn emit(
     ];
     prepared.index_params(sources, &mut body)?;
     emit.masked = masked(sources, &vec![true; sources.len()]);
-    // The loop over this lane's elements of a tile.
     let elements_of = |e: &str, inner: Vec<Stmt>| -> Result<Vec<Stmt>, LowerError> {
         let mut inner = inner;
         inner.push(assign(e, bin(BinOp::Add, var(e), int(i64::from(subgroup))?)));
@@ -193,8 +189,6 @@ fn emit(
             let_int(&r, bin(BinOp::Div, var(&e), int(t)?)),
             let_int(&q, bin(BinOp::Rem, var(&e), int(t)?)),
         ];
-        // A[r, q] = row factor at (row0 + r, k0 + q); B[r, q] = column factor at
-        // (k0 + r, col0 + q).
         let operands = [
             (&a, &tile.row, row, m, "row0", &r, &q),
             (&b, &tile.column, column, n, "col0", &q, &r),
@@ -286,8 +280,6 @@ fn emit(
 
     let workgroup_bytes = tiles.len() as u32 * area * (2 + 2 + 4);
     decls.extend(body);
-    // Each tile step stages both factors, a subgroup's lanes taking turns over the
-    // tile, then multiplies; the epilogue reads the tiles.
     let decode = &|value| prepared.decode_ops(value);
     let (mut serial, mut loads, mut work) = (0, 0, 0);
     let mut macs = 0;

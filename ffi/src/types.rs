@@ -418,14 +418,12 @@ impl GoldyAdapterInfo {
             vendor: [0; 64],
         };
 
-        // Copy name
         let name_bytes = adapter.name().as_bytes();
         let name_len = name_bytes.len().min(255);
         for (i, &b) in name_bytes[..name_len].iter().enumerate() {
             info.name[i] = b as c_char;
         }
 
-        // Copy vendor
         let vendor_bytes = adapter.vendor().as_bytes();
         let vendor_len = vendor_bytes.len().min(63);
         for (i, &b) in vendor_bytes[..vendor_len].iter().enumerate() {

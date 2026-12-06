@@ -1,5 +1,3 @@
-// Rain/Snow particle compute shader
-// Updates particle positions with mode-dependent physics
 
 import goldy_exp;
 

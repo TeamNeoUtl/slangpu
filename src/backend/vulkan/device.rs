@@ -122,7 +122,7 @@ pub(super) fn adapter_capabilities(
     };
     if dev.supports_sparse_buffer {
         caps.buffer_resize_cost = crate::types::BufferResizeCost::PageBind;
-        caps.buffer_page_size = 64 * 1024; // 64 KiB — universal sparse granularity; asserted in device::create
+        caps.buffer_page_size = 64 * 1024;
         caps.buffer_decommit_supported = true;
     }
     caps.ray_query = dev.ray_query;
@@ -130,8 +130,6 @@ pub(super) fn adapter_capabilities(
     caps.mesh_shaders = dev.mesh_shaders;
     caps.amplification_shaders = dev.amplification_shaders;
     caps.subgroup_width = dev.subgroup_width;
-    // Hardware drivers fuse a multiply into an add unless SPIR-V marks the result
-    // `NoContraction`; a software rasterizer rounds each operation as written.
     caps.fp_contraction = match dev.properties.device_type {
         vk::PhysicalDeviceType::CPU => crate::FpContraction::Never,
         _ => crate::FpContraction::Unmarked,
@@ -169,15 +167,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
 
     let physical_device_handle = physical_device.handle;
 
-    // Find a graphics queue family.
-    //
-    // Compute dispatches can run on a dedicated compute family, but the device
-    // command pool, the device-owner timeline, and presentation are created on a
-    // graphics family. A compute-only ICD (no `VK_QUEUE_GRAPHICS_BIT`) still fails
-    // here. Dropping that requirement means selecting a compute family instead,
-    // forcing every submission onto the existing `on_graphics_queue = false`
-    // barrier path, and refusing present and render. See
-    // `docs/src/backends/overview.md`.
     let queue_families = unsafe {
         state
             .instance
@@ -278,7 +267,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         queue_family_index
     };
 
-    // Verify this physical device supports Vulkan 1.4
     let dev_api = physical_device.properties.api_version;
     let dev_major = vk::api_version_major(dev_api);
     let dev_minor = vk::api_version_minor(dev_api);
@@ -292,11 +280,7 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         );
     }
 
-    // Vulkan 1.2 features: descriptor indexing for the global bindless set.
-    // dynamicRendering and synchronization2 are mandatory in 1.3+ (guaranteed by 1.4).
-    // Descriptor indexing sub-features are still optional; we request them here.
     let mut vulkan_12_features = vk::PhysicalDeviceVulkan12Features::default()
-        // Runtime timeline semaphore (`VkSemaphoreType::TIMELINE`) for `gpu_progress` / deferred destroy.
         .timeline_semaphore(true)
         .descriptor_binding_partially_bound(true)
         .descriptor_binding_sampled_image_update_after_bind(true)
@@ -307,7 +291,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         .shader_storage_buffer_array_non_uniform_indexing(true)
         .shader_sampled_image_array_non_uniform_indexing(true)
         .shader_uniform_buffer_array_non_uniform_indexing(true)
-        // Enabled when the device has them. Half and 8-bit shaders fail later if not.
         .shader_float16(shader_float16)
         .shader_int8(shader_int8);
 
@@ -320,21 +303,16 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         vulkan_12_features = vulkan_12_features.buffer_device_address(true);
     }
 
-    // Vulkan 1.1 features: shaderDrawParameters is needed for SV_InstanceID
-    // (SPIR-V DrawParameters capability) in vertex shaders.
     let mut vulkan_11_features =
         vk::PhysicalDeviceVulkan11Features::default().shader_draw_parameters(shader_draw_parameters);
 
-    // Vulkan 1.3 features: mandatory in 1.4, but must still be enabled.
     let mut vulkan_13_features = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)
         .synchronization2(true);
 
-    // Pipeline robustness (core in Vulkan 1.4): enables per-pipeline OOB safety for bindless.
     let mut pipeline_robustness_features =
         vk::PhysicalDevicePipelineRobustnessFeaturesEXT::default().pipeline_robustness(true);
 
-    // Texture sampling in compute shaders requires Slang to emit SPV_KHR_compute_shader_derivatives.
     let mut compute_derivatives_features =
         vk::PhysicalDeviceComputeShaderDerivativesFeaturesNV::default().compute_derivative_group_quads(true);
 
@@ -348,9 +326,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         .mesh_shader(true)
         .task_shader(enable_amp);
 
-    // Mali-G715 (and many mobile GPUs) lack vertex-stage image/buffer stores.
-    // Requesting an unavailable VkPhysicalDeviceFeatures bit fails vkCreateDevice
-    // with VK_ERROR_FEATURE_NOT_PRESENT.
     let vertex_pipeline_stores = if pdev_features.vertex_pipeline_stores_and_atomics == vk::FALSE {
         tracing::warn!("vertexPipelineStoresAndAtomics not available; vertex-stage image/buffer stores disabled");
         vk::FALSE
@@ -393,9 +368,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         features2 = features2.push_next(&mut mesh_shader_features);
     }
 
-    // Per-context compute queue pool (see types::MAX_CONTEXT_COMPUTE_QUEUES).
-    // When the graphics family has only one queue and there is no dedicated compute
-    // family, contexts alias that graphics/present queue (logical slots, shared lock).
     let dedicated_compute_family = queue_families.iter().enumerate().find_map(|(idx, props)| {
         let has_compute = props.queue_flags.contains(vk::QueueFlags::COMPUTE);
         let has_graphics = props.queue_flags.contains(vk::QueueFlags::GRAPHICS);
@@ -409,7 +381,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
             (cf, n, 1u32, false)
         } else {
             let available = queue_families[queue_family_index as usize].queue_count;
-            // Reserve queue index 0 for graphics/present; remaining indices are the compute pool.
             let spare = available.saturating_sub(1);
             if spare == 0 {
                 (queue_family_index, types::MAX_CONTEXT_COMPUTE_QUEUES, 1u32, true)
@@ -419,7 +390,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
             }
         };
 
-    // Create logical device with swapchain extension
     let mut queue_priority_storage: Vec<Vec<f32>> = Vec::new();
     let mut queue_family_counts: Vec<(u32, usize)> = Vec::new();
     if compute_queues_alias_graphics {
@@ -450,9 +420,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
                 .queue_priorities(&queue_priority_storage[idx])
         })
         .collect();
-    // Extensions: swapchain for presentation when the device has it, plus
-    // 1.4-promoted extensions whose KHR variants must still be requested, plus
-    // optional compute-derivatives support.
     let mut device_extensions = Vec::new();
     if available_device_exts.contains("VK_KHR_swapchain") {
         device_extensions.push(khr::swapchain::NAME.as_ptr());
@@ -486,8 +453,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         .enabled_extension_names(&device_extensions)
         .push_next(&mut features2);
 
-    // NVIDIA ICDs on shared CI GPUs sometimes return VK_ERROR_INITIALIZATION_FAILED
-    // for a second vkCreateDevice shortly after the previous process tore down.
     let device = {
         const ATTEMPTS: u32 = 6;
         let mut last_err: Option<vk::Result> = None;
@@ -525,7 +490,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
 
     let mut compute_queues = Vec::with_capacity(compute_pool_size as usize);
     if compute_queues_alias_graphics {
-        // Logical context slots on the sole graphics/present queue.
         for _ in 0..compute_pool_size {
             compute_queues.push(queue);
         }
@@ -562,11 +526,8 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         );
     }
 
-    // Load Vulkan 1.4 core APIs via KHR extension loaders (ash 0.38 predates 1.4 headers).
-    // On a 1.4 device these functions are core — the KHR entry points are aliases.
     let map_memory2_loader = ash::khr::map_memory2::Device::new(&state.instance, &device);
 
-    // Create command pool
     let pool_info = vk::CommandPoolCreateInfo::default()
         .queue_family_index(queue_family_index)
         .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
@@ -574,10 +535,7 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
     let command_pool =
         unsafe { device.create_command_pool(&pool_info, None) }.context("Failed to create command pool")?;
 
-    // Create descriptor infrastructure for resource binding
     let (bindless_descriptor_pool, bindless_descriptor_set_layout, bindless_descriptor_set, bindless_pipeline_layout) = {
-        // Create descriptor set layout with update-after-bind flag
-        // Bindings organized by ACCESS PATTERN (see types.rs::bindless_bindings)
         let mut binding_flags = vec![
             vk::DescriptorBindingFlags::PARTIALLY_BOUND | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND,
             vk::DescriptorBindingFlags::PARTIALLY_BOUND | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND,
@@ -638,7 +596,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         let descriptor_set_layout = unsafe { device.create_descriptor_set_layout(&layout_info, None) }
             .context("Failed to create bindless descriptor set layout")?;
 
-        // Create descriptor pool with update-after-bind flag
         let mut pool_sizes = vec![
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_BUFFER,
@@ -676,7 +633,6 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
         let descriptor_pool = unsafe { device.create_descriptor_pool(&pool_info, None) }
             .context("Failed to create bindless descriptor pool")?;
 
-        // Allocate the global descriptor set
         let set_layouts = [descriptor_set_layout];
         let alloc_info = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(descriptor_pool)
@@ -687,10 +643,8 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
 
         let descriptor_set = descriptor_sets[0];
 
-        // Create a pipeline layout that includes the bindless set and resource slots
         let layouts = [descriptor_set_layout];
 
-        // Vulkan push constant range for the packed PushLayout.
         let slot_range = vk::PushConstantRange {
             stage_flags: vk::ShaderStageFlags::ALL,
             offset: 0,
@@ -912,10 +866,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
         }
 
         unsafe {
-            // When the device is lost, individual Vulkan destroy calls are unsafe
-            // (driver bookkeeping is already corrupt). Per spec, vkDestroyDevice is
-            // always valid and implicitly reclaims all child objects, so skip
-            // individual cleanup and jump straight to it.
             if matches!(wait_result, Err(vk::Result::ERROR_DEVICE_LOST)) {
                 let pending = logical_device.deletion_queue.lock().unwrap().pending_len();
                 tracing::warn!(
@@ -923,7 +873,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                     pending_deferred = pending,
                     "lost Vulkan device — skipping per-object destroy, calling vkDestroyDevice only (driver may be in an invalid state)"
                 );
-                // Drop map entries without calling Vulkan (handles become invalid).
                 state
                     .buffers
                     .write()
@@ -971,9 +920,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                     .lock()
                     .unwrap()
                     .retain(|_, (dh, _, _)| *dh != device_handle);
-                // Per-context staging belt and texture pool: device is being lost so just
-                // drop entries without Vulkan destroy calls (handles are invalid after
-                // device loss). Drop the entire context entries for this device.
                 state
                     .contexts
                     .write()
@@ -983,14 +929,12 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 return;
             }
 
-            // Flush any pending deferred deletions via the new &self helper.
             logical_device.flush_deletion_queue();
 
             if let Some(owner) = device_owner {
                 super::context::destroy_device_owner(state, &logical_device, owner);
             }
 
-            // Destroy per-context staging belt and texture pool for this device.
             let ctx_keys: Vec<_> = state
                 .contexts
                 .read()
@@ -1007,7 +951,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 }
             }
 
-            // Destroy buffers owned by this device
             let buffer_handles: Vec<_> = state
                 .buffers
                 .read()
@@ -1033,7 +976,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 }
             }
 
-            // Destroy shaders owned by this device
             let shader_handles: Vec<_> = state
                 .shaders
                 .read()
@@ -1057,7 +999,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 }
             }
 
-            // Destroy graphics pipelines owned by this device
             let pipeline_handles: Vec<_> = state
                 .pipelines
                 .read()
@@ -1072,14 +1013,12 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                     if pipeline.pipeline != vk::Pipeline::null() {
                         logical_device.device.destroy_pipeline(pipeline.pipeline, None);
                     }
-                    // Only destroy layout if we own it (not the global bindless layout)
                     if pipeline.owns_layout && pipeline.layout != vk::PipelineLayout::null() {
                         logical_device.device.destroy_pipeline_layout(pipeline.layout, None);
                     }
                 }
             }
 
-            // Destroy compute pipelines owned by this device
             let compute_pipeline_handles: Vec<_> = state
                 .compute_pipelines
                 .read()
@@ -1094,14 +1033,12 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                     if pipeline.pipeline != vk::Pipeline::null() {
                         logical_device.device.destroy_pipeline(pipeline.pipeline, None);
                     }
-                    // Only destroy layout if we own it (not the global bindless layout)
                     if pipeline.owns_layout && pipeline.layout != vk::PipelineLayout::null() {
                         logical_device.device.destroy_pipeline_layout(pipeline.layout, None);
                     }
                 }
             }
 
-            // Serialize pipeline cache after all pipelines referencing it are destroyed.
             let pipeline_cache_disk_path = dirs::cache_dir().map(|d| {
                 d.join("goldy")
                     .join(format!("pipeline_cache_{}.bin", logical_device.adapter_id))
@@ -1128,7 +1065,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                     .destroy_pipeline_cache(logical_device.pipeline_cache, None);
             }
 
-            // Destroy render targets owned by this device
             let target_handles: Vec<_> = state
                 .render_targets
                 .read()
@@ -1143,7 +1079,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                     logical_device.device.destroy_image_view(target.image_view, None);
                     logical_device.device.destroy_image(target.image, None);
                     logical_device.device.free_memory(target.image_memory, None);
-                    // Clean up depth buffer if present
                     if let Some(depth_view) = target.depth_view {
                         logical_device.device.destroy_image_view(depth_view, None);
                     }
@@ -1156,10 +1091,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 }
             }
 
-            // Destroy surfaces owned by this device before the generic texture loop.
-            // A secondary `Runtime` clone (e.g. GoldyRenderer's tracked allocator device)
-            // may drop before `Surface`, so this path must use the full `surface::destroy`
-            // implementation (work_done semaphores, scratch-slot memory, command buffers).
             let surface_handles: Vec<_> = state
                 .surfaces
                 .iter()
@@ -1179,7 +1110,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 );
             }
 
-            // Destroy textures owned by this device
             let texture_handles: Vec<_> = state
                 .textures
                 .read()
@@ -1203,7 +1133,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 }
             }
 
-            // Destroy leftover acceleration structures (user Drop may already have queued them).
             let accel_handles: Vec<_> = state
                 .accels
                 .read()
@@ -1225,7 +1154,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 }
             }
 
-            // Destroy samplers owned by this device
             let sampler_handles: Vec<_> = state
                 .samplers
                 .read()
@@ -1241,8 +1169,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 }
             }
 
-            // Tests (and async dispatch patterns) may leave signaled-but-uncollected
-            // fences in the pool; they must be destroyed before vkDestroyDevice.
             let fence_tokens: Vec<u64> = state
                 .compute_fence_pool
                 .lock()
@@ -1259,8 +1185,6 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                     }
                     logical_device.device.destroy_fence(fence, None);
                 }
-                // Texture staging for fence pool tokens is now handled via the
-                // TextureStagingPool; it will be destroyed below.
             }
 
             if let Some(pipeline_layout) = logical_device.bindless_pipeline_layout {
@@ -1273,15 +1197,11 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
                 logical_device.device.destroy_descriptor_set_layout(layout, None);
             }
 
-            // Drop recycled CBs before destroying the pool that owns them.
             logical_device.free_device_cmd_buffers.lock().unwrap().clear();
             logical_device
                 .device
                 .destroy_command_pool(logical_device.command_pool, None);
 
-            // Free all VkDeviceMemory chunks held by the sparse page pool.
-            // All sparse buffers have already been unbound and destroyed above,
-            // so the memories are no longer bound to any VkBuffer sparse region.
             if let Some(pool) = logical_device.sparse_page_pool.lock().unwrap().take() {
                 pool.destroy(&logical_device.device);
             }

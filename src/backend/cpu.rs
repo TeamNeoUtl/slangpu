@@ -494,7 +494,6 @@ impl CpuBackend {
         };
         let layout = kernel.layout();
         let mut views = Vec::new();
-        // Host-callable kernels read tensor offsets from the metadata parcel; launch words only pad the scalars.
         let (mut user, launch) = crate::backend::shared::split_bind_words(user);
         if layout.is_empty() {
             for &index in indices {
@@ -803,7 +802,6 @@ impl GpuBackend for CpuBackend {
     fn adapter_capabilities(&self, _adapter_id: u32) -> crate::runtime::RuntimeCapabilities {
         crate::runtime::RuntimeCapabilities {
             host_sidecar_on_submit_worker: true,
-            // Kernels build as C++ with Clang's default `-ffp-contract=on`.
             fp_contraction: crate::FpContraction::Expression,
             ..crate::runtime::RuntimeCapabilities::default()
         }

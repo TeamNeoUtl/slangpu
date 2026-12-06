@@ -26,8 +26,6 @@ struct AccelerationStructureInner {
 
 impl Drop for AccelerationStructureInner {
     fn drop(&mut self) {
-        // GPU TLAS is destroyed first; `held_blases` drop afterwards (field drop order)
-        // so referenced BLASes stay alive until this TLAS is gone.
         if let Ok(mut backend) = self.backend.lock() {
             backend.destroy_acceleration_structure(self.handle);
         }

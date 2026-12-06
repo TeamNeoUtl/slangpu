@@ -1,22 +1,4 @@
-/*
- * Goldy GPU Library - C++ RAII Wrapper
- *
- * MIT License - Copyright (c) 2025-2026 Mohamed Koubaa
- *
- * This header provides modern C++ RAII wrappers around the Goldy C API.
- * All resources are automatically cleaned up when they go out of scope.
- *
- * Usage:
- *   #include <goldy.hpp>
- *
- *   goldy::Instance instance;
- *   auto adapters = instance.enumerate_adapters();
- *   goldy::Runtime runtime = instance.create_runtime_for_adapter(adapters[0].id);
- *   goldy::Context ctx(runtime);
- *   goldy::Scheme scheme(ctx);
- *   auto rt = ctx.lease_render_target(800, 600);
- *   // ...
- */
+
 
 #ifndef GOLDY_HPP
 #define GOLDY_HPP
@@ -34,9 +16,6 @@
 
 namespace goldy {
 
-// =============================================================================
-// Exception type
-// =============================================================================
 
 /**
  * @brief Exception thrown when a Goldy operation fails.
@@ -58,9 +37,6 @@ public:
     }
 };
 
-// =============================================================================
-// Forward declarations
-// =============================================================================
 
 class Instance;
 class Runtime;
@@ -88,9 +64,6 @@ class DepositTarget;
 class ComputePipeline;
 class Sampler;
 
-// =============================================================================
-// Helper types
-// =============================================================================
 
 /**
  * @brief RGBA color with floating point components (0.0 - 1.0).
@@ -106,7 +79,6 @@ struct Color {
 
     operator GoldyColor() const { return GoldyColor{r, g, b, a}; }
 
-    // Common colors
     static Color black() { return {0.0f, 0.0f, 0.0f, 1.0f}; }
     static Color white() { return {1.0f, 1.0f, 1.0f, 1.0f}; }
     static Color red() { return {1.0f, 0.0f, 0.0f, 1.0f}; }
@@ -159,9 +131,6 @@ struct AdapterInfo {
     std::string vendor;
 };
 
-// =============================================================================
-// Access pattern enums (C++ friendly)
-// =============================================================================
 
 /**
  * @brief Data access pattern for buffers.
@@ -232,13 +201,10 @@ namespace TextureFlags {
     inline constexpr uint32_t RenderTarget = 1 << 2;
 }
 
-} // namespace goldy
+}
 
 namespace goldy {
 
-// =============================================================================
-// Smart pointer deleters
-// =============================================================================
 
 namespace detail {
 
@@ -344,11 +310,8 @@ inline void throw_on_result(GoldyResult result) {
     }
 }
 
-} // namespace detail
+}
 
-// =============================================================================
-// Instance
-// =============================================================================
 
 /**
  * @brief Entry point for the Goldy GPU library.
@@ -425,9 +388,6 @@ private:
     std::unique_ptr<GoldyInstance, detail::InstanceDeleter> ptr_;
 };
 
-// =============================================================================
-// Runtime
-// =============================================================================
 
 /**
  * @brief Cloneable device-scoped machine root.
@@ -506,7 +466,6 @@ private:
     std::unique_ptr<GoldyRuntime, detail::RuntimeDeleter> ptr_;
 };
 
-// Instance methods that return Runtime
 inline Runtime Instance::create_runtime_for_adapter(uint32_t adapter_id) {
     GoldyRuntime* ptr = goldy_instance_create_runtime_for_adapter(ptr_.get(), adapter_id);
     if (!ptr) {
@@ -515,9 +474,6 @@ inline Runtime Instance::create_runtime_for_adapter(uint32_t adapter_id) {
     return Runtime(ptr);
 }
 
-// =============================================================================
-// Context
-// =============================================================================
 
 /**
  * @brief Submission context for retained Scheme instances.
@@ -547,9 +503,6 @@ private:
     std::unique_ptr<GoldyContext, detail::ContextDeleter> ptr_;
 };
 
-// =============================================================================
-// Adapter
-// =============================================================================
 
 /**
  * @brief A physical GPU adapter returned by Instance::request_adapter().
@@ -647,9 +600,6 @@ inline Adapter Instance::request_adapter(const RequestAdapterOptions& opts) {
     return Adapter(ptr_.get(), *selected);
 }
 
-// =============================================================================
-// Buffer / Parcel / RecordBuilder
-// =============================================================================
 /**
  * @brief Opaque retained GPU texture.
  */
@@ -917,9 +867,6 @@ inline Buffer RecordBuilder::build(Runtime& runtime) {
     return Buffer(buffer);
 }
 
-// =============================================================================
-// ShaderModule
-// =============================================================================
 
 /**
  * @brief A compiled shader module.
@@ -962,9 +909,6 @@ private:
     std::unique_ptr<GoldyShaderModule, detail::ShaderDeleter> ptr_;
 };
 
-// =============================================================================
-// RenderPipeline
-// =============================================================================
 
 /**
  * @brief A graphics rendering pipeline.
@@ -1005,9 +949,6 @@ private:
     std::unique_ptr<GoldyRenderPipeline, detail::RenderPipelineDeleter> ptr_;
 };
 
-// =============================================================================
-// ComputePipeline
-// =============================================================================
 
 /**
  * @brief A compute shader pipeline.
@@ -1042,9 +983,6 @@ private:
     std::unique_ptr<GoldyComputePipeline, detail::ComputePipelineDeleter> ptr_;
 };
 
-// =============================================================================
-// Scheme
-// =============================================================================
 
 /**
  * @brief Per-submission identity returned by Scheme::submit().
@@ -1256,7 +1194,6 @@ public:
     MemoryExchange(MemoryExchange&&) = default;
     MemoryExchange& operator=(MemoryExchange&&) = default;
 
-    // Defined after Scheme.
     [[nodiscard]] DepositTransaction bind_deposit(Scheme& scheme, const DepositTarget& target);
 
     GoldyMemoryExchange* get() const { return ptr_.get(); }
@@ -1444,7 +1381,6 @@ public:
         detail::throw_on_result(goldy_surface_exchange_resize(ptr_.get(), width, height));
     }
 
-    // Defined after Scheme (needs a complete type for scheme.get()).
     [[nodiscard]] Transaction bind(Scheme& scheme, const Texture& source);
     [[nodiscard]] Transaction bind_render_target(Scheme& scheme, const SchemeRenderTargetLease& src);
 
@@ -1732,9 +1668,6 @@ inline Scheme::RenderPass Scheme::render_pass(const char* label, const SchemeRen
 }
 
 
-// =============================================================================
-// Sampler
-// =============================================================================
 
 /**
  * @brief A texture sampler.
@@ -1837,9 +1770,6 @@ inline HostView SchemeSubmission::take(const Buffer& buffer, uint32_t unit) {
     return take(buffer.field(unit));
 }
 
-// =============================================================================
-// Utility functions
-// =============================================================================
 
 /**
  * @brief Get the last error message (if any).
@@ -1857,7 +1787,7 @@ inline void clear_error() {
     goldy_clear_error();
 }
 
-} // namespace goldy
+}
 
-#endif // GOLDY_HPP
+#endif
 

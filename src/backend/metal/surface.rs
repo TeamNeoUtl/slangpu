@@ -93,18 +93,12 @@ pub(super) fn create(
     let (layer, width, height) = unsafe {
         let layer: id = msg_send![class!(CAMetalLayer), layer];
         let () = msg_send![layer, setDevice: logical_device.device.as_ptr()];
-        // Apple silicon keeps RGBA8Unorm: BGRA8Unorm there does not support
-        // storage-class access, so a compute write to the drawable faults.
-        // Non-Apple GPUs use BGRA8Unorm, which is on Apple's documented
-        // CAMetalLayer pixel-format list. Drawable UAV writes on those GPUs
-        // are best-effort and untested on hardware.
         let pixel_format = if logical_device.memory.discrete {
             MTLPixelFormat::BGRA8Unorm
         } else {
             MTLPixelFormat::RGBA8Unorm
         };
         let () = msg_send![layer, setPixelFormat: pixel_format];
-        // Don't set framebufferOnly so the texture can be used with compute
         let () = msg_send![layer, setFramebufferOnly: NO];
 
         #[cfg(target_os = "macos")]
@@ -133,7 +127,6 @@ pub(super) fn create(
                 ios_hosted_as_sublayer = true;
                 let bounds: core_graphics_types::geometry::CGRect = msg_send![view, bounds];
                 let () = msg_send![layer, setFrame: bounds];
-                // UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight
                 let mask: usize = 18;
                 let () = msg_send![layer, setAutoresizingMask: mask];
                 let () = msg_send![existing, addSublayer: layer];
@@ -172,9 +165,6 @@ pub(super) fn create(
         logical_device.device.new_texture(&depth_desc)
     });
 
-    // Reserve MAX_FRAMES_IN_FLIGHT storage-image bindless slots for this
-    // surface. Each frame uses a different slot so the CPU never re-encodes a
-    // slot that the GPU is concurrently reading (see module-level doc comment).
     let bindless_storage_slots: [u32; MAX_FRAMES_IN_FLIGHT] = std::array::from_fn(|_| {
         logical_device
             .descriptors
@@ -253,8 +243,6 @@ pub(super) fn destroy(state: &mut MetalState, surface: SurfaceHandle) {
         unregister_surface_texture(state, tex_handle);
     }
 
-    // Release all persistent bindless storage-image slots back to the device
-    // registry's free list so another surface can claim them.
     if let (Some(dev), Some(slot_arr)) = (device_handle, slots) {
         if let Some(logical_device) = state.devices.get(&dev) {
             let mut registry = logical_device.descriptors.lock().unwrap();
@@ -300,9 +288,6 @@ pub(super) fn acquire(
         )
     };
 
-    // The slot's argument-buffer entry is rewritten below; wait until the GPU work that
-    // last wrote through it has retired. An unpresented drawable has no present
-    // timeline, so fall back to everything committed on this context.
     let slot_busy_until = {
         let ss = state.surfaces.get(&surface).context("Invalid surface handle")?;
         let mut tv = ss.bindless_slot_last_use[frame_slot];
@@ -321,7 +306,6 @@ pub(super) fn acquire(
         }
     }
 
-    // Clean up any previously acquired drawable in this slot that wasn't presented.
     if let Some(tex_handle) = state
         .surfaces
         .get(&surface)
@@ -385,8 +369,6 @@ pub(super) fn acquire(
             .push(crate::signal::Signal::SwapchainAcquired { image_index });
     }
 
-    // Drain per-context deletion queue on the context's own clock (hot path),
-    // then the device-level queue as the async GC safety net (see issue #190).
     if let Some(ld) = state.devices.get(&device_handle) {
         if let Some(sc_arc) = state.contexts.get(&ctx) {
             let mut sc = sc_arc.lock().unwrap();
@@ -598,9 +580,6 @@ struct MetalPresentGpuWork {
 impl PresentGpuWork for MetalPresentGpuWork {
     fn run(self: Box<Self>) -> Result<PresentFinishState> {
         let _tz = crate::tracy_zone!("mtl.present.gpu");
-        // `newCommandBuffer` is autoreleased. This path runs on a Rust worker
-        // without an NSRunLoop pool, so drain that original +0 retain here while
-        // preserving the owned wrapper passed to the submission worker.
         let owned_command_buffer =
             autoreleasepool(|| self.logical_device.command_queue.new_command_buffer().to_owned());
         let signal_value = super::pending_submit::preallocate_device_timeline(&self.logical_device);
@@ -662,7 +641,6 @@ pub(super) fn resize(state: &mut MetalState, surface: SurfaceHandle, width: u32,
     surface_state.width = width;
     surface_state.height = height;
 
-    // Recreate depth texture if present
     if let Some(df) = surface_state.depth_format {
         let logical_device = state
             .devices
@@ -726,10 +704,6 @@ pub(super) fn format(state: &MetalState, surface: SurfaceHandle) -> TextureForma
         .unwrap_or(TextureFormat::Rgba8Unorm)
 }
 
-// ---------------------------------------------------------------------------
-// Internal helpers for transient surface texture management
-// ---------------------------------------------------------------------------
-
 /// Register the current drawable's MTLTexture at the surface's pre-reserved
 /// bindless storage-image slot, so it's visible to compute shaders via
 /// `goldy_direct_spatial<T>(n)` and to the public API via
@@ -773,8 +747,6 @@ fn register_surface_texture(
             .bind_storage_image_slot(handle, bindless_slot);
         let global = ResourceRegistry::storage_image_global_index(bindless_slot);
 
-        // Surface drawable is used as a storage image (RWTexture2D write target),
-        // so encode with the ReadWrite storage image encoder.
         let encoded_length = logical_device.storage_image_encoder.encoded_length();
         let offset = (global as u64) * encoded_length;
         if offset + encoded_length <= ARGUMENT_BUFFER_SIZE {

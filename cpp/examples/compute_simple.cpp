@@ -30,7 +30,7 @@ void cs_main(Scattered<float> data, ThreadId id) {
 }
 )";
 
-} // namespace
+}
 
 int main() {
     try {

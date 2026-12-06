@@ -1,5 +1,3 @@
-// Particle rendering shader
-// Visualizes particles as colored quads using instancing
 
 import goldy_exp;
 

@@ -109,8 +109,6 @@ pub(crate) fn init_context(
         last_token_for_row: std::array::from_fn(|_| AtomicU64::new(0)),
     });
 
-    // Drop the BufferTable read before any error cleanup: destroy_context takes
-    // buffers.write() and nesting that under a live read is a permanent hang.
     let bind_result = {
         let buffers = state.buffers.read().unwrap();
         bind_to_bindless_heap(ld, &ft, &buffers.entries)
@@ -367,7 +365,6 @@ fn legacy_state_to_barrier(state: D3D12_RESOURCE_STATES) -> (D3D12_BARRIER_SYNC,
     } else if state == D3D12_RESOURCE_STATE_COPY_SOURCE {
         (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE)
     } else if state == D3D12_RESOURCE_STATE_GENERIC_READ {
-        // Upload-buffer implicit read — express as copy-source (valid on compute queues).
         (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE)
     } else {
         (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON)
@@ -487,7 +484,6 @@ fn reserve_row_with_backpressure(ft: &ContextFrameTable, row: u32, fence: &ID3D1
     loop {
         let prev = ft.last_token_for_row[row as usize].load(Ordering::Acquire);
         if prev == ROW_IN_USE {
-            // Another submitter reserved this row and has not recorded yet.
             std::thread::yield_now();
             continue;
         }
@@ -856,7 +852,6 @@ mod tests {
     #[test]
     fn record_submission_stores_token() {
         let tokens = empty_tokens();
-        // Simulate ContextFrameTable::last_token_for_row store path.
         tokens[3].store(ROW_IN_USE, Ordering::Release);
         tokens[3].store(42, Ordering::Release);
         assert_eq!(tokens[3].load(Ordering::Acquire), 42);
@@ -865,12 +860,8 @@ mod tests {
 
     #[test]
     fn row_reservation_drop_aborts_to_zero() {
-        // Build a tiny fake table with only the token array + Drop path via record_submission.
-        // We can't construct a full ContextFrameTable without D3D resources, so test the
-        // atomic protocol that Drop relies on.
         let tokens = empty_tokens();
         tokens[1].store(ROW_IN_USE, Ordering::Release);
-        // Abort path: store 0 (what RowReservation::drop does via record_submission).
         tokens[1].store(0, Ordering::Release);
         assert_eq!(tokens[1].load(Ordering::Acquire), 0);
     }

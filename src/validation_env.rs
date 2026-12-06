@@ -161,10 +161,6 @@ pub fn shader_validation_checks() -> crate::slang::ShaderChecks {
 
 use std::cell::Cell;
 
-// Thread-local override for `retained_cb_reuse_disabled`. When `Some`, takes precedence
-// over the environment / profiler on this thread only (safe under parallel cargo tests).
-// Always compiled (not `cfg(test)`-only) so integration tests under `tests/` can use it
-// via [`crate::test_support::CbReuseOverride`].
 thread_local! {
     static TEST_CB_REUSE_DISABLED_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
     static TEST_SPECIALIZATION_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };

@@ -30,7 +30,6 @@ mod cuda_dx12_present_lock;
 use cuda_dx12_present_lock::CudaDx12PresentLock;
 
 fn try_cuda_instance() -> Option<Instance> {
-    // SAFETY: test process; GOLDY_BACKEND is read during Instance::new.
     unsafe { std::env::set_var("GOLDY_BACKEND", "cuda") };
     Instance::new().ok().filter(|i| {
         i.enumerate_adapters()
@@ -50,7 +49,6 @@ impl TestWindow {
                 Default::default(),
                 w!("STATIC"),
                 w!("goldy cuda raster test"),
-                // Hidden: unit tests must not pop visible windows/dialogs.
                 WS_OVERLAPPEDWINDOW,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -299,7 +297,6 @@ fn cuda_raster_triangle_readback() {
     let pixels = (&mut submission >> &readback).take::<u8>().expect("host take").to_vec();
 
     assert_eq!(pixels.len(), 64 * 64 * 16);
-    // Sample near the centroid of the NDC triangle (slightly above center).
     let x = 32usize;
     let y = 28usize;
     let offset = (y * 64 + x) * 16;
@@ -501,7 +498,6 @@ fn cuda_raster_indexed_triangle_readback() {
     {
         let mut pass = scheme.render_pass("tri", &rt, TargetLoad::Clear(Color::BLACK));
         pass.with_parcel(&vertex_buffer, goldy::NodeAccess::Read);
-        // Index buffers are IA geometry, not push-constant slots.
         pass.with_buffer_dependency(&index_buffer, goldy::NodeAccess::Read);
         pass.set_pipeline(&pipeline);
         pass.set_vertex_buffer(0, &vertex_buffer);
@@ -596,8 +592,6 @@ fn cuda_raster_to_present_multi_frame() {
         scheme.copy_to_present(&rt, &lease);
         let mut submission = scheme.submit().expect("submit");
         let epoch = goldy::test_support::submission_epoch(&submission);
-        // DX12-direct raster presentation has no CUDA body to submit. Its raster
-        // fence and the present timeline provide completion, so epoch may be zero.
 
         let claim = present_tx.claim(&mut submission).expect("claim");
         claim.consume().expect("present");
@@ -669,7 +663,6 @@ fn cuda_compute_generated_vertices_raster_no_dtoh() {
     let compute = ComputePipeline::new(&device, &cs).expect("compute pipeline");
 
     let pool = &device;
-    // Empty shared VB — compute fills it each frame.
     let vertex_buffer = pool
         .acquire_buffer_sized::<f32>(18, BufferKind::Scattered, goldy::BufferFlags::empty())
         .expect("vertex buffer");
@@ -719,7 +712,6 @@ fn cuda_compute_generated_vertices_raster_no_dtoh() {
     );
 
     let after = device.cuda_path_stats_for_test().expect("stats");
-    // Texture host claim uses DtoH for pixel readback; vertex path must not.
     assert!(
         after.shared_vb_binds > before.shared_vb_binds,
         "expected shared VB refresh/bind"
@@ -827,7 +819,6 @@ fn cuda_compute_generated_indices_raster() {
     );
 
     let after = device.cuda_path_stats_for_test().expect("stats");
-    // Texture host claim uses DtoH for pixel readback; IA path must not.
     assert!(
         after.shared_vb_binds > before.shared_vb_binds,
         "expected shared IA refresh/bind for compute-generated indices"
@@ -836,9 +827,6 @@ fn cuda_compute_generated_indices_raster() {
 
 #[test]
 fn cuda_deposit_refreshes_shared_vb_each_frame() {
-    // Spinning-cube style: CPU deposit into a Shared-primary VB every frame.
-    // Retained upload ops replay without rematerializing; CUDA→DX12 handoff is the
-    // companion fence on the imported buffer (no twin DtoD).
     let Some(instance) = try_cuda_instance() else {
         eprintln!("skip: no CUDA backend / adapters");
         return;
@@ -925,7 +913,6 @@ fn cuda_deposit_refreshes_shared_vb_each_frame() {
         ),
     ];
 
-    // Warm retention on upload + render so color frames exercise the resubmit path.
     for _ in 0..2 {
         let verts = [
             Vertex2D::new(0.0, 0.5, Color::BLACK),
@@ -1132,7 +1119,6 @@ fn cuda_raster_bindless_buffer_tint() {
     .expect("graphics pipeline");
 
     let pool = &device;
-    // White vertices × green tint → green. (Component-wise red×green is black.)
     let vertices = [
         Vertex2D::new(0.0, 0.5, Color::WHITE),
         Vertex2D::new(-0.5, -0.5, Color::WHITE),
@@ -1141,7 +1127,6 @@ fn cuda_raster_bindless_buffer_tint() {
     let vertex_buffer = pool
         .acquire_buffer_with_data(&vertices, BufferKind::Scattered)
         .expect("vertex buffer");
-    // Tint multiplies vertex white by green → green output.
     let tint = pool
         .acquire_buffer_with_data(&[[0.0f32, 1.0, 0.0, 1.0]], BufferKind::Scattered)
         .expect("tint buffer");
@@ -1187,7 +1172,6 @@ fn cuda_raster_bindless_buffer_tint() {
         "expected green tinted pixel at ({x},{y}), got ({r},{g},{b})"
     );
 
-    // Retained replay with unchanged bindings must succeed a second submit.
     let _ = scheme.submit().expect("resubmit");
 }
 
@@ -1256,7 +1240,6 @@ fn cuda_raster_bindless_tint_change_rerecords() {
         )
     };
 
-    // Frame 1: green tint.
     let mut scheme = Scheme::new(&ctx);
     let rt = ctx
         .lease_render_target(64, 64, TextureFormat::Rgba32Float, None)
@@ -1282,7 +1265,6 @@ fn cuda_raster_bindless_tint_change_rerecords() {
         "frame1 expected green, got ({r},{g},{b})"
     );
 
-    // Frame 2: blue tint — changed bindings must not replay the green list.
     let mut scheme = Scheme::new(&ctx);
     let rt = ctx
         .lease_render_target(64, 64, TextureFormat::Rgba32Float, None)
@@ -1345,7 +1327,6 @@ fn cuda_raster_bindless_sampled_texture() {
         .acquire_buffer_with_data(&vertices, BufferKind::Scattered)
         .expect("vertex buffer");
 
-    // Solid blue Rgba32Float 4x4 texture.
     let mut tex_data = vec![0u8; 4 * 4 * 16];
     for pixel in tex_data.chunks_exact_mut(16) {
         pixel[0..4].copy_from_slice(&0.0f32.to_le_bytes());

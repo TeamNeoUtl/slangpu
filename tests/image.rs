@@ -236,27 +236,21 @@ pub fn compare_images(
         "Actual image data has wrong size"
     );
 
-    // Load reference image
     let reference_rgba = read_png(reference_path, width, height)?;
 
-    // Convert to RGB for FLIP (it doesn't use alpha)
     let reference_rgb = remove_alpha(&reference_rgba);
     let actual_rgb = remove_alpha(actual_rgba);
 
-    // Create FLIP images
     let reference_flip = nv_flip::FlipImageRgb8::with_data(width, height, &reference_rgb);
     let actual_flip = nv_flip::FlipImageRgb8::with_data(width, height, &actual_rgb);
 
-    // Compute FLIP error map
     let error_map = nv_flip::flip(reference_flip, actual_flip, nv_flip::DEFAULT_PIXELS_PER_DEGREE);
 
-    // Gather statistics
     let mut pool = nv_flip::FlipPool::from_image(&error_map);
 
     println!("Comparing against reference: {}", reference_path.display());
     print_flip_stats(&mut pool);
 
-    // Run all checks
     let mut all_passed = !checks.is_empty();
     println!("  Checks:");
     for check in checks {
@@ -268,17 +262,14 @@ pub fn compare_images(
         return Ok(());
     }
 
-    // Comparison failed - write debug images
     let stem = reference_path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown");
     let parent = reference_path.parent().unwrap_or(Path::new("."));
 
     let actual_path = parent.join(format!("{}-actual.png", stem));
     let difference_path = parent.join(format!("{}-diff.png", stem));
 
-    // Write actual image
     write_png(&actual_path, width, height, actual_rgba, png::Compression::Fast)?;
 
-    // Convert error map to magma colormap and write difference image
     let magma_rgb = error_map.apply_color_lut(&nv_flip::magma_lut()).to_vec();
     let magma_rgba = add_alpha(&magma_rgb);
     write_png(&difference_path, width, height, &magma_rgba, png::Compression::Fast)?;

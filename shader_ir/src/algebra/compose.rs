@@ -126,8 +126,6 @@ impl Storage {
         let axes = self.long_axes(shape)?;
         let mut index = vec![Affine::constant(0); shape.len()];
         let mut rest = element.clone() - self.offset.clone();
-        // A symbol that takes one value, such as the index of an axis of extent one,
-        // is that value.
         for &(sym, coefficient) in rest.clone().terms() {
             if let Some((value, _)) = range(sym).filter(|(lo, hi)| lo == hi) {
                 rest = rest - Affine::sym(sym) * coefficient + coefficient * value;
@@ -213,8 +211,6 @@ impl Region {
                                 ..value.clone()
                             })
                         }),
-                        // An output holds f32 words; reading them in another encoding
-                        // is not a reindexing of its value.
                         [writer] if storage.encoding == Encoding::F32 => {
                             let forward =
                                 out.forward(writer, &storage, value)

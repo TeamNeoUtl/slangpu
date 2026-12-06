@@ -191,7 +191,6 @@ fn matmul_indexed_reads_a_device_slab_index_and_replays() {
     let device = runtime();
     let ctx = submission::submission_context(&device);
     let kernels = TensorKernels::new(&device).unwrap();
-    // slab 0 is identity, slab 1 scales the two rows by 2 and 3.
     let weight = Tensor::from_f32(
         &device,
         TensorShape::from_dims(&[2, 2, 2]).unwrap(),
@@ -221,7 +220,6 @@ fn matmul_indexed_batch_runs_a_row_of_ids() {
     let device = runtime();
     let ctx = submission::submission_context(&device);
     let kernels = TensorKernels::new(&device).unwrap();
-    // slabs: identity, scale 2/3, scale 4/5.
     let weight = Tensor::from_f32(
         &device,
         TensorShape::from_dims(&[3, 2, 2]).unwrap(),
@@ -236,7 +234,6 @@ fn matmul_indexed_batch_runs_a_row_of_ids() {
         .recorder(&mut scheme)
         .matmul_indexed_batch_into("gather", weight.view(), x.view(), ids.view(), 0, 3, 0, out.view())
         .unwrap();
-    // slab 2, slab 0, and an index past the table.
     assert_eq!(
         read_f32(&mut scheme, out.buffer()),
         vec![12.0, 20.0, 3.0, 4.0, 0.0, 0.0]
@@ -250,7 +247,6 @@ fn matmul_indexed_batch_runs_a_row_of_ids() {
         .recorder(&mut scheme)
         .matmul_indexed_batch_into("strided-x", weight.view(), xs.view(), pair.view(), 0, 2, 2, down.view())
         .unwrap();
-    // index 0 with [1, 1] is [1, 1]; index 1 with [3, 4] is [6, 12].
     assert_eq!(read_f32(&mut scheme, down.buffer()), vec![1.0, 1.0, 6.0, 12.0]);
 }
 
@@ -297,7 +293,6 @@ fn matmul_indexed_batch_matches_single_dispatches_and_honors_views() {
         )
         .unwrap();
     let got = read_f32(&mut scheme, batched.buffer());
-    // first = 1 selects slabs 0 then 1. Row value = (slab + 1) * x[0] + 0.5 * x[70].
     let row = |slab: u32| (slab as f32 + 1.0) * 2.0 + 0.5 * 4.0;
     let mut expect = Vec::new();
     for slab in [0u32, 1] {
@@ -332,7 +327,6 @@ fn matmul_indexed_batch_matches_single_dispatches_and_honors_views() {
         next
     });
 
-    // A narrowed output must be written at the view, not at element 0 of the parent.
     let parent = Tensor::from_f32(&device, TensorShape::vector(8), &[-1.0; 8]).unwrap();
     let window = parent.view().narrow(0, 2, 4).unwrap();
     let small_w = Tensor::from_f32(
@@ -362,7 +356,6 @@ fn matmul_indexed_batch_matches_single_dispatches_and_honors_views() {
         vec![-1.0, -1.0, 3.0, 4.0, 6.0, 12.0, -1.0, -1.0]
     );
 
-    // x shorter than (batch - 1) * x_stride + k is rejected.
     let short = Tensor::from_f32(&device, TensorShape::vector(2), &[3.0, 4.0]).unwrap();
     let err = kernels.recorder(&mut narrow).matmul_indexed_batch_into(
         "gather",
@@ -441,7 +434,6 @@ fn matmul_indexed_batch_reads_strided_slabs() {
         assert!(got[(2 * rows) as usize..].iter().all(|v| *v == 0.0), "{got:?}");
     }
 
-    // Rows that are not packed are rejected.
     let columns = weight.view().narrow(2, 0, k / 2).unwrap();
     let out = Tensor::zeros(&device, TensorShape::vector(3 * 2 * rows), TensorDType::F32).unwrap();
     let mut scheme = Scheme::new(&ctx);
@@ -626,7 +618,6 @@ fn tensor_kernel_canonical_source_and_abi() {
     let slang = copy_view::CANONICAL_SOURCE;
     assert!(slang.contains("struct GoldyTensorLayout"));
     assert!(slang.contains("BufRO<GoldyTensorLayout> _goldy_tensor_meta"));
-    // Offsets and facts come from per-slot macros that default to the metadata parcel.
     assert!(slang.contains("#define _GOLDY_TENSOR_OFF0 _goldy_tensor_meta[0u].off"));
     assert!(slang.contains("_goldy_tensor_meta[1u].numel"));
     assert!(slang.contains("goldy_tensor_offset(_goldy_t0,"));
@@ -922,8 +913,6 @@ fn strided_views_survive_layout_promotion() {
         drop(sub);
     };
 
-    // Shape facts are certain, so the first submit already warms every variant and the
-    // first submit after they land swaps them in.
     frame_and_check(&mut scheme, "universal");
     let mut frames = settle::Frames::at_least(1);
     while frames.next(scheme.compiles_pending()).is_some() {
@@ -1055,7 +1044,6 @@ fn bf16_matvec_promotes_inside_the_dot() {
     let device = runtime();
     let ctx = submission::submission_context(&device);
     let kernels = TensorKernels::new(&device).unwrap();
-    // [[1, 0], [0, 2]] @ [3, 4] = [3, 8]
     let weight = Tensor::from_bytes(
         &device,
         TensorShape::matrix(2, 2),
@@ -1124,7 +1112,6 @@ fn bf16_matvec_reads_views_at_any_offset() {
     let device = runtime();
     let ctx = submission::submission_context(&device);
     let kernels = TensorKernels::new(&device).unwrap();
-    // k = 37 runs both accumulators and the tail; odd k starts odd rows in a word's high half.
     let (total, k) = (6usize, 37usize);
     let w = grid(total, k, 0);
     let weight = Tensor::from_bytes(
@@ -1212,7 +1199,6 @@ fn bf16_indexed_matvec_reads_views_at_any_offset() {
     let device = runtime();
     let ctx = submission::submission_context(&device);
     let kernels = TensorKernels::new(&device).unwrap();
-    // Four slabs of [3, 5]; the view is slabs 1..4, so it starts at element 15, a high half.
     let (slabs, rows, k) = (4usize, 3usize, 5usize);
     let w = grid(slabs * rows, k, 3);
     let weight = Tensor::from_bytes(
@@ -1226,7 +1212,6 @@ fn bf16_indexed_matvec_reads_views_at_any_offset() {
     let xs = grid(1, k + 3, 5);
     let x_all = Tensor::from_f32(&device, TensorShape::vector((k + 3) as u32), &xs).unwrap();
     let x = x_all.view().narrow(0, 3, k as u32).unwrap();
-    // The index view starts at element 1, and slot 1 reads its element 1: ids[2].
     let ids = Tensor::from_u32(&device, TensorShape::vector(4), &[7, 7, 2, 7]).unwrap();
     let ids_view = ids.view().narrow(0, 1, 3).unwrap();
     let out = Tensor::from_f32(&device, TensorShape::vector(6), &[UNTOUCHED; 6]).unwrap();
@@ -1236,13 +1221,11 @@ fn bf16_indexed_matvec_reads_views_at_any_offset() {
         .recorder(&mut scheme)
         .matmul_indexed_into("bf16_gather", view, x, ids_view, 1, y)
         .unwrap();
-    // View slab 2 is stored slab 3.
     let slab = &w[3 * rows * k..4 * rows * k];
     let mut want = vec![UNTOUCHED; 6];
     want[2..2 + rows].copy_from_slice(&host_matmul(slab, &xs[3..3 + k], rows, k, 1));
     assert_eq!(read_f32(&mut scheme, out.buffer()), want);
 
-    // An index past the view's three slabs reads zeros.
     ids.buffer().write(0, bytemuck::cast_slice(&[7u32, 7, 3, 7])).unwrap();
     want[2..2 + rows].fill(0.0);
     assert_eq!(read_f32(&mut scheme, out.buffer()), want);
@@ -1382,8 +1365,6 @@ fn block_scaled_matvec_distinguishes_nibble_order() {
     let device = runtime();
     let ctx = submission::submission_context(&device);
     let kernels = TensorKernels::new(&device).unwrap();
-    // Slab 0, one row, k = 16. First byte is nibbles (1.0, 2.0). Scale is 2.0.
-    // A swapped nibble order changes the dot because x[0] != x[1].
     let mut codes = vec![0u8; 2 * 8];
     codes[0] = 2 | (4 << 4);
     for b in 8..16 {
@@ -1503,9 +1484,6 @@ fn cyclic_dot_and_neighboring_algebra_fuse_exactly() {
     settle_fusion(&mut plain);
 
     let report = fused.fusion_report();
-    // The store stays apart: the dot reads history rows it only partly writes. A
-    // device that may contract the dot's multiply-adds runs it as recorded, and one
-    // that may rewrite any arithmetic fuses nothing exactly.
     let level = device.capabilities().fp_contraction;
     let (regions, executed): (&[&[&str]], usize) = match level {
         FpContraction::Never => (&[&["window_dot", "skip", "scale"]], 2),
@@ -1742,7 +1720,6 @@ fn bounded_store_fuses_and_stores_nothing_past_the_history() {
     }
     let [(fused, ..), (plain, ..)] = &runs;
     let report = fused.fusion_report();
-    // A compiler that may rewrite any arithmetic fuses nothing exactly.
     let (regions, executed): (&[&[&str]], usize) = match device.capabilities().fp_contraction {
         FpContraction::Anywhere => (&[], 2),
         _ => (&[&["shift", "store"]], 1),
@@ -1848,7 +1825,6 @@ fn temporary_tensor_elides_in_fusion_and_packs_across_groups() {
     let scale_kernel = scale_view::Kernel::prepare(&device).unwrap();
     let weight = Tensor::from_f32(&device, TensorShape::matrix(n, n), &weight_host).unwrap();
 
-    // CPU reference across 3 sequential layer visits.
     let mut expected = init_state.clone();
     for _ in 0..3 {
         let normed: Vec<f32> = expected.iter().map(|v| v * 0.5).collect();
@@ -1884,8 +1860,6 @@ fn temporary_tensor_elides_in_fusion_and_packs_across_groups() {
         }
     };
 
-    // Unfused run: private `describe` temporaries never materialize, and surviving
-    // temporaries pack across the 3 sequential groups onto <=3 transient buffers.
     let state_unfused = Tensor::from_f32(&device, TensorShape::vector(n), &init_state).unwrap();
     let mut unfused = Scheme::new(&ctx);
     unfused.set_automatic_fusion(false);
@@ -1900,8 +1874,6 @@ fn temporary_tensor_elides_in_fusion_and_packs_across_groups() {
         assert!((g - e).abs() < 1e-4, "unfused[{i}]: got {g}, expected {e}");
     }
 
-    // Relaxed fused run: `act` (`silu -> res`) elides into registers and sequential groups
-    // pack `normed` + `proj` onto <=2 transient buffers across all 3 layers.
     let state_fused = Tensor::from_f32(&device, TensorShape::vector(n), &init_state).unwrap();
     let reset = Tensor::from_f32(&device, TensorShape::vector(n), &init_state).unwrap();
     let mut fused = Scheme::new(&ctx);

@@ -20,10 +20,6 @@ pub(crate) struct CudaPinnedHost {
     device_ptr: Option<u64>,
 }
 
-// SAFETY: the allocation is process-local CUDA host memory. CPU_WRITABLE staging is
-// mutated under the backend lock and read by the submission worker (HtoD). Readback
-// staging is written by the worker (DtoH) and read on the API thread after that
-// stream has settled.
 unsafe impl Send for CudaPinnedHost {}
 unsafe impl Sync for CudaPinnedHost {}
 
@@ -50,14 +46,11 @@ impl CudaPinnedHost {
         let _gate = super::capture_gate::lock_capture_alloc_gate();
         ctx.bind_to_thread()
             .context("CUDA: bind context for pinned host alloc")?;
-        // SAFETY: `cuMemHostAlloc` returns unset host memory of `len` bytes.
         let ptr = unsafe { cudarc::driver::result::malloc_host(len, flags) }.context("CUDA: cuMemHostAlloc failed")?;
         let ptr = ptr as *mut u8;
-        // SAFETY: freshly allocated `len` bytes.
         unsafe { std::ptr::write_bytes(ptr, 0, len) };
         let device_ptr = if flags & sys::CU_MEMHOSTALLOC_DEVICEMAP as u32 != 0 {
             let mut dptr: sys::CUdeviceptr = 0;
-            // SAFETY: `ptr` is a live DEVICEMAP host allocation in the bound context.
             let status = unsafe { sys::cuMemHostGetDevicePointer_v2(&mut dptr, ptr.cast(), 0) };
             (status == sys::CUresult::CUDA_SUCCESS).then_some(dptr)
         } else {
@@ -82,12 +75,10 @@ impl CudaPinnedHost {
     }
 
     pub(super) fn as_slice(&self) -> &[u8] {
-        // SAFETY: `ptr` is a live `cuMemHostAlloc` range of `len` bytes.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 
     pub(super) fn as_mut_slice(&mut self) -> &mut [u8] {
-        // SAFETY: exclusive `&mut self`; `ptr` is a live host allocation.
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
     }
 
@@ -110,7 +101,6 @@ impl Drop for CudaPinnedHost {
         }
         let _gate = super::capture_gate::lock_capture_alloc_gate();
         let _ = self.ctx.bind_to_thread();
-        // SAFETY: `ptr` came from `malloc_host` and is not used after this.
         let _ = unsafe { cudarc::driver::result::free_host(self.ptr as *mut std::ffi::c_void) };
         self.ptr = std::ptr::null_mut();
     }

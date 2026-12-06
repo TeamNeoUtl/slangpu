@@ -12,12 +12,10 @@ def main():
     print("Goldy GPU Adapter Information")
     print("=" * 50)
     
-    # Create instance
     instance = goldy.Instance()
     print(f"Backend Type: {instance.backend_type}")
     print()
     
-    # Enumerate adapters
     adapters = instance.enumerate_adapters()
     
     if not adapters:
@@ -34,7 +32,6 @@ def main():
         print(f"  Type:   {adapter.device_type}")
         print()
     
-    # Create a device on the first discrete GPU (or first available)
     print("Creating device...")
     try:
         discrete = next(

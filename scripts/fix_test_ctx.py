@@ -32,7 +32,6 @@ def fix_block(block: str) -> str:
         m = re.search(pat, block)
         if m:
             insert_at = m.end()
-            # skip trailing comment on same line
             line_end = block.find("\n", insert_at)
             if line_end == -1:
                 line_end = len(block)
@@ -55,7 +54,6 @@ def fix_file(path: Path) -> bool:
 
     parts = re.split(r"(?=#\[test\])", text)
     if len(parts) == 1:
-        # whole-file pass for non-test modules
         if uses_ctx(text) and not has_ctx_binding(text):
             text = fix_block(text)
     else:
@@ -64,7 +62,6 @@ def fix_file(path: Path) -> bool:
             out.append(fix_block(part))
         text = "".join(out)
 
-    # orphan ctx.flush without ctx in noop test
     text = re.sub(
         r"(fn flush_deferred_deletions_noop_on_idle_device\(\) \{\n    let device = make_device\(\);)\n    ctx\.",
         r"\1\n    let ctx = submission_context(&device);\n    ctx.",

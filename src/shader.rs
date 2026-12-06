@@ -401,8 +401,6 @@ impl ShaderModule {
             owned_checks.extend(layout_checks.iter().map(OwnedLayoutCheck::from_layout_check));
         }
 
-        // Yielding scripts are lowered to plain `[goldy_compute]` Slang before the backend
-        // sees them; the original stays on the provenance for the continuation variants.
         let (source, yielding): (Arc<str>, Option<Arc<YieldScript>>) =
             if crate::slang::yielding::has_yield_constructs(source) {
                 let reflection = crate::slang::yielding::reflect(source)

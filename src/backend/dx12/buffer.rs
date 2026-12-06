@@ -455,7 +455,6 @@ pub(super) fn resize(
         let cmd7: ID3D12GraphicsCommandList7 = cmd.cast().context("ID3D12GraphicsCommandList7")?;
 
         if need_copy {
-            // Transition old_resource → COPY_SOURCE and new_resource → COPY_DEST.
             let mut b_old = [barriers::buffer_barrier_full(
                 &old_resource,
                 D3D12_BARRIER_SYNC_ALL,
@@ -482,7 +481,6 @@ pub(super) fn resize(
         if need_tail_clear {
             let tail_len = new_size - old.size;
             if !need_copy {
-                // new_resource not yet in COPY_DEST; transition it now.
                 let mut b_to_copy = [barriers::buffer_barrier_full(
                     &new_resource,
                     D3D12_BARRIER_SYNC_ALL,
@@ -516,7 +514,6 @@ pub(super) fn resize(
                 barriers::drop_buffer_barriers(&mut b_to_common);
             }
         } else if need_copy {
-            // Copy only (no tail clear): restore new_resource to COMMON.
             let mut b_to_common = [barriers::buffer_barrier_full(
                 &new_resource,
                 D3D12_BARRIER_SYNC_COPY,
@@ -533,8 +530,6 @@ pub(super) fn resize(
         unsafe { cmd.Close() }.context("resize_buffer: Close")?;
         let lists: [Option<ID3D12CommandList>; 1] = [Some(cmd.cast()?)];
         let fence_value = super::utils::execute_command_lists_and_signal_device(device, &lists)?;
-        // Synchronous wait: by the time we reach the deletion-queue push below, this
-        // copy has already fully retired, so it does not need to feed the deletion marker.
         super::utils::wait_for_fence(&device.fence, fence_value)?;
     } else if !old.is_storage && preserve_contents && copy_len > 0 {
         let mut src: *mut std::ffi::c_void = std::ptr::null_mut();
@@ -616,9 +611,6 @@ pub(super) fn resize(
 
     patch_buffer_views_after_parent_resize(state, buffer_handle)?;
 
-    // `old_resource` keeps the same bindless slot(s) as the new resource until the
-    // descriptor rewrite above lands. Merge a live-context last-submitted base with
-    // `slot_last_seen` so copy/grant users (invisible to bindless tracking) also gate free.
     let ctx_h = super::context::destroy_attribution_context(state, device_handle);
     let base = super::context::reclamation_requirements(state, device_handle, ctx_h);
     let requirements = {
@@ -677,11 +669,9 @@ pub(super) fn create(
     };
     let cpu_readable = flags.contains(BufferFlags::CPU_READABLE);
     let cpu_writable = flags.contains(BufferFlags::CPU_WRITABLE);
-    // First pass: create the resource (immutable borrow of device)
     let (resource, upload_buffer, is_storage, coherent_readback, coherent_readback_mapped, cpu_writable_upload_mapped) = {
         let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
 
-        // Scattered access -> storage buffer (UAV), Broadcast access -> uniform buffer (CBV)
         let is_storage = access == BufferKind::Scattered;
 
         if cpu_readable && !is_storage {
@@ -694,8 +684,6 @@ pub(super) fn create(
             anyhow::bail!("BufferFlags::CPU_WRITABLE cannot be combined with CPU_READABLE or GPU_ONLY");
         }
 
-        // Storage buffers need DEFAULT heap for UAV support (bindless)
-        // Non-storage buffers can use UPLOAD heap for simpler CPU access
         let (heap_type, resource_flags) = if is_storage {
             (D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
         } else {
@@ -726,7 +714,6 @@ pub(super) fn create(
         let initial_state = if heap_type == D3D12_HEAP_TYPE_UPLOAD {
             D3D12_RESOURCE_STATE_GENERIC_READ
         } else {
-            // Enhanced barriers: COMMON initial state; access is expressed via Barrier().
             D3D12_RESOURCE_STATE_COMMON
         };
 
@@ -751,8 +738,6 @@ pub(super) fn create(
 
         let resource = resource.context("CreateCommittedResource returned null")?;
 
-        // Upload buffer is created lazily on first write() for DEFAULT storage buffers.
-        // CPU_WRITABLE storage pairs DEFAULT (GPU) with an eagerly mapped UPLOAD heap.
         let (upload_buffer, cpu_writable_upload_mapped) = if cpu_writable && is_storage {
             let upload_heap = D3D12_HEAP_PROPERTIES {
                 Type: D3D12_HEAP_TYPE_UPLOAD,
@@ -799,7 +784,6 @@ pub(super) fn create(
             (None, None)
         };
 
-        // CPU_READABLE storage: pair DEFAULT UAV with a READBACK heap.
         let (coherent_readback, coherent_readback_mapped) = if cpu_readable && is_storage {
             let readback_heap = D3D12_HEAP_PROPERTIES {
                 Type: D3D12_HEAP_TYPE_READBACK,
@@ -857,14 +841,11 @@ pub(super) fn create(
     };
     let handle = state.buffers.write().unwrap().alloc_handle();
 
-    // Second pass: register in bindless heap
-    // Scattered access -> UAV + SRV descriptors, Broadcast access -> CBV descriptors
     let is_uniform = access == BufferKind::Broadcast;
     let (bindless_offset, bindless_srv_offset) = if is_storage || is_uniform {
         let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
 
         if is_storage {
-            // For storage buffers, create BOTH UAV (for compute write) and SRV (for graphics read)
             let stride = element_stride.unwrap_or(4);
             debug_assert!(
                 stride > 0 && (logical_size as u32).is_multiple_of(stride),
@@ -874,7 +855,6 @@ pub(super) fn create(
             );
             let num_elements = (logical_size as u32) / stride;
 
-            // Register UAV to get the next available descriptor offset
             let uav_offset = logical_device
                 .descriptors
                 .lock()
@@ -882,9 +862,8 @@ pub(super) fn create(
                 .resource_registry
                 .register_buffer_uav(handle);
 
-            // Create UAV descriptor for RWStructuredBuffer (compute write access)
             let uav_desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-                Format: DXGI_FORMAT_UNKNOWN, // Required for structured buffers
+                Format: DXGI_FORMAT_UNKNOWN,
                 ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
                     Buffer: D3D12_BUFFER_UAV {
@@ -909,7 +888,6 @@ pub(super) fn create(
                     .CreateUnorderedAccessView(&resource, None, Some(&uav_desc), uav_cpu_handle);
             }
 
-            // Also register and create SRV for read-only graphics access (StructuredBuffer)
             let srv_offset = logical_device
                 .descriptors
                 .lock()
@@ -918,7 +896,7 @@ pub(super) fn create(
                 .register_buffer_srv(handle);
 
             let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-                Format: DXGI_FORMAT_UNKNOWN, // Required for structured buffers
+                Format: DXGI_FORMAT_UNKNOWN,
                 ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
                 Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                 Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
@@ -951,7 +929,6 @@ pub(super) fn create(
             );
             (Some(uav_offset), Some(srv_offset))
         } else {
-            // For uniform buffers, create a CBV (ConstantBuffer pattern)
             let cbv_offset = logical_device
                 .descriptors
                 .lock()
@@ -959,14 +936,12 @@ pub(super) fn create(
                 .resource_registry
                 .register_buffer_cbv(handle);
 
-            // CBV size must be 256-byte aligned
             let aligned_size = (logical_size + 255) & !255;
 
             if aligned_size > allocation_size {
                 anyhow::bail!("uniform buffer CBV size {aligned_size} exceeds allocation {allocation_size}");
             }
 
-            // Create CBV descriptor
             let cbv_desc = D3D12_CONSTANT_BUFFER_VIEW_DESC {
                 BufferLocation: unsafe { resource.GetGPUVirtualAddress() },
                 SizeInBytes: aligned_size as u32,
@@ -985,7 +960,7 @@ pub(super) fn create(
             }
 
             tracing::debug!("Created CBV for buffer {} at heap offset {}", handle, cbv_offset);
-            (Some(cbv_offset), None) // No SRV for uniform buffers
+            (Some(cbv_offset), None)
         }
     } else {
         (None, None)
@@ -1318,9 +1293,6 @@ pub(super) fn set_logical_size(
 /// descriptor slots for deferred deletion after in-flight GPU work completes.
 /// For views, only the descriptor slots are deferred.
 pub(super) fn destroy(state: &mut Dx12State, buffer_handle: BufferHandle) {
-    // Drop the buffers write lock before context attribution: the submission worker
-    // holds sc Mutex then buffers.read() (bind_to_bindless_heap); holding buffers.write()
-    // here while waiting on sc would invert that order and deadlock.
     let Some(buffer) = ({
         let mut buffers = state.buffers.write().unwrap();
         buffers.entries.remove(&buffer_handle)
@@ -1352,7 +1324,6 @@ pub(super) fn destroy(state: &mut Dx12State, buffer_handle: BufferHandle) {
     if buffer.coherent_readback_mapped.is_some() {
         let no_write = D3D12_RANGE { Begin: 0, End: 0 };
         if buffer.is_withdraw_staging {
-            // Withdraw staging maps the primary READBACK resource directly.
             unsafe { buffer.resource.Unmap(0, Some(&no_write)) };
         } else if let Some(ref rb) = buffer.coherent_readback {
             unsafe { rb.Unmap(0, Some(&no_write)) };
@@ -1499,7 +1470,6 @@ pub(super) fn create_view(
         if num_elements == 0 {
             (None, None)
         } else {
-            // UAV descriptor
             let uav_offset = logical_device
                 .descriptors
                 .lock()
@@ -1533,7 +1503,6 @@ pub(super) fn create_view(
                     .CreateUnorderedAccessView(&resource, None, Some(&uav_desc), uav_cpu_handle);
             }
 
-            // SRV descriptor
             let srv_offset = logical_device
                 .descriptors
                 .lock()
@@ -1614,7 +1583,7 @@ pub(super) fn create_view(
 
 /// Max size for the staging/upload buffer used in chunked writes.
 /// Large uploads are split into chunks of this size to avoid massive staging allocations.
-const UPLOAD_CHUNK_SIZE: u64 = 16 * 1024 * 1024; // 16 MB
+const UPLOAD_CHUNK_SIZE: u64 = 16 * 1024 * 1024;
 
 /// Size of the per-device zero-filled UPLOAD-heap buffer used as the source for
 /// `CopyBufferRegion` clears. Matches `UPLOAD_CHUNK_SIZE` so any single chunk fits.
@@ -1632,9 +1601,6 @@ pub(super) fn ensure_upload_buffer(state: &mut Dx12State, buffer_handle: BufferH
             .entries
             .get(&buffer_handle)
             .context("ensure_upload_buffer: invalid handle")?;
-        // Reuse only if the existing staging resource can hold this write's chunk.
-        // Sizing from the first (often tiny) write and then copying a larger payload
-        // into it previously caused STATUS_ACCESS_VIOLATION on Map/copy.
         if let Some(existing) = buffer.upload_buffer.as_ref() {
             let width = unsafe { existing.GetDesc().Width };
             if width >= needed {
@@ -1643,7 +1609,6 @@ pub(super) fn ensure_upload_buffer(state: &mut Dx12State, buffer_handle: BufferH
         }
         buffer.device_handle
     };
-    // Always allocate the full chunk cap so later larger writes can reuse safely.
     let chunk_size = UPLOAD_CHUNK_SIZE;
     let logical_device = state
         .devices
@@ -1757,7 +1722,6 @@ pub(super) fn write(state: &mut Dx12State, buffer_handle: BufferHandle, offset: 
     }
 
     if !buffer.is_storage {
-        // UPLOAD heap: direct map
         let mut mapped_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
         let read_range = D3D12_RANGE { Begin: 0, End: 0 };
         unsafe { buffer.resource.Map(0, Some(&read_range), Some(&mut mapped_ptr)) }.context("Failed to map buffer")?;
@@ -1772,7 +1736,6 @@ pub(super) fn write(state: &mut Dx12State, buffer_handle: BufferHandle, offset: 
         return Ok(());
     }
 
-    // Storage buffer (DEFAULT heap): chunked upload via a capped-size staging buffer.
     let data_len = data.len() as u64;
     let needed_chunk = data_len.min(UPLOAD_CHUNK_SIZE);
 
@@ -1780,8 +1743,6 @@ pub(super) fn write(state: &mut Dx12State, buffer_handle: BufferHandle, offset: 
     let main_resource = buffer.resource.clone();
     drop(buffers_read);
 
-    // Ensure staging exists and is large enough for this write (grows if a prior
-    // smaller write created an undersized upload buffer).
     ensure_upload_buffer(state, buffer_handle, needed_chunk)?;
 
     let upload_buf = state
@@ -1795,16 +1756,13 @@ pub(super) fn write(state: &mut Dx12State, buffer_handle: BufferHandle, offset: 
         .as_ref()
         .unwrap()
         .clone();
-    // Chunk against the real staging resource width, not this write's byte length.
     let upload_buf_size = unsafe { upload_buf.GetDesc().Width }.clamp(1, UPLOAD_CHUNK_SIZE);
 
-    // Upload in chunks
     let mut written = 0u64;
     while written < data_len {
         let this_chunk = (data_len - written).min(upload_buf_size);
         let src_slice = &data[(written as usize)..((written + this_chunk) as usize)];
 
-        // Map, copy data, unmap
         let mut mapped: *mut std::ffi::c_void = std::ptr::null_mut();
         let no_read = D3D12_RANGE { Begin: 0, End: 0 };
         unsafe { upload_buf.Map(0, Some(&no_read), Some(&mut mapped)) }.context("Failed to map upload buffer")?;
@@ -1817,7 +1775,6 @@ pub(super) fn write(state: &mut Dx12State, buffer_handle: BufferHandle, offset: 
         };
         unsafe { upload_buf.Unmap(0, Some(&write_range)) };
 
-        // GPU copy from staging to main buffer
         let device = state.devices.get(&device_handle).context("Invalid device handle")?;
 
         let alloc: ID3D12CommandAllocator =
@@ -1953,9 +1910,6 @@ pub(super) fn clear(
     }
 
     if buffer.is_storage {
-        // DEFAULT heap storage buffer: zero-fill via CopyBufferRegion from the device's
-        // zero buffer. Unlike ClearUnorderedAccessViewUint, CopyBufferRegion has no
-        // per-device shared-descriptor aliasing hazard.
         let device = state.devices.get(&device_handle).context("Invalid device handle")?;
 
         let copy_allocator: ID3D12CommandAllocator =
@@ -2017,7 +1971,6 @@ pub(super) fn clear(
             anyhow::bail!("Runtime removed during buffer clear: {:?}", removed_reason);
         }
     } else {
-        // UPLOAD heap: CPU-accessible, just memset
         let mut mapped: *mut std::ffi::c_void = std::ptr::null_mut();
         let no_read = D3D12_RANGE { Begin: 0, End: 0 };
         unsafe { buffer.resource.Map(0, Some(&no_read), Some(&mut mapped)) }.context("Failed to map buffer")?;

@@ -102,7 +102,6 @@ impl Renamer<'_> {
                 ty,
                 init,
             } => {
-                // The initializer cannot see the binding it introduces.
                 let init = self.expr(init);
                 Stmt::Let {
                     name: self.bind(name, SymbolKind::Local),
@@ -312,7 +311,6 @@ mod tests {
 
     #[test]
     fn rename_follows_rust_scoping() {
-        // fn k(x: &mut [f32]) { let v = 1.0; if .. { let v = v + 2.0; x[0] = v; } x[1] = v; }
         let k = kernel(
             vec![KernelParam::buffer_read_write("x", ElementType::F32)],
             vec![

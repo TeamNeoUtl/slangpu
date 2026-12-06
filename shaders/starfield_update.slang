@@ -1,4 +1,3 @@
-// Starfield compute shader - updates star z-positions for 3D flying effect
 
 import goldy_exp;
 

@@ -76,21 +76,17 @@ impl CudaPhysKind {
 /// Pick a physical kind from the current requirement union.
 fn choose_kind(req: CudaBufferReq) -> CudaPhysKind {
     let kernel = req.contains(CudaBufferReq::KERNEL);
-    // VERTEX and SHADER both need a DX12-visible backing for the companion.
     let dx12_visible = req.contains(CudaBufferReq::VERTEX) || req.contains(CudaBufferReq::SHADER);
     match (kernel, dx12_visible) {
         (true, true) => CudaPhysKind::NativeAndTwin,
         (true, false) => CudaPhysKind::Native,
         (false, true) => CudaPhysKind::Shared,
-        // Host/transfer-only (e.g. deposit Copy before the first VERTEX bind) lands
-        // provisional Native; VERTEX/SHADER without KERNEL promotes to Shared.
         (false, false) => CudaPhysKind::Native,
     }
 }
 
 /// Leak a `CudaSlice` that aliases external memory so Drop does not `cuMemFree`.
 pub(super) fn leak_shared_buffer_slice(slice: CudaSlice<u8>) {
-    // cudarc: leak releases ownership without freeing the device pointer.
     let _ = slice.leak();
 }
 
@@ -103,16 +99,13 @@ impl CudaBackend {
         if self.buffers.get(&buffer).is_some_and(|b| b.readback) {
             return Ok(());
         }
-        // Views share the parent allocation — materialize the parent, then refresh the view.
         if let Some(parent) = self.buffers.get(&buffer).and_then(|b| b.parent) {
             self.fold_view_pending_into_parent(buffer)?;
             self.ensure_buffer_requirements(parent, req)?;
             self.sync_view_from_parent(buffer, parent)?;
-            // Mirror requirements on the view for diagnostics / later ensure short-circuit.
             if let Some(buf) = self.buffers.get_mut(&buffer) {
                 buf.requirements |= req;
             }
-            // View has its own bindless slot; register a sub-range SRV/CBV on the twin.
             if req.contains(CudaBufferReq::SHADER) || req.contains(CudaBufferReq::VERTEX) {
                 self.register_buffer_bindless_descriptor(buffer)?;
             }
@@ -195,7 +188,6 @@ impl CudaBackend {
             parent_buf.bump_content_epoch();
             Ok(())
         } else {
-            // Parent already physical — sync the view then write through it.
             self.sync_view_from_parent(view, parent)?;
             let n = (data.len() as u64).min(view_size) as usize;
             self.write_buffer_physical(view, 0, &data[..n])
@@ -305,7 +297,6 @@ impl CudaBackend {
         let cuda_ctx = Arc::clone(&self.device(device)?.ctx);
         let stream = Arc::clone(&self.device(device)?.alloc_stream);
         let backing = create_shared_buffer_backing(&companion, &cuda_ctx, &stream, capacity)?;
-        // SAFETY: mapped external alloc; freed only via SharedBufferBacking drop after leak.
         let slice = unsafe { stream.upgrade_device_ptr::<u8>(backing.import.device_ptr, capacity.max(4) as usize) };
         let buf = self.buffers.get_mut(&buffer).unwrap();
         buf.memory = Some(Arc::new(Mutex::new(slice)));
@@ -336,7 +327,7 @@ impl CudaBackend {
         let backing = create_shared_buffer_backing(&companion, &cuda_ctx, &stream, capacity)?;
         let buf = self.buffers.get_mut(&buffer).unwrap();
         buf.shared = Some(Arc::new(backing));
-        buf.shared_epoch = u64::MAX; // force refresh
+        buf.shared_epoch = u64::MAX;
         self.register_buffer_bindless_descriptor(buffer)?;
         Ok(())
     }
@@ -395,10 +386,8 @@ impl CudaBackend {
             stream.synchronize().context("CUDA: Native→Shared synchronize")?;
         }
 
-        // Drop native allocation (not external).
         drop(old_memory);
 
-        // SAFETY: mapped external alloc; freed only via SharedBufferBacking drop after leak.
         let slice = unsafe { stream.upgrade_device_ptr::<u8>(backing.import.device_ptr, capacity.max(4) as usize) };
         let buf = self.buffers.get_mut(&buffer).unwrap();
         buf.memory = Some(Arc::new(Mutex::new(slice)));
@@ -423,7 +412,6 @@ impl CudaBackend {
             bail!("CUDA: promote Shared without shared backing");
         };
 
-        // DX12 may still be reading the import as an IA VB from the prior draw.
         let companion = Arc::clone(
             self.device(device)?
                 .dx12
@@ -455,11 +443,8 @@ impl CudaBackend {
         }
         worker.flush().context("CUDA: flush worker after retained eviction")?;
 
-        // Views alias the parent's Shared CudaSlice Arc (count was parent+views).
-        // Detach them so try_unwrap can leak the external slice without cuMemFree.
         self.detach_child_view_memory(buffer);
 
-        // Take the external slice Arc so we can leak it after copy (Drop must not free).
         let old_memory = self
             .buffers
             .get_mut(&buffer)
@@ -485,7 +470,6 @@ impl CudaBackend {
                 let (ptr, _) = view.device_ptr(&gpu.alloc_stream);
                 ptr
             };
-            // Account for CudaBuffer views that shift into a parent allocation.
             let src_ptr = src_ptr + offset;
             unsafe {
                 cudarc::driver::result::memcpy_dtod_async(dst_ptr, src_ptr, nbytes, gpu.alloc_stream.cu_stream())
@@ -499,8 +483,6 @@ impl CudaBackend {
                 leak_shared_buffer_slice(mutex.into_inner().unwrap_or_else(|e| e.into_inner()));
             }
             Err(still_shared) => {
-                // Retained ops or another alias still holds the Arc — forget so Drop
-                // cannot cuMemFree the import (owned by SharedBufferBacking).
                 tracing::debug!(
                     count = Arc::strong_count(&still_shared),
                     "CUDA: promote Shared→native: external slice Arc still shared after view detach; leaking"
@@ -642,15 +624,12 @@ impl CudaBackend {
             .as_ref()
             .context("CUDA/DX12: companion required for bindless descriptor")?;
         if kind == crate::types::BufferKind::Broadcast {
-            // Graphics shaders bind Broadcast as ConstantBuffer<> (UniformCbv).
             companion
                 .bindless
                 .write_buffer_cbv(&companion.device, slot, &shared.d3d12_resource, size)?;
         } else {
             let view_stride = stride.max(4);
             let first_element = (offset / u64::from(view_stride)) as u32;
-            // NumElements must not imply a view larger than the resource (D3D12 removes the
-            // device / drops draws). Use the view stride, not the logical element stride.
             let num_elements = (size / u64::from(view_stride)).max(1) as u32;
             companion.bindless.write_buffer_srv(
                 &companion.device,
@@ -668,7 +647,6 @@ impl CudaBackend {
 fn compatible(have: CudaPhysKind, want: CudaPhysKind) -> bool {
     match (have, want) {
         (a, b) if a == b => true,
-        // Stronger backings satisfy weaker needs.
         (CudaPhysKind::NativeAndTwin, CudaPhysKind::Native) => true,
         (CudaPhysKind::NativeAndTwin, CudaPhysKind::Shared) => true,
         (CudaPhysKind::Shared, CudaPhysKind::Shared) => true,

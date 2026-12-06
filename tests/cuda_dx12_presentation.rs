@@ -27,7 +27,6 @@ mod cuda_dx12_present_lock;
 use cuda_dx12_present_lock::CudaDx12PresentLock;
 
 fn try_cuda_instance() -> Option<Instance> {
-    // SAFETY: test process; GOLDY_BACKEND is read during Instance::new.
     unsafe { std::env::set_var("GOLDY_BACKEND", "cuda") };
     Instance::new().ok().filter(|i| {
         i.enumerate_adapters()
@@ -42,13 +41,11 @@ struct TestWindow {
 
 impl TestWindow {
     fn create(width: i32, height: i32) -> windows::core::Result<Self> {
-        // Built-in STATIC class avoids Win32_Graphics_Gdi (RegisterClassW).
         let hwnd = unsafe {
             CreateWindowExW(
                 Default::default(),
                 w!("STATIC"),
                 w!("goldy cuda present test"),
-                // Hidden: unit tests must not pop visible windows/dialogs.
                 WS_OVERLAPPEDWINDOW,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -167,8 +164,6 @@ fn cuda_compute_to_present_multi_frame() {
         let claim = present_tx.claim(&mut submission).expect("claim");
         claim.consume().expect("present");
 
-        // Present publishes completion on the Goldy/CUDA timeline. Waiting on the
-        // compute submit value must succeed (same namespace; present >= compute).
         goldy::test_support::wait_until(&ctx, compute_tv)
             .unwrap_or_else(|e| panic!("frame {frame_i}: wait_until({compute_tv}) failed: {e:#}"));
         assert!(
@@ -178,8 +173,6 @@ fn cuda_compute_to_present_multi_frame() {
         );
     }
 
-    // New Scheme each frame above is correctness-only; still assert the present path
-    // no longer requires CUDA handoff/flush when submit tails signal the fence.
     let stats = device.cuda_path_stats_for_test().expect("CUDA stats");
     assert_eq!(
         stats.present_handoffs, 0,

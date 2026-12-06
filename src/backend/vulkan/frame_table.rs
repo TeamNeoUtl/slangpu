@@ -594,7 +594,6 @@ fn reserve_row_legacy(ft: &ContextFrameTable, row: u32, ld: &LogicalDevice) -> R
             continue;
         }
         if prev > 0 {
-            // Safety net if a prior legacy submit forgot to clear the token.
             let _guard = ld.queue_lock.lock().unwrap();
             unsafe { ld.device.queue_wait_idle(ld.queue) }.context("frame table legacy row wait")?;
         }

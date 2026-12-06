@@ -210,8 +210,6 @@ pub(super) fn wait_until_device_seq_at_least(
             return false;
         }
         let remaining = timeout.saturating_sub(start.elapsed());
-        // Drive retirement through Metal: completion-handler condvar can report
-        // completion before `MTLSharedEvent::signaled_value` advances.
         if let Some(cb) = oldest_in_flight_cb(state, device) {
             cb.wait_until_completed();
             for sc_arc in state.contexts.values() {
@@ -222,8 +220,6 @@ pub(super) fn wait_until_device_seq_at_least(
             }
             continue;
         }
-        // Wait on the completion-handler condvar; by the time it fires the shared
-        // event has already been signalled for that submission.
         let found_waiter = state.contexts.values().find_map(|sc_arc| {
             let sc = sc_arc.lock().unwrap();
             if sc.device == device && sc.timeline_event.as_ref().signaled_value() < seq {
@@ -236,8 +232,6 @@ pub(super) fn wait_until_device_seq_at_least(
             let _ = waiter.wait_until(seq, remaining);
             continue;
         }
-        // No in-flight CBs and no live context below `seq`, yet `device_retired` lags.
-        // Context destroy should have floored `retired_floor` before removal.
         debug_assert!(
             device_retired(state, device) >= seq,
             "device_retired ({}) lagged seq ({}) with nothing left to wait on",

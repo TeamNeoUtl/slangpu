@@ -129,7 +129,6 @@ impl<'a> Rewriter<'a> {
                     else_body: else_body.as_ref().map(|b| self.block(b)),
                 });
             }
-            // The condition is re-evaluated after the body; leave its loads on memory.
             Stmt::While { cond, body } => out.push(Stmt::While {
                 cond: cond.clone(),
                 body: self.block(body),
@@ -308,7 +307,6 @@ impl<'a> Rewriter<'a> {
                     None => self.collect_loads(base, loads),
                 }
             }
-            // Only the left operand is evaluated unconditionally.
             Expr::Binary {
                 op: BinOp::And | BinOp::Or,
                 left,

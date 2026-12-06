@@ -44,7 +44,6 @@ public class SchemeTests
         }
         catch (GoldyException ex) when (ex.Message.Contains("adapter", StringComparison.OrdinalIgnoreCase))
         {
-            // No GPU in CI — skip gracefully.
         }
     }
 
@@ -98,7 +97,6 @@ public class SchemeTests
         }
         catch (GoldyException ex) when (ex.Message.Contains("adapter", StringComparison.OrdinalIgnoreCase))
         {
-            // No GPU in CI — skip gracefully.
         }
     }
 
@@ -137,7 +135,6 @@ public class SchemeTests
         }
         catch (GoldyException ex) when (ex.Message.Contains("adapter", StringComparison.OrdinalIgnoreCase))
         {
-            // No GPU in CI — skip gracefully.
         }
     }
 
@@ -204,7 +201,6 @@ public class SchemeTests
         }
         catch (GoldyException ex) when (ex.Message.Contains("adapter", StringComparison.OrdinalIgnoreCase))
         {
-            // No GPU in CI — skip gracefully.
         }
     }
 

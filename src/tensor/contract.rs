@@ -128,7 +128,6 @@ fn reduction_axis_must_exist() {
 
 #[test]
 fn matmul_shape_rules() {
-    // Covered via TensorRecorder on GPU; lock the host shape helper here by constructing shapes.
     assert_eq!(TensorShape::matrix(2, 3).dims(), &[2, 3]);
     assert_eq!(TensorShape::vector(4).numel().unwrap(), 4);
     assert_eq!(TensorShape::scalar().numel().unwrap(), 1);

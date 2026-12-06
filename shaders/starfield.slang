@@ -1,5 +1,3 @@
-// 3D Starfield - flying forward through space
-// Uses vertex time attribute for animation (same pattern as plasma/tunnel)
 
 struct VertexInput {
     float2 position : POSITION;
@@ -38,16 +36,12 @@ float4 fs_main(VertexOutput input) : SV_Target {
     for (int i = 0; i < num_stars; i++) {
         float fi = float(i);
         
-        // Random angle for each star
         float angle = hash(fi) * 6.28318;
-        // Random max distance (how far from center it can go)
         float max_dist = 0.3 + hash(fi + 50.0) * 1.2;
         
-        // All stars cycle at same speed, just different phases
         float phase = hash(fi + 100.0);
         float cycle = frac(t * speed + phase);
         
-        // Distance from center increases as cycle goes 0->1
         float dist = max_dist * cycle;
         
         float star_x = cos(angle) * dist;
@@ -55,13 +49,10 @@ float4 fs_main(VertexOutput input) : SV_Target {
         
         float pixel_dist = length(uv - float2(star_x, star_y));
         
-        // Size increases with distance (closer = bigger)
         float size = 0.002 + cycle * 0.015;
         
-        // Brightness increases with distance
         float brightness = cycle * smoothstep(size, 0.0, pixel_dist);
         
-        // Fade in at spawn
         float fade = smoothstep(0.0, 0.1, cycle);
         
         color += float3(0.9, 0.95, 1.0) * brightness * fade;

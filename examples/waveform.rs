@@ -35,13 +35,11 @@ fn generate_waveform(time: f32, channel: usize) -> Vec<f32> {
             let x = i as f32 / NUM_SAMPLES as f32 * 6.0;
             let mut y = 0.0;
 
-            // Superposition of different frequencies
             y += (x * freq + time * 2.0 + phase).sin() * 0.3;
             y += (x * freq * 2.3 + time * 1.7 + phase).sin() * 0.2;
             y += (x * freq * 3.7 + time * 0.9 + phase).cos() * 0.15;
             y += (x * freq * 5.1 + time * 2.3 + phase).sin() * 0.1;
 
-            // Add some noise
             let noise = ((i as f32 * 1234.5 + time * 100.0).sin() * 43_758.547_f32).fract() - 0.5;
             y += noise * 0.05;
 

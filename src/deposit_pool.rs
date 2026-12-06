@@ -61,7 +61,6 @@ impl DepositExchangePool {
             }
         }
 
-        // Scattered buffers are word-structured; odd-length deposits still copy only `need` bytes.
         let capacity = need.next_multiple_of(4);
         let device = ctx.runtime().inner.handle;
         let handle = {

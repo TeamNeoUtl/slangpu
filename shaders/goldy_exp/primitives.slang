@@ -1,37 +1,27 @@
-// Procedural geometry helpers for Goldy shaders (EXPERIMENTAL)
-// Part of the goldy_exp module
-//
-// These functions generate geometry from vertex IDs, eliminating the need
-// for vertex buffers in many common cases. This is the "Goldy way" - 
-// let the GPU generate geometry procedurally.
 
 implementing goldy_exp;
 
-// ============================================================================
-// Quad Geometry (6 vertices per quad, 2 triangles)
-// Used for instanced rendering of particles, sprites, UI elements, etc.
-// ============================================================================
 
 /// Quad vertices in local space [-1, 1]
 /// Triangle 1: bottom-left, bottom-right, top-right
 /// Triangle 2: bottom-left, top-right, top-left
 static const float2 QUAD_VERTS[6] = {
-    float2(-1.0, -1.0),  // 0: bottom-left
-    float2( 1.0, -1.0),  // 1: bottom-right
-    float2( 1.0,  1.0),  // 2: top-right
-    float2(-1.0, -1.0),  // 3: bottom-left
-    float2( 1.0,  1.0),  // 4: top-right
-    float2(-1.0,  1.0),  // 5: top-left
+    float2(-1.0, -1.0),
+    float2( 1.0, -1.0),
+    float2( 1.0,  1.0),
+    float2(-1.0, -1.0),
+    float2( 1.0,  1.0),
+    float2(-1.0,  1.0),
 };
 
 /// UV coordinates for quad vertices (0,0) at bottom-left, (1,1) at top-right
 static const float2 QUAD_UVS[6] = {
-    float2(0.0, 0.0),  // 0: bottom-left
-    float2(1.0, 0.0),  // 1: bottom-right
-    float2(1.0, 1.0),  // 2: top-right
-    float2(0.0, 0.0),  // 3: bottom-left
-    float2(1.0, 1.0),  // 4: top-right
-    float2(0.0, 1.0),  // 5: top-left
+    float2(0.0, 0.0),
+    float2(1.0, 0.0),
+    float2(1.0, 1.0),
+    float2(0.0, 0.0),
+    float2(1.0, 1.0),
+    float2(0.0, 1.0),
 };
 
 /// Get quad vertex position in [-1, 1] local space
@@ -68,10 +58,6 @@ public float2 quad_position_rotated(uint vertex_id, float2 center, float size, f
     return center + rotated;
 }
 
-// ============================================================================
-// Billboard Geometry (camera-facing quads in 3D)
-// Used for particle effects, sprites in 3D space, etc.
-// ============================================================================
 
 /// Get billboard vertex position in world space
 /// The quad always faces the camera.
@@ -102,10 +88,6 @@ public float3 billboard_cylindrical_offset(float3 center, float3 cam_right, floa
     return center + cam_right * horizontal_offset;
 }
 
-// ============================================================================
-// Fullscreen Triangle (3 vertices, covers entire screen)
-// More efficient than fullscreen quad - use draw(0..3, 0..1) or draw_fullscreen()
-// ============================================================================
 
 /// Get fullscreen triangle position in clip space
 /// Generates a triangle that extends beyond [-1,1] to cover entire screen
@@ -125,10 +107,6 @@ public float2 fullscreen_uv(uint vertex_id) {
     );
 }
 
-// ============================================================================
-// Line Geometry (2 vertices per line)
-// Used for debug visualization, wireframe effects
-// ============================================================================
 
 /// Get line vertex position (0 = start, 1 = end)
 public float2 line_position(uint vertex_id, float2 start, float2 end) {

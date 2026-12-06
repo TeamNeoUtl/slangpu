@@ -1,11 +1,8 @@
-// Particle simulation compute shader
-// Updates particle positions and velocities
 
 import goldy_exp;
 
 
 static const float2 gravity = float2(0.0, -0.3);
-// Per-second damping factor (0.998^60 ≈ 0.887 — tuned at 60fps originally)
 static const float dampingPerSecond = 0.887;
 
 [goldy_compute]

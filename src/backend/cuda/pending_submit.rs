@@ -20,13 +20,11 @@ pub(super) use super::capture_gate::lock_capture_alloc_gate;
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct U64Word(u64);
-// SAFETY: plain POD matching a device pointer / handle word.
 unsafe impl DeviceRepr for U64Word {}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct U32Word(u32);
-// SAFETY: plain POD matching a CUDA `unsigned int` kernel parameter.
 unsafe impl DeviceRepr for U32Word {}
 
 /// GPU/host work recorded under the backend lock, executed without it.
@@ -310,7 +308,6 @@ pub(super) enum CudaOp {
 #[derive(Clone, Copy)]
 pub(super) struct SendExternalSemaphore(pub cudarc::driver::sys::CUexternalSemaphore);
 #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
-// SAFETY: handle is process-local and only touched under Goldy's submit serialization.
 unsafe impl Send for SendExternalSemaphore {}
 #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
 unsafe impl Sync for SendExternalSemaphore {}
@@ -338,14 +335,11 @@ pub(super) fn op_is_graph_safe(op: &CudaOp) -> bool {
         } => *graph_capture_ok && !keep_alive_textures.iter().any(|tex| tex.is_imported()),
         CudaOp::Clear { .. } | CudaOp::WriteFromHost { .. } => true,
         CudaOp::MatMul { .. } => true,
-        // Same-allocation copies allocate scratch during execute, which is not capturable.
         CudaOp::Copy { src, dst, .. } => !Arc::ptr_eq(src, dst),
         CudaOp::WriteTextureFromHost { texture, .. } | CudaOp::CopyBufferToTexture { texture, .. } => {
             !texture.is_imported()
         }
         CudaOp::CopyTexture { src, dst, .. } => !src.is_imported() && !dst.is_imported(),
-        // Inline `Write`/`WriteTexture` own a `Vec<u8>` whose address is not a
-        // stable pinned allocation. External fences are frame-varying.
         _ => false,
     }
 }
@@ -584,7 +578,6 @@ mod graph_safe_tests {
 
     #[test]
     fn last_stream_segment_mut_appends_when_ending_on_graph() {
-        // Graph segment with empty ops is unusual but exercises the helper.
         let mut segments = vec![CudaOpSegment::Graph(Vec::new())];
         let stream = last_stream_segment_mut(&mut segments);
         assert!(stream.is_empty());
@@ -1093,7 +1086,6 @@ fn launch_direct(
         block_dim: (workgroup_size[0], workgroup_size[1], workgroup_size[2]),
         shared_mem_bytes: 0,
     };
-    // SAFETY: argument order/types match the Slang CUDA entry signature.
     unsafe {
         let mut builder = stream.launch_builder(function);
         for arg in args {
@@ -1130,15 +1122,12 @@ fn launch_indirect_for_capture(
     status_ptr: u64,
     max_grid: (u32, u32, u32),
 ) -> Result<()> {
-    // Pass baked device pointers as POD words so cudarc does not create
-    // cross-stream wait edges that invalidate THREAD_LOCAL capture.
     let shape_arg = U64Word(shape_ptr);
     let slot_arg = U64Word(node_slot_ptr);
     let status_arg = U64Word(status_ptr);
     let max_x = U32Word(max_grid.0);
     let max_y = U32Word(max_grid.1);
     let max_z = U32Word(max_grid.2);
-    // SAFETY: updater signature matches goldy_apply_dispatch_shape.
     unsafe {
         stream
             .launch_builder(updater)
@@ -1155,7 +1144,6 @@ fn launch_indirect_for_capture(
             })
             .context("CUDA: updater launch failed during graph capture")?;
     }
-    // Placeholder consumer grid; the updater sets the real grid before each graph launch.
     launch_direct(
         stream,
         Some("<indirect-capture>"),
@@ -1193,7 +1181,6 @@ fn launch_indirect_fallback(
             .memcpy_dtoh(&view, &mut host[..])
             .context("CUDA: indirect shape DtoH failed")?;
     }
-    // Ensure the copy completes before reading host bytes for the launch config.
     stream
         .synchronize()
         .context("CUDA: synchronize after indirect shape DtoH failed")?;
@@ -1233,7 +1220,6 @@ pub(super) fn finalize_indirect_capture(
     cu_graph: cudarc::driver::sys::CUgraph,
     ops: &[CudaOp],
 ) -> Result<()> {
-    // Kernel-node ordinal among all captured kernel nodes.
     let mut kernel_ordinal = 0usize;
     for op in ops {
         match op {
@@ -1241,7 +1227,6 @@ pub(super) fn finalize_indirect_capture(
                 kernel_ordinal += 1;
             }
             CudaOp::LaunchIndirect { node_slot, .. } => {
-                // Updater is kernel_ordinal; consumer is kernel_ordinal + 1.
                 let consumer_ordinal = kernel_ordinal + 1;
                 let dev_node = retained_graph::make_kernel_node_device_updatable(cu_graph, consumer_ordinal)?;
                 let mut slot = node_slot.lock().unwrap();
@@ -1250,8 +1235,6 @@ pub(super) fn finalize_indirect_capture(
                     .context("CUDA: write CUgraphDeviceNode into updater slot failed")?;
                 kernel_ordinal += 2;
             }
-            // Memcpy/memset nodes are not kernel nodes; skip them when counting
-            // device-updatable consumers.
             CudaOp::Clear { .. }
             | CudaOp::Write { .. }
             | CudaOp::WriteFromHost { .. }
@@ -1278,9 +1261,6 @@ pub(super) fn capture_partition_graph(
     ops: &[CudaOp],
 ) -> Result<retained_graph::OwnedCudaGraph> {
     use cudarc::driver::sys;
-    // Allocations live on the device alloc stream. `device_ptr(submit_stream)`
-    // inserts `cuStreamWaitEvent` for those alloc events. Doing that *during*
-    // THREAD_LOCAL capture invalidates the graph, so prime waits first.
     prime_submit_waits_for_ops(stream, ops)?;
     stream
         .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)
@@ -1395,8 +1375,6 @@ impl PendingSubmit for CudaPendingSubmit {
             validate,
         } = *self;
         let body_result: Result<(), anyhow::Error> = (|| {
-            // Hold across prefix + capture: API-thread `device_ptr` / alloc on another
-            // stream during THREAD_LOCAL capture is CUDA_ERROR_STREAM_CAPTURE_ISOLATION.
             let _capture_gate = matches!(&body, CudaSubmitBody::CaptureAndLaunch { .. }).then(lock_capture_alloc_gate);
             {
                 let _tz = crate::tracy_zone!("goldy.submit_worker.cuda.prefix");
@@ -1524,8 +1502,6 @@ impl PendingSubmit for CudaPendingSubmit {
             }
             Ok(())
         })();
-        // Always publish the completion event so wait_until cannot observe
-        // submitted_epoch >= tv with recorded=false (skipped/`?` before record).
         let finish_result = {
             let _tz = crate::tracy_zone!("goldy.submit_worker.cuda.finish");
             finish_submit(&stream, &context, fence_value, &completion_event, &event_ledger)
@@ -1617,12 +1593,9 @@ fn capture_copy_from_host(
     dst_ptr: u64,
     len: usize,
 ) -> Result<()> {
-    // Baked pointers as POD words, as in `launch_indirect_for_capture`.
     let src_arg = U64Word(src_ptr);
     let dst_arg = U64Word(dst_ptr);
     let len_arg = U32Word(u32::try_from(len).context("CUDA: host-copy length exceeds u32")?);
-    // SAFETY: argument order and types match goldy_copy_from_host; `src_ptr` is a
-    // mapped pinned range kept alive by the retained graph's host pins.
     unsafe {
         stream
             .launch_builder(&kernel.function)

@@ -33,7 +33,7 @@ pub(super) enum DescriptorCategory {
     BufferCbv,
     TextureSrv,
     TextureUav,
-    #[allow(dead_code)] // sampler heap uses `occupy_sampler`, not resource `occupy`
+    #[allow(dead_code)]
     Sampler,
 }
 
@@ -135,7 +135,6 @@ pub(super) struct BindlessHeaps {
     pub registry: std::sync::Mutex<BindlessRegistry>,
 }
 
-// SAFETY: COM heaps used under Goldy's backend lock.
 unsafe impl Send for BindlessHeaps {}
 unsafe impl Sync for BindlessHeaps {}
 
@@ -371,7 +370,6 @@ pub(super) struct CompanionFrameTable {
     pub next_row: AtomicU64,
 }
 
-// SAFETY: resources used under backend lock; mapped pointer is companion-owned.
 unsafe impl Send for CompanionFrameTable {}
 unsafe impl Sync for CompanionFrameTable {}
 
@@ -381,7 +379,6 @@ impl CompanionFrameTable {
         let device_table = create_default_u32_buffer(device, FRAME_TABLE_TABLE_U32S as u32, "cuda_ft_table")?;
         let (staging, staging_mapped) = create_upload_staging(device)?;
 
-        // Protocol slots 0/1 hold selector / table UAVs (Metal-style fixed indices).
         bindless.write_buffer_uav(device, 0, &selector, 0, 1, 4)?;
         bindless.write_buffer_uav(device, 1, &device_table, 0, FRAME_TABLE_TABLE_U32S as u32, 4)?;
 
@@ -419,7 +416,6 @@ impl CompanionFrameTable {
             companion.cpu_wait(prev)?;
         }
 
-        // Pack selector word + row payload into staging (same layout as DX12).
         let staging =
             unsafe { std::slice::from_raw_parts_mut(self.staging_mapped, FRAME_TABLE_STAGING_BYTES as usize) };
         let sel_off = staging_selector_byte_offset(row) as usize;
@@ -436,8 +432,6 @@ impl CompanionFrameTable {
         let src_payload = staging_row_payload_byte_offset(row);
         let src_selector = staging_selector_byte_offset(row);
 
-        // Selector/table are created in UAV and returned to UAV after every prologue so
-        // retained command lists can replay the same barriers safely.
         transition_buffer(
             list,
             &self.staging,

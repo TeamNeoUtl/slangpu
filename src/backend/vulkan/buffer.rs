@@ -101,8 +101,6 @@ pub(super) fn create(
     assert!(logical_size <= allocation_size);
     let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Map access pattern to Vulkan buffer usage flags
-    // All buffers get TRANSFER_SRC | TRANSFER_DST for flexibility
     let mut vk_usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
 
     let is_storage = match access {
@@ -110,7 +108,6 @@ pub(super) fn create(
             vk_usage |= vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::VERTEX_BUFFER
                 | vk::BufferUsageFlags::INDEX_BUFFER;
-            // Indirect dispatch reads 3× u32 (12 bytes) from a storage buffer
             if logical_size >= 12 {
                 vk_usage |= vk::BufferUsageFlags::INDIRECT_BUFFER;
             }
@@ -148,9 +145,6 @@ pub(super) fn create(
 
     let mem_requirements = unsafe { logical_device.device.get_buffer_memory_requirements(buffer) };
 
-    // Storage buffers → DEVICE_LOCAL for GPU compute performance, unless CPU_READABLE/CPU_WRITABLE
-    // (host-visible storage for persistent map + stable UAV bindless use).
-    // Uniform buffers → HOST_VISIBLE|HOST_COHERENT for frequent CPU writes.
     let desired_flags = if is_storage {
         if cpu_readable || cpu_writable {
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT
@@ -185,9 +179,6 @@ pub(super) fn create(
 
     unsafe { logical_device.device.bind_buffer_memory(buffer, memory, 0) }.context("Failed to bind buffer memory")?;
 
-    // Staging buffer is created lazily on first write() to avoid doubling memory
-    // for buffers that are only GPU-written (intermediate compute buffers, pool backing).
-    // Clear uses vkCmdFillBuffer (GPU-side) so staging isn't needed for that.
     let (staging_buffer, staging_memory) = (None, None);
 
     let host_mapped: Option<usize> = if (cpu_readable || cpu_writable) && is_storage {
@@ -207,7 +198,6 @@ pub(super) fn create(
 
     let handle = buffers.write().unwrap().alloc_handle();
 
-    // Register buffer in bindless descriptor set (UNIFORM or STORAGE)
     let bindless_index = {
         let logical_device = devices.get(&device_handle).unwrap();
         let index = logical_device
@@ -217,7 +207,6 @@ pub(super) fn create(
             .resource_registry
             .register_buffer(handle, is_storage);
 
-        // Update the global descriptor set with this buffer
         if let Some(descriptor_set) = bindless_descriptor_set {
             let buffer_info = vk::DescriptorBufferInfo::default()
                 .buffer(buffer)
@@ -563,8 +552,6 @@ pub(super) fn set_logical_size(
         return Ok(());
     }
 
-    // When growing, the existing staging buffer was sized for the old (smaller) logical
-    // size. Invalidate it so ensure_staging recreates it at the new size.
     if new_logical_size > old_logical {
         let (old_stg_buf, old_stg_mem) = {
             let mut buffers_write = buffers.write().unwrap();
@@ -735,8 +722,6 @@ fn set_logical_size_sparse(
 
     buffers.write().unwrap().entries.get_mut(&buffer_handle).unwrap().size = new_logical_size;
 
-    // When growing, the existing staging buffer was sized for the old (smaller) logical
-    // size. Invalidate it so ensure_staging recreates it at the new size.
     if new_logical_size > old_logical {
         let (old_stg_buf, old_stg_mem) = {
             let mut buffers_write = buffers.write().unwrap();
@@ -1352,10 +1337,6 @@ pub(super) fn create_view(
     let handle = buffers.write().unwrap().alloc_handle();
 
     let bindless_index = if size == 0 {
-        // A zero-byte view has no addressable data; VkDescriptorBufferInfo.range must be > 0
-        // (VUID-VkDescriptorBufferInfo-range-00341), so skip registration entirely.
-        // bindless_handle() returns None, which is correct — zero-size views cannot
-        // be bound to shaders.
         None
     } else {
         let handle_for_registry = handle;
@@ -1529,7 +1510,6 @@ pub(super) fn write(
     offset: u64,
     data: &[u8],
 ) -> Result<()> {
-    // vkMapMemory2 and vkCmdCopyBuffer both require size > 0.
     if data.is_empty() {
         return Ok(());
     }
@@ -1572,7 +1552,6 @@ pub(super) fn write(
         .context("Buffer's device is invalid")?;
 
     if let (Some(stg_buf), Some(stg_mem)) = (buffer.staging_buffer, buffer.staging_memory) {
-        // DEVICE_LOCAL path: write to staging, then GPU copy
         unsafe {
             let ptr = device
                 .map_memory2(stg_mem, offset, data.len() as u64)
@@ -1585,7 +1564,6 @@ pub(super) fn write(
 
         submit_copy(device, stg_buf, buffer.buffer, offset, offset, data.len() as u64)?;
     } else {
-        // HOST_VISIBLE path: direct map
         unsafe {
             let ptr = device
                 .map_memory2(buffer.memory, offset, data.len() as u64)
@@ -1652,11 +1630,9 @@ pub(super) fn clear(
         return Ok(());
     }
 
-    // Allocate command buffer
     let cmd = device.acquire_device_cmd_buffer()?;
     let cmd_buffers = [cmd];
 
-    // Record fill command
     let begin_info = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
 
     unsafe {
@@ -1674,7 +1650,6 @@ pub(super) fn clear(
         device.device.end_command_buffer(cmd)?;
     }
 
-    // Submit and wait
     let submit_info = vk::SubmitInfo::default().command_buffers(&cmd_buffers);
     device.synchronized_queue_submit(&[submit_info], vk::Fence::null())?;
     device.synchronized_queue_wait_idle()?;

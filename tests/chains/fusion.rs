@@ -201,7 +201,6 @@ impl Stage {
             .collect();
         let mut write = self.write as usize % POOL;
         if self.op == Op::Shift && r[0] == write {
-            // In place, a neighbour read races in the unfused dispatch too.
             write = (write + 1) % POOL;
         }
         r.push(write);
@@ -447,7 +446,6 @@ fn expected_rejection(spec: &ChainSpec) -> Option<Expected> {
             return Some(Expected::Grid(k));
         }
     }
-    // Distinct arguments in order of first use: (argument, written, first stage).
     let mut parcels: Vec<(Arg, bool, usize)> = Vec::new();
     for k in 0..spec.stages.len() {
         let a = args(spec, k);
@@ -469,7 +467,6 @@ fn expected_rejection(spec: &ChainSpec) -> Option<Expected> {
     if scalars > 8 {
         return Some(Expected::ScalarLimit(scalars));
     }
-    // A neighbour read of a parcel another stage writes.
     let written = |b: Arg, except: usize| {
         (0..spec.stages.len())
             .filter(|&k| k != except)

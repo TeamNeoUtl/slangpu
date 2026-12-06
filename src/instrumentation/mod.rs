@@ -121,9 +121,7 @@ macro_rules! goldy_event {
 #[cfg(not(feature = "instrumentation"))]
 #[macro_export]
 macro_rules! goldy_event {
-    ($name:expr $(, $($rest:tt)*)?) => {
-        // No-op
-    };
+    ($name:expr $(, $($rest:tt)*)?) => {};
 }
 
 /// A no-op span guard that does nothing when instrumentation is disabled.

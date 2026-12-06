@@ -61,7 +61,6 @@ fn allocate_mtl_storage_buffer(
 
     {
         let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
-        // Attempt 1: fast path — heap has space.
         if let Some(buf) = logical_device
             .heap_allocator
             .lock()
@@ -73,9 +72,6 @@ fn allocate_mtl_storage_buffer(
         }
     }
 
-    // Attempt 2 (non-blocking): drain any GPU work that has already signaled,
-    // compact empty overflow heaps, then retry. Handles the common case where
-    // the GPU finished a frame between the last flush and this allocation.
     {
         let _tz = crate::tracy_zone!("mtl.heap_allocator.drain_reclaim");
         let retired = super::context::device_retired(state, device_handle);
@@ -97,16 +93,6 @@ fn allocate_mtl_storage_buffer(
         }
     }
 
-    // Attempt 3 (non-blocking pressure-relief valve): the overflow-heap cap is
-    // reached and a synchronous drain is unsafe here — this runs with the backend
-    // mutex held, so blocking on a command buffer would deadlock against the GPU
-    // completion handlers that need that same lock. Instead of failing (which the
-    // client turns into a retry storm that spikes VRAM), satisfy the request from a
-    // standalone device buffer, exactly as the jumbo/GPU-only path above does. These
-    // are transient warmup spikes (the CPU racing ahead before caches are warm, more
-    // pronounced under the 2-commit-per-frame split); the direct buffer is tracked as
-    // device-allocated and freed through the normal deletion queue, so steady state
-    // returns to the heap once the GPU catches up.
     crate::signal::push_sync_signal(crate::signal::Signal::Oversubscribed {
         reason: crate::signal::OversubscribedReason::BufferHeap,
         size_hint: allocation_size,
@@ -645,7 +631,6 @@ pub(super) fn destroy(state: &mut MetalState, buffer_handle: BufferHandle) {
                 let registry = device.descriptors.lock().unwrap();
                 registry.buffer_retained_slot_keys(buffer_handle)
             };
-            // Unpin retained CBs that baked this buffer's slots before reclaiming them.
             super::compute::evict_retained_graphs_using_slots(state, device_handle, &slots);
 
             let mut registry = device.descriptors.lock().unwrap();
@@ -661,11 +646,6 @@ pub(super) fn destroy(state: &mut MetalState, buffer_handle: BufferHandle) {
             buffer: buffer.buffer,
             retained_slots,
         };
-        // Hot path: route to the owning context's per-context deletion queue so
-        // the MTL buffer is freed as soon as the context's own timeline retires,
-        // without waiting for device_retired (max over all contexts).
-        // Falls back to the device-level queue (async GC safety net) when there
-        // is no reclamation context installed on the current thread.
         if let Some(h) = ctx_h {
             if let Some(sc_arc) = state.contexts.get(&h) {
                 sc_arc.lock().unwrap().deletion_queue.queue(barrier, deletion);
@@ -739,13 +719,6 @@ pub(super) fn write(state: &MetalState, buffer_handle: BufferHandle, offset: u64
     let device_handle = buffer.device_handle;
     let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Allocate a transient staging buffer (shared storage) populated with the
-    // same bytes and emit a blit `copy_from_buffer` into the destination on
-    // the device queue. Because this blit is committed to the same queue as
-    // all subsequent compute dispatches, Metal serializes it with them and
-    // the GPU is guaranteed to observe the new bytes. The staging buffer is
-    // retained only by the command buffer's autorelease pool, so it is
-    // dropped as soon as the blit completes.
     let staging = logical_device.device.new_buffer_with_data(
         data.as_ptr() as *const _,
         data.len() as u64,
@@ -756,8 +729,6 @@ pub(super) fn write(state: &MetalState, buffer_handle: BufferHandle, offset: u64
     let blit = command_buffer.new_blit_command_encoder();
     blit.copy_from_buffer(&staging, 0, &buffer.buffer, offset, data.len() as u64);
     blit.end_encoding();
-    // Imperative writes are not stamped into `slot_last_seen` / the submission
-    // timeline. Wait so heap memory cannot be recycled while this blit is live.
     command_buffer.commit();
     command_buffer.wait_until_completed();
 

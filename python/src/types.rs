@@ -4,10 +4,6 @@
 
 use pyo3::prelude::*;
 
-// =============================================================================
-// DeviceType
-// =============================================================================
-
 /// Type of GPU device.
 #[pyclass(name = "DeviceType", module = "goldy", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,10 +40,6 @@ impl From<goldy::DeviceType> for PyDeviceType {
     }
 }
 
-// =============================================================================
-// BackendType
-// =============================================================================
-
 /// Graphics backend type.
 #[pyclass(name = "BackendType", module = "goldy", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -72,10 +64,6 @@ impl From<goldy::BackendType> for PyBackendType {
         }
     }
 }
-
-// =============================================================================
-// TextureFormat
-// =============================================================================
 
 /// Texture format for render targets.
 #[pyclass(name = "TextureFormat", module = "goldy", eq, eq_int)]
@@ -130,10 +118,6 @@ impl From<goldy::TextureFormat> for PyTextureFormat {
     }
 }
 
-// =============================================================================
-// BufferKind
-// =============================================================================
-
 /// Data access pattern for buffers.
 ///
 /// Describes how threads will access the buffer, which determines hardware optimization strategies:
@@ -166,10 +150,6 @@ impl From<goldy::BufferKind> for PyBufferKind {
         }
     }
 }
-
-// =============================================================================
-// NodeAccess
-// =============================================================================
 
 /// Per-node resource access for task graph dependency tracking.
 #[pyclass(name = "NodeAccess", module = "goldy", eq, eq_int)]
@@ -244,10 +224,6 @@ impl From<PyResourceAccess> for goldy::ResourceAccess {
     }
 }
 
-// =============================================================================
-// TextureKind
-// =============================================================================
-
 /// Spatial access pattern for textures.
 ///
 /// Describes how the texture will be accessed, which determines hardware optimization strategies:
@@ -286,10 +262,6 @@ impl From<goldy::TextureKind> for PyTextureKind {
     }
 }
 
-// =============================================================================
-// VertexFormat
-// =============================================================================
-
 /// Vertex attribute format.
 #[pyclass(name = "VertexFormat", module = "goldy", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -319,10 +291,6 @@ impl From<PyVertexFormat> for goldy::VertexFormat {
     }
 }
 
-// =============================================================================
-// PrimitiveTopology
-// =============================================================================
-
 /// Primitive topology for drawing.
 #[pyclass(name = "PrimitiveTopology", module = "goldy", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
@@ -347,10 +315,6 @@ impl From<PyPrimitiveTopology> for goldy::PrimitiveTopology {
     }
 }
 
-// =============================================================================
-// IndexFormat
-// =============================================================================
-
 /// Index buffer format.
 #[pyclass(name = "IndexFormat", module = "goldy", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -370,10 +334,6 @@ impl From<PyIndexFormat> for goldy::IndexFormat {
         }
     }
 }
-
-// =============================================================================
-// DepthFormat
-// =============================================================================
 
 /// Depth/stencil texture format.
 #[pyclass(name = "DepthFormat", module = "goldy", eq, eq_int)]
@@ -402,10 +362,6 @@ impl From<PyDepthFormat> for goldy::DepthFormat {
         }
     }
 }
-
-// =============================================================================
-// CompareFunction
-// =============================================================================
 
 /// Depth comparison function for depth testing.
 #[pyclass(name = "CompareFunction", module = "goldy", eq, eq_int)]
@@ -444,10 +400,6 @@ impl From<PyCompareFunction> for goldy::CompareFunction {
         }
     }
 }
-
-// =============================================================================
-// Color
-// =============================================================================
 
 /// RGBA color with floating point components (0.0 - 1.0).
 #[pyclass(name = "Color", module = "goldy")]
@@ -524,7 +476,6 @@ impl PyColor {
         )
     }
 
-    // Predefined colors as class attributes
     #[classattr]
     #[allow(non_snake_case)]
     fn BLACK() -> PyColor {
@@ -574,10 +525,6 @@ impl PyColor {
     }
 }
 
-// =============================================================================
-// VertexAttribute
-// =============================================================================
-
 /// Vertex attribute description.
 #[pyclass(name = "VertexAttribute", module = "goldy")]
 #[derive(Clone)]
@@ -618,10 +565,6 @@ impl PyVertexAttribute {
         )
     }
 }
-
-// =============================================================================
-// VertexBufferLayout
-// =============================================================================
 
 /// Vertex buffer layout.
 #[pyclass(name = "VertexBufferLayout", module = "goldy")]
@@ -683,10 +626,6 @@ impl PyVertexBufferLayout {
         )
     }
 }
-
-// =============================================================================
-// DepthStencilState
-// =============================================================================
 
 /// Depth/stencil state for render pipelines.
 #[pyclass(name = "DepthStencilState", module = "goldy")]

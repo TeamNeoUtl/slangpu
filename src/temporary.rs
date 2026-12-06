@@ -227,7 +227,6 @@ impl TemporaryStorage {
             pack(decls, intervals(ir, uses))
         };
 
-        // Keep each group on a buffer that held one of its members, when one did.
         let mut old = std::mem::take(&mut self.backings);
         let mut lowered = Lowered::default();
         let mut backing_of: BTreeMap<u32, usize> = BTreeMap::new();
@@ -331,7 +330,6 @@ mod tests {
 
     #[test]
     fn disjoint_lifetimes_share_and_overlapping_ones_do_not() {
-        // A chain a → t0 → b → t1 → c → t2 → d, one node per wave.
         let decls = [F32; 3];
         let chain = vec![iv(0, (0, 1), (0, 1)), iv(1, (1, 2), (1, 2)), iv(2, (2, 3), (2, 3))];
         assert_eq!(pack(&decls, chain), [vec![0, 2], vec![1]]);
@@ -357,12 +355,10 @@ mod tests {
     #[test]
     fn sharing_needs_both_record_order_and_wave_order() {
         let decls = [F32; 2];
-        // Recorded apart but scheduled in one wave: independent work stays parallel.
         assert_eq!(
             pack(&decls, vec![iv(0, (0, 0), (0, 0)), iv(1, (1, 1), (0, 0))]).len(),
             2
         );
-        // Scheduled apart but interleaved in record order.
         assert_eq!(
             pack(&decls, vec![iv(0, (0, 2), (0, 0)), iv(1, (1, 3), (1, 1))]).len(),
             2

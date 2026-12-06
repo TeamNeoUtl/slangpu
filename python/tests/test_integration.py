@@ -26,7 +26,6 @@ def test_instance_creation():
     
     instance = goldy.Instance()
     
-    # Check backend type
     backend = instance.backend_type
     assert backend in [
         goldy.BackendType.VULKAN,
@@ -34,9 +33,8 @@ def test_instance_creation():
         goldy.BackendType.DX12,
     ]
     
-    # Enumerate adapters
     adapters = instance.enumerate_adapters()
-    assert len(adapters) >= 0  # May be 0 if no GPU
+    assert len(adapters) >= 0
     
     if adapters:
         adapter = adapters[0]
@@ -51,10 +49,8 @@ def test_device_creation(device):
     assert device.is_valid()
     assert device.adapter_id >= 0
     
-    # Check default library
     assert device.has_library('goldy_exp')
     
-    # List libraries
     libs = device.list_libraries()
     assert 'goldy_exp' in libs
 
@@ -100,7 +96,6 @@ def test_shader_compilation(device):
     """Test ShaderModule compilation."""
     import goldy
     
-    # Compile a simple shader
     source = '''
 struct VertexInput {
     float2 position : POSITION;
@@ -288,7 +283,6 @@ def test_custom_shader_library(device):
     """Test registering a custom shader library."""
     import goldy
     
-    # Register a custom library
     device.register_library('mylib', '''
         module mylib;
         public float3 my_color() { return float3(1.0, 0.5, 0.0); }
@@ -296,7 +290,6 @@ def test_custom_shader_library(device):
     
     assert device.has_library('mylib')
     
-    # Unregister it
     assert device.unregister_library('mylib')
     assert not device.has_library('mylib')
 

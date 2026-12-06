@@ -236,9 +236,7 @@ impl ResourceSync {
             std::cmp::Ordering::Equal => {
                 self.last_write_kinds.merge_kind(ctx, kinds_bits);
             }
-            std::cmp::Ordering::Less => {
-                // Existing write is newer; don't update.
-            }
+            std::cmp::Ordering::Less => {}
         }
     }
 
@@ -327,11 +325,6 @@ impl PromiseCell {
             .compare_exchange(PROMISE_PENDING, tv, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
         {
-            // Lock then immediately drop before notifying. This closes the lost-wakeup
-            // window: block()'s inner poll and its condvar wait are both done while
-            // holding `park`. Either the inner poll sees the new state (and returns
-            // before sleeping), or we acquire `park` only after the waiter is already
-            // parked — in which case notify_all() will wake it.
             drop(self.park.lock().unwrap());
             self.wake.notify_all();
         }
@@ -468,7 +461,6 @@ mod tests {
         sync.record_write(1, 5, WRITE_KINDS_COMPUTE);
         sync.record_write(1, 9, WRITE_KINDS_TRANSFER);
         assert_eq!(sync.last_write.get(1), Some(9));
-        // Newer epoch fully supersedes the kinds of the older one.
         assert_eq!(sync.last_write_kinds.get(1), Some(WRITE_KINDS_TRANSFER));
     }
 
@@ -487,7 +479,6 @@ mod tests {
         sync.record_write(1, 9, WRITE_KINDS_COMPUTE);
         sync.record_write(1, 3, WRITE_KINDS_TRANSFER);
         assert_eq!(sync.last_write.get(1), Some(9));
-        // Stale write must not overwrite the newer kinds.
         assert_eq!(sync.last_write_kinds.get(1), Some(WRITE_KINDS_COMPUTE));
     }
 

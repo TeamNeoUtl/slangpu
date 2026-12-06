@@ -698,7 +698,6 @@ mod tests {
     fn refcounted_set_absorbs_shared_backing_views_and_patches_swap_remove() {
         let mut set = RefCountedSet::<usize>::new();
 
-        // Root slab + two sub-views sharing 0xA000.
         assert!(set.insert(0xA000));
         assert!(
             !set.insert(0xA000),
@@ -707,21 +706,17 @@ mod tests {
         assert!(!set.insert(0xA000));
         assert_eq!(set.as_slice(), &[0xA000]);
 
-        // Add two more distinct resources so swap_remove exercises index fixup.
         assert!(set.insert(0xB000));
         assert!(set.insert(0xC000));
         assert_eq!(set.len(), 3);
 
-        // Drop two sub-views of 0xA000: backing remains live, dense slice untouched.
         assert!(!set.remove(0xA000));
         assert!(!set.remove(0xA000));
         assert_eq!(set.len(), 3);
 
-        // Drop final reference to 0xA000 (index 0 -> swap_remove moves 0xC000 into slot 0).
         assert!(set.remove(0xA000));
         assert_eq!(set.as_slice(), &[0xC000, 0xB000]);
 
-        // Removing 0xC000 after swap_remove must still find its updated index cleanly.
         assert!(set.remove(0xC000));
         assert_eq!(set.as_slice(), &[0xB000]);
         assert!(
@@ -778,7 +773,6 @@ mod tests {
             .changed
             .connect_weak(&ctx_b_dirty, |dirty, _| dirty.store(true, Ordering::Release));
 
-        // 1. Insert root slab on device 1 -> both device-1 contexts signaled.
         buffers.insert(
             1,
             Buf {
@@ -790,7 +784,6 @@ mod tests {
         assert!(ctx_a_dirty.swap(false, Ordering::AcqRel));
         assert!(ctx_b_dirty.swap(false, Ordering::AcqRel));
 
-        // 2. Churn a sub-view on the same slab (0x1000) -> unique resource set unchanged, ZERO invalidation.
         buffers.insert(
             2,
             Buf {
@@ -803,11 +796,9 @@ mod tests {
         assert!(!ctx_a_dirty.load(Ordering::Acquire));
         assert!(!ctx_b_dirty.load(Ordering::Acquire));
 
-        // 3. Logical metadata update keeping same backing ptr -> ZERO invalidation.
         assert!(buffers.replace_with(&1, |b| b.clone()));
         assert!(!ctx_a_dirty.load(Ordering::Acquire));
 
-        // 4. Withdraw-staging buffer churn on device 1 -> ZERO invalidation.
         buffers.insert(
             3,
             Buf {
@@ -819,7 +810,6 @@ mod tests {
         buffers.remove(&3);
         assert!(!ctx_a_dirty.load(Ordering::Acquire));
 
-        // 5. Device 2 buffer churn -> ZERO invalidation on device 1.
         buffers.insert(
             4,
             Buf {

@@ -272,9 +272,6 @@ fn backend_submit_graph(
     sync: Option<&SubmitSync>,
 ) -> Result<TimelineValue> {
     let effective = graph_commands_with_sync_prologue(commands, sync);
-    // Mirror the standalone path: pass Some whenever sync is Some so the backend
-    // knows to suppress its legacy blanket-acquire barrier even when there are no
-    // cross-context waits.
     session.submit_graph(ctx, &effective, submit_sync_waits_only(sync).as_ref())
 }
 
@@ -297,8 +294,6 @@ fn backend_try_resubmit_retained(
     sync: Option<&SubmitSync>,
 ) -> Result<Option<TimelineValue>> {
     let _tz = crate::tracy_zone!("goldy.backend_try_resubmit_retained");
-    // Prologue is baked into the retained body; only cross-context waits are live.
-    // Callers must only invoke this when `CbReplayState` is present (replay enabled).
     let waits_only = {
         let _tz = crate::tracy_zone!("goldy.backend_try_resubmit_retained.prepare");
         submit_sync_waits_only(sync)
@@ -365,12 +360,6 @@ fn apply_partition_epoch_stamps_folded(
         apply_stamp_targets_legacy(stamp_targets, ctx, tv);
     }
 }
-
-// ---- Free functions over GraphIR -------------------------------------------
-//
-// These are pure algorithms: they take GraphIR + backend data and produce a
-// result. They carry no TaskGraph dependency and are the actual logic shared
-// with Scheme via IrSubmitState.
 
 /// Fingerprint of the graph's *binding structure* (node count + per-node resource-access pairs).
 /// Suitable for schedule caching only — not for CB retention (does not cover pipeline/slots/dims).
@@ -755,18 +744,15 @@ fn hash_resource_slots_for_fingerprint(slots: &[u32], h: &mut impl std::hash::Ha
 pub(crate) fn partition_fingerprint(ir: &GraphIR, schedule: &CompiledSchedule, partition_waves: &[Wave]) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     let mut h = DefaultHasher::new();
-    // Collect node indices in this partition's waves in stable order.
     let mut node_indices: Vec<usize> = partition_waves
         .iter()
         .flat_map(|w| w.node_indices.iter().copied())
         .collect();
     node_indices.sort_unstable();
     node_indices.len().hash(&mut h);
-    // Include partition's wave count to distinguish same-sized different positions.
     partition_waves.len().hash(&mut h);
     for &ni in &node_indices {
         let node = &ir.nodes[ni];
-        // Wave depth of this node (its position in the schedule).
         let wave_depth = schedule
             .waves
             .iter()
@@ -994,9 +980,6 @@ fn try_merge_compute_render_range(
     let r1 = wave_ranges[part_idx + 1].clone();
     let w0 = &schedule.waves[r0.clone()];
     let w1 = &schedule.waves[r1.clone()];
-    // Present and deposit slots bake late-bound handles into the CB. Merged
-    // compute→render retains under `merged_fp` (IR fingerprint only), not
-    // `dynamic_partition_slot_key`, so either side with slots must stay split.
     if analysis::partition_waves_have_present(ir, w0)
         || analysis::partition_waves_have_present(ir, w1)
         || analysis::partition_waves_have_upload_slots(ir, w0)
@@ -1031,8 +1014,6 @@ fn partition_graph_commands_for_retain(
     has_render: bool,
     resolver: Option<&super::SlotResolver>,
 ) -> Vec<GraphCommand> {
-    // When a resolver is given (present partition), we must re-emit to patch in the
-    // concrete drawable handle — the cached form was emitted without a resolver.
     if resolver.is_some() {
         if has_render {
             return analysis::emit_graph_commands_for_waves(ir, waves, resolver)
@@ -1045,12 +1026,10 @@ fn partition_graph_commands_for_retain(
             .collect();
     }
 
-    // No resolver: use the cache.
     if has_render {
         if let Some(cmds) = cache.partitioned_graph_commands.get(part_idx).and_then(|o| o.as_ref()) {
             return cmds.clone();
         }
-        // Cache not yet warm — emit fresh (will be cached next call).
         return analysis::emit_graph_commands_for_waves(ir, waves, None)
             .unwrap_or_else(|err| panic!("frame table overflow while retaining a partition: {err}"));
     }
@@ -1058,7 +1037,6 @@ fn partition_graph_commands_for_retain(
     if let Some(parts) = cache.partitioned_commands.as_ref() {
         return parts[part_idx].iter().cloned().map(GraphCommand::Compute).collect();
     }
-    // Cache not yet warm.
     analysis::emit_waves_to_commands(ir, waves, None)
         .unwrap_or_else(|err| panic!("frame table overflow while retaining a partition: {err}"))
         .into_iter()
@@ -1236,18 +1214,13 @@ fn run_cpu_partition(
 
     {
         let _tz = crate::tracy_zone!("goldy.submit_partition.cpu.wait");
-        // Everything recorded before this node in the scheme has been submitted; the
-        // download copy (or the previous partition) retiring means it all completed.
         if tv > 0 {
             context.wait_until(tv)?;
         }
-        // The previous submission's upload copy must be done reading the staging we
-        // are about to overwrite.
         let ready_after = exec.ready_after();
         if ready_after > 0 {
             context.wait_until(ready_after)?;
         }
-        // Without a download submit no GPU queue carried the cross-context waits.
         if !sync_carried {
             if let Some(s) = sync {
                 for epoch in s.waits.iter().chain(&s.cpu_waits).chain(&s.host_observed_waits) {
@@ -1281,7 +1254,6 @@ fn ensure_present_ready(
 ) -> Result<()> {
     use super::ResolvedSwapchain;
 
-    // Seed resolver from any already-acquired slots (eager path or earlier partitions).
     for slot in present_slots.iter() {
         resolver
             .present_leases
@@ -1299,9 +1271,6 @@ fn ensure_present_ready(
         .collect();
     if missing.is_empty() {
         if needed_bindings.is_empty() {
-            // Legacy SwapchainOutput partitions may have empty PresentLease ids;
-            // they still need at least one resolved slot when present_slots was
-            // pre-filled, or a deferred acquire that fills something.
             if present_slots.is_empty() {
                 if let Some(acquire) = deferred_acquire.as_mut() {
                     let _tz = crate::tracy_zone!("scheme.submit.acquire_present");
@@ -1726,7 +1695,6 @@ fn submit_resolved_ir_partitions_fresh(
             }
 
             if has_render {
-                // Offscreen render (and merged compute→render): graph submit.
                 debug_assert!(!has_present, "present partitions must not contain render passes");
                 let graph_cmds = {
                     let _tz = crate::tracy_zone!("goldy.partition_loop.fresh_cmds");
@@ -1741,7 +1709,6 @@ fn submit_resolved_ir_partitions_fresh(
                 let _tz = crate::tracy_zone!("goldy.submit_partition.fresh");
                 last_tv = backend_submit_graph(session, ctx, &graph_cmds, merged.as_ref())?;
             } else {
-                // Pure compute, uploads, and present tail: surface-style standalone.
                 let needs_resolver = partition_needs_slot_resolver(
                     ir,
                     &cache.as_ref().unwrap().schedule.waves[wave_range.clone()],
@@ -1829,9 +1796,6 @@ fn submit_resolved_ir_partitions_replay(
         if ir_clean {
             let schedule = &cache.as_ref().unwrap().schedule;
             let keys = replay.partition_keys.as_slice();
-            // Sticky keys: reuse the last retained fingerprint when present. Layout tags
-            // are only folded in the miss path below (first compute of a key), matching
-            // historical behavior since layout fingerprinting was introduced.
             (0..wave_ranges.len())
                 .map(|i| {
                     keys.get(i).and_then(|k| *k).unwrap_or_else(|| {
@@ -1886,7 +1850,6 @@ fn submit_resolved_ir_partitions_replay(
                 }
             };
             if let Some((cpu_id, wave)) = cpu_wave {
-                // Host partitions are never retained: nothing to key, nothing to replay.
                 let exec = &cpu_dispatches[cpu_id as usize];
                 let stamp_ctx = partition_stamp_context(separate, false, ctx, device_owner);
                 let base_sync = {
@@ -2156,15 +2119,11 @@ fn submit_resolved_ir_partitions_replay(
                 continue;
             }
 
-            // Present and/or upload-slot partitions bake late-bound handles into the CB,
-            // so retention keys include the concrete slot combination.
             if has_present || has_upload_slots {
                 if has_present {
                     ensure_present_ready(present_bindings, present_slots, &mut deferred_acquire, &mut resolver)?;
                 }
 
-                // Metal (and any backend that cannot retain present partitions): always fresh
-                // when present is involved. Upload-only partitions may still retain.
                 if has_present && !session.retains_present_partitions() {
                     let cache_entry = cache.as_ref().unwrap();
                     let cmds = {
@@ -2277,7 +2236,6 @@ fn submit_resolved_ir_partitions_replay(
                 continue;
             }
 
-            // Retainable compute/render partition (no late-bound slots).
             let cached_key = replay.partition_keys[part_idx];
             if cached_key == Some(part_fp) {
                 let _tz = crate::tracy_zone!("goldy.resubmit.partition");
@@ -2345,7 +2303,6 @@ impl IrSubmitState {
     pub fn new() -> Self {
         Self {
             schedule_cache: None,
-            // Start enabled; first submit with `cb_replay_disabled()` tears this down.
             replay: Some(super::cb_replay::CbReplayState::new()),
             extra_submit_epochs: crate::timeline::ReferenceTable::default(),
             host_observed_epochs: crate::timeline::ReferenceTable::default(),
@@ -2455,7 +2412,7 @@ impl IrSubmitState {
     ///
     /// On failure after some partitions succeeded, `partial` / `partial_tv` hold
     /// progress for high-water and referenced-present cleanup.
-    #[allow(clippy::too_many_arguments)] // present/upload/partial progress are all required at call sites
+    #[allow(clippy::too_many_arguments)]
     pub fn submit_pipelined_and_retain_with_presents<'a>(
         &'a mut self,
         ctx: &crate::Context,
@@ -2729,7 +2686,6 @@ fn get_or_build_partitioned_commands(
 ) {
     let _tz = crate::tracy_zone!("goldy.compile_partitioned");
 
-    // Ensure schedule exists.
     let needs_schedule = match cache.as_ref() {
         Some(e) => e.fp != fp,
         None => true,
@@ -2763,7 +2719,6 @@ fn get_or_build_partitioned_commands(
     tracing::trace!(target: "goldy::schedule_cache", hit = !needs_build, fp, "partitioned_commands");
 
     if !needs_build {
-        // Hit: refresh upload payloads in compute-only partitions.
         let _tz = crate::tracy_zone!("goldy.compile_partitioned.hit_refresh");
         let entry = cache.as_mut().unwrap();
         if let Some(parts) = entry.partitioned_commands.as_mut() {
@@ -2786,12 +2741,6 @@ fn get_or_build_partitioned_commands(
         return;
     }
 
-    // Miss: emit each partition with the correct emitter.
-    //
-    // Present partitions are skipped — their commands are always re-emitted at
-    // submit time with a concrete SlotResolver (the drawable handle isn't known
-    // until the OS grants the swapchain image).  An empty Vec placeholder is
-    // stored so the slot indices remain aligned with wave_ranges.
     let _tz = crate::tracy_zone!("goldy.compile_partitioned.miss_emit");
     let entry = cache.as_mut().unwrap();
     let wave_ranges = analysis::partition_wave_ranges(ir, &entry.schedule, split);
@@ -2810,8 +2759,6 @@ fn get_or_build_partitioned_commands(
         });
 
         if has_present || has_upload_slots || analysis::waves_have_cpu_dispatch(ir, waves) {
-            // Deferred: present/upload commands are emitted fresh at submit time with a
-            // resolver; CPU partitions are lowered by `run_cpu_partition` instead.
             compute_partitions.push(Vec::new());
             graph_partitions.push(None);
         } else if has_render {
@@ -2888,8 +2835,6 @@ mod slice_retention_tests {
     }
 
     fn do_submit(state: &mut IrSubmitState, ctx: &crate::Context, ir: &GraphIR, ir_clean: bool) {
-        // Retention assertions must not flip when the developer shell exports
-        // GOLDY_DISABLE_CB_REUSE=1.
         let _cb = crate::test_support::CbReuseOverride::force_enabled();
         let mut present_slots = Vec::new();
         let empty_uploads = std::collections::HashMap::new();
@@ -2913,11 +2858,6 @@ mod slice_retention_tests {
             )
             .unwrap();
     }
-
-    // ------------------------------------------------------------------
-    // Baseline: a single-partition (1 or 2 wave) scheme retains as one slice
-    // and resubmits from it on subsequent clean submits.
-    // ------------------------------------------------------------------
 
     #[test]
     fn single_partition_retains_and_resubmits() {
@@ -2946,12 +2886,10 @@ mod slice_retention_tests {
 
         let mut state = IrSubmitState::new();
 
-        // First submit: records and retains.
         do_submit(&mut state, &ctx, &ir, false);
         assert_eq!(resubmit_count(&device), 0, "first submit records, does not resubmit");
         assert_eq!(retained_count(&device), 1, "one slice retained");
 
-        // Second submit (unchanged IR): should resubmit from cache.
         do_submit(&mut state, &ctx, &ir, true);
         assert_eq!(resubmit_count(&device), 1, "second submit resubmits retained slice");
         assert_eq!(retained_count(&device), 1, "still one slice retained");
@@ -3062,8 +3000,6 @@ mod slice_retention_tests {
                     resource: ResourceId::PresentLease(0),
                     access: NodeAccess::Write,
                 },
-                // Force a schedule edge so present lands after the early wave
-                // (independent nodes would otherwise share wave 0 as one present partition).
                 ResourceBinding {
                     resource: ResourceId::Buffer(buf.handle),
                     access: NodeAccess::Read,
@@ -3143,7 +3079,6 @@ mod slice_retention_tests {
         });
         assert_eq!(retained_count(&device), 0);
 
-        // Plan is cached across clean submits.
         let plan_ptr = cache.as_ref().unwrap().fresh_plan.as_ref().unwrap().as_ptr();
         let mut present_slots = Vec::new();
         let mut deferred2 = |_needed: &[u32], slots: &mut Vec<ResolvedPresentSlot>| -> Result<()> {
@@ -3400,7 +3335,6 @@ mod slice_retention_tests {
         let device = mock_runtime();
         let ctx = device.create_context().unwrap();
 
-        // Create a real mock render target so submit_graph's render path succeeds.
         let rt = crate::render_target::RenderTarget::new_with_depth(
             &device,
             4,
@@ -3663,8 +3597,6 @@ mod slice_retention_tests {
         );
         assert_ne!(partial_tv, 0, "mock submit must produce a nonzero epoch");
 
-        // Second submission reuses the parked deposit backing and hits the retained
-        // merged command buffer instead of re-emitting waves standalone.
         let handle2 = pool.take_or_alloc(&ctx, 64, 1).unwrap();
         assert_eq!(handle2, handle);
         let claim2 = crate::exchange::DepositClaim::new(handle2, 64, Arc::clone(&pool));
@@ -3694,14 +3626,6 @@ mod slice_retention_tests {
             "steady-state merged upload+compute must hit retained replay"
         );
     }
-
-    // ------------------------------------------------------------------
-    // Deposit CopyBuffer vs compute→render merge
-    //
-    // Scheme deposits are retainable (`waves_can_retain` stays true) but bake
-    // late-bound handles into the CB. Compute→render merge retains under an IR
-    // fingerprint only, so deposit waves must not fold into that merge.
-    // ------------------------------------------------------------------
 
     fn deposit_copy_node(dst: ResourceId, size: u64) -> TaskNode {
         let src = ResourceId::Deposit(0);
@@ -4080,7 +4004,6 @@ mod slice_retention_tests {
         )
         .unwrap();
         let buf = mock_buf(&device);
-        // Independent nodes share depth 0 → one wave with both deposit and render.
         let ir = GraphIR {
             nodes: vec![
                 deposit_copy_node(ResourceId::Buffer(buf.handle), 64),
@@ -4169,9 +4092,6 @@ mod slice_retention_tests {
             assert!(has_dispatch && has_render, "merged CB must contain compute and render");
         });
 
-        // Recompute partition fingerprints from the IR (ir_clean=false). Clean-submit
-        // sticky keys currently store merged_fp in both slots, which would re-hash
-        // the merge key; that is independent of deposit-slot gating.
         do_submit(&mut state, &ctx, &ir, false);
         assert_eq!(resubmit_count(&device), 1);
         assert_eq!(retained_count(&device), 1);
@@ -4314,11 +4234,6 @@ mod slice_retention_tests {
         });
     }
 
-    // ------------------------------------------------------------------
-    // Two-partition IR: a 3-wave linear chain produces two partitions.
-    // Both are retained on first submit; both resubmit on second submit.
-    // ------------------------------------------------------------------
-
     /// Build a 3-wave linear-chain IR: A writes buf0 → B reads buf0 writes buf1 → C reads buf1.
     /// With 3 waves the `emit_partitioned_commands` split produces two partitions:
     ///   partition 0 = waves 0..split, partition 1 = waves split..3.
@@ -4398,12 +4313,10 @@ mod slice_retention_tests {
         let ir = three_wave_ir(&p_a, &p_b, &p_c, &buf0, &buf1);
         let mut state = IrSubmitState::new();
 
-        // First submit: both partitions record and retain.
         do_submit(&mut state, &ctx, &ir, false);
         assert_eq!(resubmit_count(&device), 0, "first submit records all partitions");
         assert_eq!(retained_count(&device), 2, "two slices retained for two partitions");
 
-        // Second submit: both partitions resubmit.
         do_submit(&mut state, &ctx, &ir, true);
         assert_eq!(
             resubmit_count(&device),
@@ -4412,11 +4325,6 @@ mod slice_retention_tests {
         );
         assert_eq!(retained_count(&device), 2, "still two slices retained");
     }
-
-    // ------------------------------------------------------------------
-    // Selective re-record: change only partition 1 (node C's pipeline),
-    // assert partition 0 is resubmitted while partition 1 re-records.
-    // ------------------------------------------------------------------
 
     #[test]
     fn changing_second_partition_only_rerecords_second_partition() {
@@ -4430,18 +4338,14 @@ mod slice_retention_tests {
         let buf0 = mock_buf(&device);
         let buf1 = mock_buf(&device);
 
-        // The mock assigns distinct handles per pipeline.
         assert_ne!(p_c.handle, p_c2.handle, "test requires distinct pipeline handles");
 
         let ir = three_wave_ir(&p_a, &p_b, &p_c, &buf0, &buf1);
         let mut state = IrSubmitState::new();
 
-        // Frame 1: record all partitions.
         do_submit(&mut state, &ctx, &ir, false);
         assert_eq!(resubmit_count(&device), 0);
 
-        // Frame 2: only node C's pipeline changed → only partition 1 re-records;
-        //          partition 0 resubmits from retained cache (one resubmit hit).
         let ir2 = three_wave_ir(&p_a, &p_b, &p_c2, &buf0, &buf1);
         do_submit(&mut state, &ctx, &ir2, false);
         assert_eq!(
@@ -4450,14 +4354,9 @@ mod slice_retention_tests {
             "partition 0 resubmits; partition 1 re-records — one resubmit total"
         );
 
-        // Frame 3: both partitions are now cached (partition 1 was retained in frame 2).
         do_submit(&mut state, &ctx, &ir2, true);
         assert_eq!(resubmit_count(&device), 3, "third submit resubmits both partitions");
     }
-
-    // ------------------------------------------------------------------
-    // Changing partition 0 invalidates only partition 0; partition 1 resubmits.
-    // ------------------------------------------------------------------
 
     #[test]
     fn changing_first_partition_only_rerecords_first_partition() {
@@ -4479,7 +4378,6 @@ mod slice_retention_tests {
         do_submit(&mut state, &ctx, &ir, false);
         assert_eq!(resubmit_count(&device), 0);
 
-        // Change only node A → partition 0 re-records; partition 1 resubmits.
         let ir2 = three_wave_ir(&p_a2, &p_b, &p_c, &buf0, &buf1);
         do_submit(&mut state, &ctx, &ir2, false);
         assert_eq!(
@@ -4503,12 +4401,6 @@ mod slice_retention_tests {
         });
     }
 
-    // ------------------------------------------------------------------
-    // Upload node in one partition does not prevent retention of the other
-    // partition. The upload partition is submitted standalone each frame;
-    // the pure-compute partition is retained.
-    // ------------------------------------------------------------------
-
     #[test]
     fn upload_in_one_partition_does_not_prevent_other_partition_retention() {
         let device = mock_runtime();
@@ -4520,17 +4412,6 @@ mod slice_retention_tests {
         let buf1 = mock_buf(&device);
         let buf2 = mock_buf(&device);
 
-        // Three-wave IR so `emit_partitioned_commands` splits into two partitions.
-        //
-        // Wave 0: upload writes buf0          → partition 0 (upload present, not retainable)
-        // Wave 1: compute_b reads buf0        → partition 0 (same partition as wave 0)
-        //         writes buf1
-        // Wave 2: compute_c reads buf1        → partition 1 (pure compute, retained)
-        //         writes buf2
-        //
-        // The split point is the wave boundary with highest barrier cost; for this chain
-        // both wave-1 and wave-2 each have one buffer barrier so `max_by_key` (last-max
-        // semantics) picks split = 2 → partition 0 = waves 0..2, partition 1 = wave 2.
         let mut ir = GraphIR::default();
         ir.nodes.push(TaskNode {
             group: None,
@@ -4590,12 +4471,10 @@ mod slice_retention_tests {
 
         let mut state = IrSubmitState::new();
 
-        // Frame 1: partition 0 (upload) submitted standalone; partition 1 (compute) retained.
         do_submit(&mut state, &ctx, &ir, false);
         assert_eq!(resubmit_count(&device), 0, "first submit: no resubmits");
         assert_eq!(retained_count(&device), 1, "one retained slice (partition 1 only)");
 
-        // Frame 2: partition 0 re-runs standalone; partition 1 resubmits from cache.
         do_submit(&mut state, &ctx, &ir, true);
         assert_eq!(
             resubmit_count(&device),
@@ -4605,26 +4484,6 @@ mod slice_retention_tests {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Partitioning tests (no GPU submit)
-//
-// These tests operate at the *logical partition* level using
-// `analysis::describe_logical_partitions`.  They assert invariants that must
-// hold regardless of the actualized split count or heuristic tuning:
-//
-//  • Present-boundary invariant: each PresentLease binding is introduced in
-//    exactly one logical partition; present partitions do not precede their
-//    first use of that binding.
-//  • Render-kind invariant: every render-pass logical partition has
-//    has_render == true; pure-compute ones have has_render == false.
-//  • Cache-kind invariant: render partitions use the graph-command cache slot;
-//    compute partitions use the GpuCommand cache slot; present partitions use
-//    neither (deferred to submit time).
-//  • Upload-remap invariant: every WriteBuffer/WriteTexture node in the IR
-//    appears exactly once in the upload remap across all compute partitions.
-//  • Cache-stability invariant: repeated calls with the same fingerprint
-//    reuse the same allocated Vecs; a fingerprint change causes a rebuild.
-// ---------------------------------------------------------------------------
 #[cfg(test)]
 mod partitioning_tests {
     use super::*;
@@ -4633,10 +4492,6 @@ mod partitioning_tests {
     use crate::task_graph::analysis::{self, LogicalPartition};
     use crate::task_graph::ir::{ResourceBinding, TaskNode};
     use std::sync::Arc;
-
-    // ------------------------------------------------------------------
-    // IR construction helpers
-    // ------------------------------------------------------------------
 
     fn buf(id: u64) -> ResourceId {
         ResourceId::Buffer(id)
@@ -4707,10 +4562,6 @@ mod partitioning_tests {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Analysis helpers — logical partitions and actualized cache
-    // ------------------------------------------------------------------
-
     fn logical_partitions(ir: &GraphIR) -> Vec<LogicalPartition> {
         let edges = analysis::build_edges(ir);
         let schedule = analysis::schedule_waves(ir, &edges);
@@ -4730,10 +4581,6 @@ mod partitioning_tests {
         cache.unwrap()
     }
 
-    // ------------------------------------------------------------------
-    // Logical-partition invariant helpers
-    // ------------------------------------------------------------------
-
     /// Assert the present-boundary invariant:
     ///   - Every present partition carries the PresentLease ids it introduces.
     ///   - Each binding id is introduced in exactly one partition.
@@ -4743,7 +4590,7 @@ mod partitioning_tests {
         for (i, p) in parts.iter().enumerate() {
             if p.has_present {
                 assert!(
-                    !p.present_bindings.is_empty() || p.wave_range.len() > 0, // SwapchainOutput-only may have empty lease ids
+                    !p.present_bindings.is_empty() || p.wave_range.len() > 0,
                     "present partition {i} must be well-formed"
                 );
                 for &id in &p.present_bindings {
@@ -4854,10 +4701,6 @@ mod partitioning_tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // Group 1: logical partitions — pure-compute schemes
-    // ------------------------------------------------------------------
-
     #[test]
     fn single_dispatch_one_pure_compute_logical_partition() {
         let ir = GraphIR {
@@ -4881,7 +4724,6 @@ mod partitioning_tests {
             ..Default::default()
         };
         let parts = logical_partitions(&ir);
-        // Two independent dispatches land in the same wave → one logical partition.
         assert_eq!(parts.len(), 1);
         assert!(parts[0].is_pure_compute());
         assert_present_boundary_invariant(&parts);
@@ -4889,8 +4731,6 @@ mod partitioning_tests {
 
     #[test]
     fn linear_chain_stays_one_pure_compute_logical_partition() {
-        // A→B→C linear chain: 3 waves, no render, no present.
-        // The barrier-cost split is an *actualized* concern; logically it is one unit.
         let ir = GraphIR {
             nodes: vec![
                 dispatch_node("a", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -4904,10 +4744,6 @@ mod partitioning_tests {
         assert!(parts[0].is_pure_compute());
         assert_present_boundary_invariant(&parts);
     }
-
-    // ------------------------------------------------------------------
-    // Group 2: logical partitions — render-pass schemes
-    // ------------------------------------------------------------------
 
     #[test]
     fn render_pass_alone_one_render_logical_partition() {
@@ -4925,8 +4761,6 @@ mod partitioning_tests {
 
     #[test]
     fn render_then_copy_present_two_logical_partitions() {
-        // RenderPass → CopyRenderTarget(PresentLease)
-        // Logical split: render partition | present partition.
         let ir = GraphIR {
             nodes: vec![
                 render_pass_node("draw", 10),
@@ -4935,7 +4769,6 @@ mod partitioning_tests {
             ..Default::default()
         };
         let parts = logical_partitions(&ir);
-        // Must have at least: one render partition + one present partition.
         assert!(parts.len() >= 2, "render→present must produce ≥ 2 logical partitions");
         let render_count = parts.iter().filter(|p| p.has_render).count();
         let present_count = parts.iter().filter(|p| p.has_present).count();
@@ -4947,8 +4780,6 @@ mod partitioning_tests {
 
     #[test]
     fn compute_then_render_two_logical_partitions() {
-        // The render pass reads from a buffer that the dispatch writes, so it lands
-        // in a later wave — a render-kind boundary then forces a logical split.
         let ir = GraphIR {
             nodes: vec![
                 dispatch_node("pre", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -4978,10 +4809,6 @@ mod partitioning_tests {
         assert_render_kind_invariant(&parts);
     }
 
-    // ------------------------------------------------------------------
-    // Group 3: logical partitions — present-lease schemes
-    // ------------------------------------------------------------------
-
     #[test]
     fn present_lease_copy_only_has_present_partition() {
         let ir = GraphIR {
@@ -4997,7 +4824,6 @@ mod partitioning_tests {
 
     #[test]
     fn two_present_leases_in_sequence_two_present_partitions() {
-        // Force distinct waves via render-target WAR so lease 1 cannot join lease 0's wave.
         let ir = GraphIR {
             nodes: vec![
                 render_pass_node("draw_a", 10),
@@ -5022,7 +4848,6 @@ mod partitioning_tests {
 
     #[test]
     fn same_wave_two_present_leases_one_present_partition() {
-        // Two independent copies share a wave and acquire together.
         let ir = GraphIR {
             nodes: vec![
                 copy_to_dst_node("copy_a", 5, ResourceId::PresentLease(0)),
@@ -5056,7 +4881,6 @@ mod partitioning_tests {
 
     #[test]
     fn render_then_compute_then_present_ordering() {
-        // A richer scheme: render pass → compute post-process → present.
         let ir = GraphIR {
             nodes: vec![
                 render_pass_node("draw", 10),
@@ -5066,16 +4890,11 @@ mod partitioning_tests {
             ..Default::default()
         };
         let parts = logical_partitions(&ir);
-        // Whatever the exact count, the present partition must be last.
         assert_present_boundary_invariant(&parts);
         assert_render_kind_invariant(&parts);
         assert!(parts.iter().any(|p| p.has_render));
         assert!(parts.last().unwrap().has_present);
     }
-
-    // ------------------------------------------------------------------
-    // Group 4: actualized cache — kind correctness
-    // ------------------------------------------------------------------
 
     #[test]
     fn cache_kind_invariant_pure_compute() {
@@ -5102,7 +4921,6 @@ mod partitioning_tests {
 
     #[test]
     fn cache_kind_invariant_present_deferred() {
-        // Present partitions must have both cache slots empty after build_cache.
         let ir = GraphIR {
             nodes: vec![
                 dispatch_node("pre", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -5127,10 +4945,6 @@ mod partitioning_tests {
         let entry = build_cache(&ir);
         assert_cache_kind_invariant(&ir, &entry);
     }
-
-    // ------------------------------------------------------------------
-    // Group 5: upload remap coverage
-    // ------------------------------------------------------------------
 
     #[test]
     fn write_then_dispatch_upload_remap_covers_all_uploads() {
@@ -5162,9 +4976,6 @@ mod partitioning_tests {
 
     #[test]
     fn two_uploads_same_buffer_same_offset_remap_covers_both() {
-        // Interleaved WAW pattern: write buf → dispatch → write buf → dispatch, all in one IR.
-        // Both WriteBuffer nodes share (buffer=0, offset=0). The remap must cover both via
-        // the consumed-flag walk in find_upload_node, not by key uniqueness.
         let ir = GraphIR {
             nodes: vec![
                 write_node("write1", buf(0), 0),
@@ -5191,7 +5002,6 @@ mod partitioning_tests {
             2,
             "both WriteBuffer nodes must appear in the remap"
         );
-        // Node indices in the remap must be distinct (0 and 2, not 0 twice).
         let remapped_nodes: Vec<usize> = entry.partitioned_upload_remap.iter().map(|&(_, _, ni)| ni).collect();
         assert_eq!(
             remapped_nodes.iter().collect::<std::collections::HashSet<_>>().len(),
@@ -5212,10 +5022,6 @@ mod partitioning_tests {
         let entry = build_cache(&ir);
         assert_eq!(entry.partitioned_upload_remap.len(), 0);
     }
-
-    // ------------------------------------------------------------------
-    // Group 6: cache stability
-    // ------------------------------------------------------------------
 
     #[test]
     fn cache_hit_reuses_allocated_vecs() {
@@ -5254,7 +5060,6 @@ mod partitioning_tests {
 
     #[test]
     fn fingerprint_change_rebuilds_cache() {
-        // Changing the binding structure (different buffer id) changes the fingerprint.
         let ir_v1 = GraphIR {
             nodes: vec![dispatch_node("a", 1, vec![(buf(0), NodeAccess::Write)], 1)],
             ..Default::default()
@@ -5292,15 +5097,6 @@ mod partitioning_tests {
         assert!(cache.as_ref().unwrap().partitioned_commands.is_some());
     }
 
-    // ------------------------------------------------------------------
-    // Group 7: copy_to_texture retainability
-    //
-    // CopyRenderTarget → Texture must be retainable (the texture handle is
-    // stable across submissions).
-    // CopyRenderTarget → PresentLease must also be retainable (slot-key path).
-    // Other destinations (e.g. SwapchainOutput) must NOT be retainable.
-    // ------------------------------------------------------------------
-
     /// Call `partition_waves_can_retain` for a single-wave IR built from `nodes`.
     fn can_retain_single_wave(nodes: Vec<TaskNode>) -> bool {
         let ir = GraphIR {
@@ -5314,8 +5110,6 @@ mod partitioning_tests {
 
     #[test]
     fn copy_render_target_to_texture_is_retainable() {
-        // RenderPass → CopyRenderTarget(Texture)
-        // CopyRenderTarget → Texture must not force standalone.
         let nodes = vec![
             render_pass_node("rp", 10),
             copy_to_dst_node("copy", 10, ResourceId::Texture(42)),
@@ -5377,7 +5171,6 @@ mod partitioning_tests {
             }
         };
 
-        // Mutate the upload payload — same fingerprint, different Arc.
         if let NodeKind::WriteBuffer { data, .. } = &mut ir.nodes[0].kind {
             *data = Arc::from(vec![9u8; 4]);
         }
@@ -5400,7 +5193,6 @@ mod partitioning_tests {
             ptr_before, ptr_after,
             "upload payload Arc must be refreshed on cache hit"
         );
-        // Partition count must not change.
         assert_eq!(cache.as_ref().unwrap().partitioned_commands.as_ref().unwrap().len(), 1);
     }
 }

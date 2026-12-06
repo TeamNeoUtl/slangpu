@@ -12,7 +12,6 @@
 //! - `types`: Internal state structs for devices, buffers, shaders, etc.
 //! - `utils`: Format conversion and memory type helpers
 
-// Allow isize casts needed for FFI with raw-window-handle and ash
 #![allow(clippy::unnecessary_cast)]
 
 mod accel;
@@ -64,7 +63,7 @@ static VK_INSTANCE_LOCK: Mutex<()> = Mutex::new(());
 /// Extract push-constant slot categories for a render pipeline from shader
 /// reflection. Fragment shader data takes precedence; vertex is a fallback.
 fn render_reflection_data(
-    shaders: &HashMap<ShaderHandle, ShaderState>, // caller passes entries snapshot
+    shaders: &HashMap<ShaderHandle, ShaderState>,
     vertex_shader: ShaderHandle,
     fragment_shader: ShaderHandle,
 ) -> (Vec<Option<crate::types::ResourceCategory>>, Vec<Option<u32>>) {
@@ -146,13 +145,6 @@ impl Drop for VulkanBackend {
         self.state.debug_messenger = vk::DebugUtilsMessengerEXT::null();
         self.state.debug_utils = None;
 
-        // Explicitly destroy the Vulkan instance before ash::Entry drops and unloads
-        // the DLL. On device-lost, vkDestroyDevice may leave driver-internal background
-        // state (TDR recovery threads) alive; vkDestroyInstance signals them to stop
-        // before the DLL code is unmapped. Without this call the loader entry drop
-        // (FreeLibrary) races with those threads and causes STATUS_HEAP_CORRUPTION.
-        //
-        // Only safe when all child objects (devices, surfaces) have been destroyed first.
         if self.state.devices.is_empty() && self.state.surfaces.is_empty() {
             let _guard = VK_INSTANCE_LOCK.lock().unwrap();
             unsafe {
@@ -226,10 +218,8 @@ impl VulkanBackend {
     pub fn with_validation(validation: crate::Validation) -> Result<Self> {
         tracing::info!("Initializing Vulkan backend");
 
-        // Load Vulkan library
         let entry = unsafe { ash::Entry::load() }.context("Failed to load Vulkan library")?;
 
-        // Check instance version (note: this is the loader version, not driver version)
         let instance_version = unsafe { entry.try_enumerate_instance_version() }
             .context("Failed to enumerate instance version")?
             .unwrap_or(vk::API_VERSION_1_0);
@@ -238,8 +228,6 @@ impl VulkanBackend {
         let minor = vk::api_version_minor(instance_version);
         tracing::info!("Vulkan loader version: {}.{}", major, minor);
 
-        // Create instance with surface extensions. Physical devices are filtered
-        // to 1.4+; instance apiVersion is clamped if Khronos validation is older.
         let enable_validation = vulkan_instance_validation_enabled(validation);
         if enable_validation && !validation.gpu_api {
             static WARNED: std::sync::Once = std::sync::Once::new();
@@ -258,13 +246,10 @@ impl VulkanBackend {
             .engine_version(vk::make_api_version(0, 0, 1, 0))
             .api_version(instance_api_version(&entry, enable_validation));
 
-        // Surface extensions for windowed presentation. A compute-only or headless
-        // loader that does not advertise them still creates an instance.
         let advertised = instance_extension_names(&entry)?;
         let mut extensions: Vec<*const c_char> = Vec::new();
         let surface_extensions = push_advertised_surface_extensions(&mut extensions, &advertised);
 
-        // Enable Khronos validation + VK_EXT_debug_utils when requested (see DEBUGGING.md).
         let mut enabled_layers: Vec<*const c_char> = Vec::new();
         if enable_validation {
             tracing::info!("Vulkan validation layers ENABLED");
@@ -272,7 +257,6 @@ impl VulkanBackend {
             enabled_layers.push(c"VK_LAYER_KHRONOS_validation".as_ptr());
         }
 
-        // GOLDY_API_LOG → VK_LAYER_LUNARG_api_dump (JSON file); see api_log.rs.
         if let Some(layer) = api_log::configure_and_layer(&entry) {
             enabled_layers.push(layer);
         }
@@ -314,11 +298,9 @@ impl VulkanBackend {
             (None, vk::DebugUtilsMessengerEXT::null())
         };
 
-        // Enumerate physical devices
         let physical_devices_raw =
             unsafe { instance.enumerate_physical_devices() }.context("Failed to enumerate physical devices")?;
 
-        // Only keep devices that report Vulkan 1.4+
         let mut adapter_id = 0u32;
         let mut rejected: Vec<String> = Vec::new();
         let physical_devices: Vec<PhysicalDeviceInfo> = physical_devices_raw
@@ -381,7 +363,6 @@ impl VulkanBackend {
             );
         }
 
-        // Create per-backend Slang compiler (avoids global state issues)
         let slang_compiler = crate::slang::SlangCompiler::new().context("Failed to create Slang compiler")?;
 
         let state = VulkanState {
@@ -438,7 +419,6 @@ impl VulkanBackend {
     }
 }
 
-// GpuBackend trait implementation - thin wrapper delegating to domain modules
 #[allow(clippy::manual_find)]
 impl crate::backend::GpuBackendTimelineWait for VulkanBackend {
     fn take_timeline_submission_epoch_wait(
@@ -788,7 +768,6 @@ impl GpuBackend for VulkanBackend {
     }
 
     fn buffer_bindless_srv_index(&self, buffer_handle: BufferHandle) -> Option<u32> {
-        // Vulkan uses the same storage buffer descriptor for both StructuredBuffer and RWStructuredBuffer
         buffer::bindless_index(&self.state.buffers, buffer_handle)
     }
 
@@ -978,7 +957,6 @@ impl GpuBackend for VulkanBackend {
         topology: PrimitiveTopology,
         target_format: TextureFormat,
     ) -> Result<PipelineHandle> {
-        // Compile shaders on-demand
         let vs_module = self.ensure_shader_stage_compiled(vertex_shader, crate::slang::SlangStage::Vertex)?;
         let fs_module = self.ensure_shader_stage_compiled(fragment_shader, crate::slang::SlangStage::Fragment)?;
 
@@ -1191,7 +1169,6 @@ impl GpuBackend for VulkanBackend {
         target_format: TextureFormat,
         depth_stencil: Option<&crate::types::DepthStencilState>,
     ) -> Result<PipelineHandle> {
-        // Compile shaders on-demand
         let vs_module = self.ensure_shader_stage_compiled(vertex_shader, crate::slang::SlangStage::Vertex)?;
         let fs_module = self.ensure_shader_stage_compiled(fragment_shader, crate::slang::SlangStage::Fragment)?;
 
@@ -1402,7 +1379,6 @@ impl GpuBackend for VulkanBackend {
         compute_shader: ShaderHandle,
         debug_name: Option<&str>,
     ) -> Result<ComputePipelineHandle> {
-        // Compile shader on-demand
         let cs_module = {
             let _st = crate::shader_timing::scope("vk.ensure_stage_compiled", debug_name.unwrap_or(""));
             self.ensure_shader_stage_compiled(compute_shader, crate::slang::SlangStage::Compute)?
@@ -1784,7 +1760,6 @@ mod validation_fatal_tests {
         if let Ok(s) = std::env::var("GOLDY_BACKEND") {
             return matches!(s.to_ascii_lowercase().as_str(), "vulkan" | "vk");
         }
-        // Match `create_default_backend()`: macOS→Metal, Windows→DX12, else Vulkan if compiled.
         #[cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
         {
             false

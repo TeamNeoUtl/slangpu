@@ -1,11 +1,3 @@
-// Workgroup collective operations for parallel GPU algorithms (EXPERIMENTAL)
-// Part of the goldy_exp module
-//
-// Provides generic workgroup-level primitives that replace hand-rolled
-// scan/reduce loops. All functions are [ForceInline] to support groupshared
-// parameters on DXIL (DXC rejects groupshared in function signatures).
-//
-// N must be a power of 2 in all functions below.
 
 implementing goldy_exp;
 

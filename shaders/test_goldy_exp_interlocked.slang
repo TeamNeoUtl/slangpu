@@ -1,6 +1,3 @@
-// Compile-only test for goldy_exp Interlocked cells.
-//
-// Run via: cargo test test_goldy_exp_interlocked_compiles
 
 import goldy_exp;
 

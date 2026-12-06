@@ -13,7 +13,6 @@ class TestColor:
         assert c.r == 0.5
         assert c.g == 0.25
         assert c.b == 0.75
-        # f32 precision: 0.8 isn't exactly representable
         assert abs(c.a - 0.8) < 1e-6
     
     def test_create_with_default_alpha(self):
@@ -45,7 +44,6 @@ class TestColor:
         
         c = goldy.Color(0.1, 0.2, 0.3, 0.4)
         t = c.to_tuple()
-        # f32 precision means values aren't exactly equal
         assert len(t) == 4
         assert abs(t[0] - 0.1) < 1e-6
         assert abs(t[1] - 0.2) < 1e-6
@@ -112,7 +110,6 @@ class TestBufferKind:
     def test_all_variants_exist(self):
         import goldy
         
-        # Verify all variants are accessible
         _ = goldy.BufferKind.SCATTERED
         _ = goldy.BufferKind.BROADCAST
 
@@ -129,7 +126,6 @@ class TestEnums:
     def test_backend_type(self):
         import goldy
         
-        # Just verify they exist
         _ = goldy.BackendType.VULKAN
         _ = goldy.BackendType.METAL
         _ = goldy.BackendType.DX12
@@ -140,7 +136,6 @@ class TestEnums:
         assert goldy.TextureFormat.RGBA8_UNORM != goldy.TextureFormat.BGRA8_UNORM
         assert goldy.TextureFormat.RGBA8_UNORM == goldy.TextureFormat.RGBA8_UNORM
         
-        # All formats exist
         _ = goldy.TextureFormat.RGBA8_UNORM_SRGB
         _ = goldy.TextureFormat.RGBA8_UNORM
         _ = goldy.TextureFormat.BGRA8_UNORM_SRGB
@@ -191,14 +186,12 @@ class TestVertexLayouts:
         import goldy
         
         layout = goldy.VertexBufferLayout.vertex_2d()
-        # Vertex2D: 2 floats (pos) + 4 floats (color) = 6 * 4 = 24 bytes
         assert layout.stride == 24
     
     def test_vertex_2d_uv_layout(self):
         import goldy
         
         layout = goldy.VertexBufferLayout.vertex_2d_uv()
-        # Vertex2DUv: 2 floats (pos) + 2 floats (uv) = 4 * 4 = 16 bytes
         assert layout.stride == 16
     
     def test_custom_layout(self):

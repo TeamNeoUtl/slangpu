@@ -275,7 +275,6 @@ impl Dx12Companion {
             });
         }
 
-        // Dedicated allocator/list for one-shot state init (must not steal present slots).
         let init_allocator: ID3D12CommandAllocator =
             unsafe { device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT) }
                 .context("CUDA/DX12: CreateCommandAllocator(init) failed")?;
@@ -537,7 +536,6 @@ impl Dx12Companion {
         }
         let next = self.next_rtv_offset.fetch_add(1, Ordering::AcqRel);
         if next >= MAX_RTV_DESCRIPTORS as u64 {
-            // Leave the counter past the limit so subsequent allocs keep failing loudly.
             bail!(
                 "CUDA/DX12: RTV heap exhausted ({MAX_RTV_DESCRIPTORS} offscreen targets); \
                  destroy unused render targets to recycle descriptors"
@@ -808,7 +806,6 @@ impl Drop for Dx12Companion {
     }
 }
 
-// SAFETY: COM objects + CUDA semaphore are used under Goldy's backend / queue locks.
 unsafe impl Send for Dx12Companion {}
 unsafe impl Sync for Dx12Companion {}
 
@@ -940,7 +937,6 @@ mod tests {
         match Dx12Companion::create(&ctx) {
             Ok(companion) => {
                 assert_eq!(companion.adapter_luid, cuda_luid);
-                // WARP uses a sentinel in the main DX12 backend; companion rejects software.
                 let stream = ctx.default_stream();
                 let v = companion.next_fence_value();
                 cuda_signal_fence(&ctx, companion.cuda_semaphore, stream.cu_stream(), v).expect("cuda signal");

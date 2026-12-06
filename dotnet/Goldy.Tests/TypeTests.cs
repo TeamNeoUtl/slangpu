@@ -62,7 +62,6 @@ public class TypeTests
     [Fact]
     public void BufferKind_Enum_HasCorrectValues()
     {
-        // Verify enum values match C FFI
         Assert.Equal(0, (int)BufferKind.Scattered);
         Assert.Equal(1, (int)BufferKind.Broadcast);
     }
@@ -70,7 +69,6 @@ public class TypeTests
     [Fact]
     public void TextureKind_Enum_HasCorrectValues()
     {
-        // Verify enum values match C FFI
         Assert.Equal(0, (int)TextureKind.Interpolated);
         Assert.Equal(1, (int)TextureKind.Direct);
     }

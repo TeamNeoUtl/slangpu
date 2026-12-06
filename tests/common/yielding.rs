@@ -139,8 +139,6 @@ pub fn fetch_and_resume(device: &Runtime) {
     keys.sort_unstable();
     assert_eq!(keys, (0..n).filter(|i| i % 2 == 1).collect::<Vec<_>>());
 
-    // Second submission (retained scheme): 13*i and MAX are odd, so every odd lane
-    // petitions again with its new value.
     calls.lock().unwrap().clear();
     scheme.submit().expect("resubmit").wait_until_settled().expect("settle");
     let stats = scheme.yield_stats(node).expect("stats");
@@ -283,7 +281,6 @@ pub fn continuation_yields_to_itself(device: &Runtime) {
     scheme.submit().expect("submit").wait_until_settled().expect("settle");
     let got = read_u32(&ctx, &out);
     for i in 0..n {
-        // Answers are remaining, remaining-1, .., 0.
         let k = i % 5;
         assert_eq!(got[i as usize], k * (k + 1) / 2, "lane {i}");
     }
@@ -365,7 +362,6 @@ pub fn chained_continuations_with_multi_element_results(device: &Runtime) {
         .yield_point(
             "got_fetch",
             YieldPoint::cpu(256, 16384, |p: &Fetch, promised: Promised<'_, u32>| {
-                // key elements: 1..=key (sum = key(key+1)/2); key 0 → empty (non-null) view.
                 let items: Vec<u32> = (1..=p.key).collect();
                 promised.fulfil(&items);
             }),
@@ -589,7 +585,6 @@ pub fn validation_errors(device: &Runtime) {
     let n = 64u32;
     let (ctx, _pool, data, pipeline) = fetch_setup(device, n);
 
-    // Missing yield point.
     let mut scheme = Scheme::new(&ctx);
     scheme
         .node("fetch", &pipeline)
@@ -601,7 +596,6 @@ pub fn validation_errors(device: &Runtime) {
     assert!(matches!(err, GoldyError::Validation(_)), "{err}");
     assert!(err.to_string().contains("cs_resume"), "{err}");
 
-    // Wrong petition type.
     let mut scheme = Scheme::new(&ctx);
     scheme
         .node("fetch", &pipeline)
@@ -616,7 +610,6 @@ pub fn validation_errors(device: &Runtime) {
     let err = scheme.submit().err().expect("petition mismatch must fail");
     assert!(err.to_string().contains("SLANG_NAME"), "{err}");
 
-    // Stall with capacity below the workgroup size.
     let mut scheme = Scheme::new(&ctx);
     scheme
         .node("fetch", &pipeline)
@@ -631,7 +624,6 @@ pub fn validation_errors(device: &Runtime) {
     let err = scheme.submit().err().expect("small stall capacity must fail");
     assert!(err.to_string().contains("numthreads.x"), "{err}");
 
-    // Scalar count mismatch.
     let mut scheme = Scheme::new(&ctx);
     scheme
         .node("fetch", &pipeline)
@@ -644,7 +636,6 @@ pub fn validation_errors(device: &Runtime) {
     let err = scheme.submit().err().expect("scalar mismatch must fail");
     assert!(err.to_string().contains("scalar"), "{err}");
 
-    // Yield point on a plain pipeline.
     let plain = ShaderModule::from_slang(
         device,
         "import goldy_exp;\n[goldy_compute] void cs_main(Scattered<uint> d, ThreadId t) { d[0] = 1u; }",
@@ -682,7 +673,6 @@ void cs_main(Scattered<uint> d, uint count, ThreadId t) { if (t.x < count) d[t.x
     let plus_one = ComputePipeline::new(device, &plus_one).expect("pipeline");
 
     let mut scheme = Scheme::new(&ctx);
-    // +1 flips parity: lanes with even i become odd and petition.
     scheme
         .node("pre", &plus_one)
         .with_parcel(&data, NodeAccess::ReadWrite)

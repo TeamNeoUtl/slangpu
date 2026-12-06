@@ -78,7 +78,6 @@ impl EventPool {
                 }
             }
         }
-        // `cuEventDestroy` (and bind_to_thread) must not run under `free` or the ledger lock.
         drop(overflow);
     }
 }
@@ -176,8 +175,6 @@ pub(super) fn poll_retire_events(
     last_emitted: &AtomicU64,
     event_pool: &EventPool,
 ) {
-    // Snapshot under the lock; query completion outside so GetCompletedValue /
-    // cudaEventQuery cannot stall insert/lookup on the present/submit hot path.
     let snaps: Vec<(u64, CompletionSnap)> = {
         let guard = ledger.lock().unwrap();
         guard
@@ -199,9 +196,6 @@ pub(super) fn poll_retire_events(
         }
     }
 
-    // Monotonic: concurrent pollers (worker + fence thread) must not clobber a
-    // higher completed watermark with a stale snapshot. After prune, the ledger
-    // no longer retains older complete entries to rediscover.
     if ctx_max > 0 {
         context_completed.fetch_max(ctx_max, Ordering::AcqRel);
     }
@@ -215,7 +209,6 @@ pub(super) fn poll_retire_events(
     }
 
     advance_device_retired(ledger, device_retired);
-    // Recycle (or destroy) retired events outside the ledger lock.
     let retired_events = prune_retired_entries(ledger, device_retired);
     event_pool.recycle_many(retired_events);
 }
@@ -258,9 +251,6 @@ pub(super) fn prune_retired_entries(ledger: &EventLedger, device_retired: &Atomi
         if guard.is_empty() {
             return Vec::new();
         }
-        // `split_off(retired + 1)` keeps keys >= retired+1 in the returned map;
-        // what remains in `guard` is the retired prefix — swap it out without dropping
-        // under the lock.
         let keep = guard.split_off(&(retired + 1));
         std::mem::replace(&mut *guard, keep)
     };

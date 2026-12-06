@@ -306,7 +306,6 @@ pub(super) fn build(spec: &RegionSpec) -> Built {
             *len = (*len).max(hi as usize + 1);
         }
     }
-    // Elements no access touches must come through unchanged.
     parcels.iter_mut().for_each(|len| *len += 2);
     Built {
         region: b.r,

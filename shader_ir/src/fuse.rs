@@ -1220,8 +1220,6 @@ mod tests {
         let fused = compose("double+inc", &[stage(&a, &[0, 1]), stage(&b, &[0, 2])], &LIMITS).unwrap();
         assert_eq!(fused.forwarded, [0]);
         let slang = fused.lower().source.canonical_slang;
-        // The first stage materializes its own element, stores through the register, and
-        // the second stage finds it valid.
         assert!(
             slang.contains(
                 "    if ((!_goldy_fwd0_ok)) {\n        _goldy_fwd0 = data[i];\n        _goldy_fwd0_ok = true;\n    }\n    \
@@ -1241,7 +1239,6 @@ mod tests {
     fn forwarding_respects_shadowing_and_short_circuits() {
         let a = scale();
         let mut b = bias();
-        // `if i < count && input[i] > 0.0 { let input = 3.0; output[i] = input; }`
         b.body[2] = Stmt::If {
             cond: bin(
                 BinOp::And,
@@ -1341,7 +1338,6 @@ mod tests {
     fn elision_reaches_accesses_forwarding_leaves_on_memory() {
         let a = scale();
         let mut b = bias();
-        // `if i < count && input[i] > 0.0 { let input = 3.0; output[i] = input; }`
         b.body[2] = Stmt::If {
             cond: bin(
                 BinOp::And,
@@ -1362,7 +1358,6 @@ mod tests {
             ],
             else_body: None,
         };
-        // `while input[i] > 1.0 { output[i] = 0.0; }`
         b.body.push(Stmt::While {
             cond: bin(BinOp::Gt, at("input", var("i")), Expr::LitF32(1.0)),
             body: vec![Stmt::Assign {
@@ -1399,7 +1394,6 @@ mod tests {
         );
 
         let mut sized = bias();
-        // `if i >= input.len() { return; }`
         sized.body[1] = Stmt::If {
             cond: bin(
                 BinOp::Ge,

@@ -15,7 +15,6 @@ use goldy::{
 use std::sync::Arc;
 
 fn try_cuda_instance() -> Option<Instance> {
-    // SAFETY: test process; GOLDY_BACKEND is read during Instance::new.
     unsafe { std::env::set_var("GOLDY_BACKEND", "cuda") };
     Instance::new().ok().filter(|i| {
         i.enumerate_adapters()
@@ -191,7 +190,6 @@ fn acquire_with_data_raster_lands_shared() {
 
 #[test]
 fn separate_deposit_then_draw_promotes_to_shared() {
-    // Spinning-cube shape: deposit scheme first (no VERTEX), then draw scheme.
     let Some(instance) = try_cuda_instance() else {
         eprintln!("skip: no CUDA backend / adapters");
         return;
@@ -239,7 +237,6 @@ fn separate_deposit_then_draw_promotes_to_shared() {
         .expect("deposit");
     deposit.write(0, bytemuck::cast_slice(&red_triangle())).expect("write");
     upload.submit().expect("upload");
-    // Deposit alone may provisional-Native the buffer.
     let kind_after_deposit = test_support::cuda_buffer_phys_kind(&device, &vertex_buffer);
     assert!(
         matches!(kind_after_deposit, Some("native") | Some("deferred") | Some("shared")),
@@ -374,7 +371,6 @@ fn shared_then_kernel_promotes_without_invalidating_schemes() {
         )
         .expect("readback");
 
-    // Land Shared via raster.
     let pixels = draw_and_readback(&ctx, &device, &pipeline, &vertex_buffer, &readback);
     let (r, g, b) = sample_centroid(&pixels);
     assert!(r > 0.5 && g < 0.25 && b < 0.25, "pre-promote ({r},{g},{b})");
@@ -385,7 +381,6 @@ fn shared_then_kernel_promotes_without_invalidating_schemes() {
 
     let before = device.cuda_path_stats_for_test().expect("stats");
 
-    // Same retained buffer: kernel + draw in one scheme → promote Shared→NativeAndTwin.
     let mut scheme = Scheme::new(&ctx);
     scheme
         .node("recolor", &recolor)
@@ -405,8 +400,6 @@ fn shared_then_kernel_promotes_without_invalidating_schemes() {
     scheme.copy_to_texture(&rt, &readback).expect("copy");
     let mut submission = scheme.submit().expect("submit after promote");
     let pixels = (&mut submission >> &readback).take::<u8>().expect("host take");
-    // Recolor rotates R→G channel into R slot from previous G(=0) — expect dark/greenish.
-    // Original red (1,0,0) → (0,0,1) blue after one rotate of (r,g,b)->(g,b,r).
     let (r, g, b) = sample_centroid(&pixels);
     assert!(
         b > 0.5 && r < 0.25 && g < 0.25,
@@ -425,8 +418,6 @@ fn shared_then_kernel_promotes_without_invalidating_schemes() {
 
 #[test]
 fn scheme_delete_and_multi_scheme_same_retained_buffer() {
-    // Drop the deposit scheme; rebuild a new one against the same pool buffer.
-    // Render scheme retains across frames and must keep seeing updated Shared bytes.
     let Some(instance) = try_cuda_instance() else {
         eprintln!("skip: no CUDA backend / adapters");
         return;
@@ -465,7 +456,6 @@ fn scheme_delete_and_multi_scheme_same_retained_buffer() {
         )
         .expect("readback");
 
-    // Warm render scheme retention with black verts via a throwaway deposit scheme.
     {
         let mut upload = Scheme::new(&ctx);
         let deposit = MemoryExchange::new(&ctx)
@@ -481,7 +471,7 @@ fn scheme_delete_and_multi_scheme_same_retained_buffer() {
         ];
         deposit.write(0, bytemuck::cast_slice(&black)).expect("write");
         upload.submit().expect("upload");
-    } // upload scheme dropped — physical buffer identity must remain valid
+    }
 
     let mut draw = Scheme::new(&ctx);
     let rt = ctx
@@ -527,7 +517,6 @@ fn scheme_delete_and_multi_scheme_same_retained_buffer() {
     ];
 
     for (frame_i, (color, expect)) in frames.iter().enumerate() {
-        // Brand-new deposit scheme each frame (delete/recreate stress).
         let mut upload = Scheme::new(&ctx);
         let deposit = MemoryExchange::new(&ctx)
             .bind_deposit(

@@ -9,7 +9,6 @@ mod activations;
 
 #[test]
 fn tanh_and_sigmoid_match_f64_on_cpu() {
-    // SAFETY: this integration test is its own process.
     unsafe { std::env::set_var("GOLDY_BACKEND", "cpu") };
     let device = activations::runtime();
     assert_eq!(device.backend_type(), goldy::BackendType::Cpu);

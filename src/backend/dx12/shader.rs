@@ -111,10 +111,8 @@ pub(super) fn ensure_stage_compiled(
         )
     };
 
-    // Convert search_paths to &str references
     let search_path_refs: Vec<&str> = search_paths.iter().map(|s| s.as_str()).collect();
 
-    // Merge target define with shader-specific defines
     let mut defines: Vec<(&str, &str)> = vec![("__DX12__", "1")];
     for (k, v) in &extra_defines {
         defines.push((k.as_str(), v.as_str()));
@@ -134,7 +132,6 @@ pub(super) fn ensure_stage_compiled(
         }
     }
 
-    // Compile Slang directly to DXIL (SM 6.6 bindless)
     let compile_result = {
         let _tz = crate::tracy_zone!("goldy.ensure_stage_compiled.slang_cache");
         let _st = crate::shader_timing::scope("dx12.ensure_stage_compiled.slang", entry_point_name);
@@ -166,7 +163,6 @@ pub(super) fn ensure_stage_compiled(
 
     tracing::debug!("Compiled {} to DXIL ({} bytes)", entry_point_name, bytecode.len(),);
 
-    // Dump DXIL for debugging when GOLDY_DUMP_SHADERS is set
     if let Ok(dump_dir) = std::env::var("GOLDY_DUMP_SHADERS") {
         use std::io::Write;
         let dir = std::path::Path::new(&dump_dir);
@@ -208,7 +204,6 @@ pub(super) fn ensure_stage_compiled(
             shader.layout_checks.clear();
         }
 
-        // Store reflection data (merge with existing if any)
         if let Some(ref mut existing) = shader.reflection {
             for pb in &new_reflection.parameter_blocks {
                 if !existing.parameter_blocks.iter().any(|p| p.name == pb.name) {

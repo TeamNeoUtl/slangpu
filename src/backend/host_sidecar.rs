@@ -111,7 +111,6 @@ mod tests {
             offset: 4,
             data: Arc::from([9u8].as_slice()),
         };
-        // First partition: attach queue + host sidecars.
         let first = merge_submit_sync_for_partition(
             None,
             &[Epoch { context: 1, value: 3 }],
@@ -123,7 +122,6 @@ mod tests {
         assert_eq!(first.host_observed_waits.len(), 1);
         assert_eq!(first.deferred_host_writes.len(), 1);
 
-        // Later partitions (SubmitSidecarState after attach): queue epochs only.
         let second = merge_submit_sync_for_partition(
             Some(&SubmitSync {
                 waits: first.waits.clone(),
@@ -152,7 +150,6 @@ mod tests {
                 data: Arc::from([1u8, 2].as_slice()),
             }],
         };
-        // Mirror `submit_sync_waits_only` from task_graph::graph (prologue stripped).
         let waits_only = SubmitSync {
             prologue: Default::default(),
             waits: sync.waits.clone(),

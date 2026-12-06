@@ -5,7 +5,6 @@
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 
-// Create a custom exception type for Goldy errors
 pyo3::create_exception!(goldy, GoldyError, PyException, "Goldy GPU library error.");
 
 /// Convert anyhow::Error to PyErr

@@ -484,7 +484,6 @@ fn apply_stage_remap(
         })
         .unwrap_or_default();
     if remap_is_identity(&local_names, remap) {
-        // Clear a leftover remap from another pipeline that shares this module.
         backend.set_shader_stage_slot_remap(shader.handle, slang_stage, HashMap::new());
         return;
     }
@@ -574,7 +573,6 @@ mod tests {
     }
 
     fn create_test_shader(device: &Runtime) -> ShaderModule {
-        // Mock backend doesn't actually compile shaders, so any source works
         ShaderModule::from_slang(device, "mock shader source").unwrap()
     }
 
@@ -676,7 +674,6 @@ mod tests {
         let device = create_test_device();
         let shader = create_test_shader(&device);
 
-        // Test with Vertex2D layout
         let pipeline_2d = RenderPipeline::new(
             &device,
             &shader,
@@ -694,7 +691,6 @@ mod tests {
     fn test_pipeline_different_vertex_fragment_shaders() {
         let device = create_test_device();
 
-        // In real use, these would be different shaders
         let vertex_shader = create_test_shader(&device);
         let fragment_shader = create_test_shader(&device);
 
@@ -714,7 +710,6 @@ mod tests {
         let device = create_test_device();
         let shader = create_test_shader(&device);
 
-        // Create multiple pipelines with different configurations
         let pipeline1 = RenderPipeline::new(
             &device,
             &shader,
@@ -737,7 +732,6 @@ mod tests {
         )
         .unwrap();
 
-        // Pipelines should have different handles
         assert_ne!(pipeline1.handle, pipeline2.handle);
     }
 

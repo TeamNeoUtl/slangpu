@@ -53,7 +53,6 @@ use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 /// from Goldy's backend lock / present path.
 #[derive(Clone, Copy)]
 pub(super) struct SendSyncHandle(HANDLE);
-// SAFETY: see comment on type.
 unsafe impl Send for SendSyncHandle {}
 unsafe impl Sync for SendSyncHandle {}
 
@@ -280,7 +279,6 @@ pub(super) fn destroy_surface(backend: &mut CudaBackend, surface: SurfaceHandle)
         return;
     };
     let device = state.device;
-    // Free DSV slot before dropping depth texture.
     if let Some(dsv) = state.dsv_offset.take() {
         if let Some(gpu) = backend.devices.get(&device) {
             if let Some(companion) = gpu.dx12.as_ref() {
@@ -289,15 +287,10 @@ pub(super) fn destroy_surface(backend: &mut CudaBackend, surface: SurfaceHandle)
         }
     }
     state.depth_texture = None;
-    // CUDA may still be writing imported scratch; drain CUDA + DX12 before destroying
-    // tex/surf objects and external memory.
     let mut live_slots: Vec<ScratchSlot> = state.scratch.iter_mut().filter_map(|s| s.take()).collect();
     live_slots.extend(state.pending_scratch.drain(..).map(|p| p.slot));
     state.scratch_pool.clear();
 
-    // Flush worker + drain companion FIRST. Present fences can sit behind DX12
-    // Queue.Wait(cuda_fence); invalidate's cpu_wait would hang forever if CUDA's
-    // SignalExternalFence is still queued on the submission worker.
     if let Err(e) = wait_device_idle_for_surface(backend, device) {
         tracing::error!(
             "CUDA/DX12: destroy_surface idle wait failed ({e:#}); leaking {} scratch slot(s)",
@@ -323,8 +316,6 @@ pub(super) fn destroy_surface(backend: &mut CudaBackend, surface: SurfaceHandle)
         return;
     }
 
-    // Per-surface present lists may still reference this surface's backbuffers.
-    // Invalidate only *this* surface's pool — never companion.present_slots (shared).
     if let Some(gpu) = backend.devices.get(&device) {
         if let Some(companion) = gpu.dx12.as_ref() {
             if let Err(e) = companion.invalidate_command_slots(&state.present_cmd_slots) {
@@ -400,7 +391,6 @@ pub(super) fn surface_resize(backend: &mut CudaBackend, surface: SurfaceHandle, 
     let resize_t0 = std::time::Instant::now();
     backend.graph_stats.surface_resizes.fetch_add(1, Ordering::Relaxed);
 
-    // Snapshot ready + recycle high-water before taking scratch slots.
     let (ready_high, recycle_high) = {
         let state = backend.surfaces.get(&surface).unwrap();
         let mut ready = 0u64;
@@ -418,8 +408,6 @@ pub(super) fn surface_resize(backend: &mut CudaBackend, surface: SurfaceHandle, 
         (ready, recycle)
     };
 
-    // Take live scratch out of the swapchain slots. Teardown is deferred until the
-    // companion fence retires so ResizeBuffers is not blocked on cuDestroyExternalMemory.
     let old_slots: Vec<ScratchSlot> = {
         let state = backend.surfaces.get_mut(&surface).unwrap();
         state.scratch.iter_mut().filter_map(|s| s.take()).collect()
@@ -450,8 +438,6 @@ pub(super) fn surface_resize(backend: &mut CudaBackend, surface: SurfaceHandle, 
         .surface_resize_idle_ns
         .fetch_add(idle_ns, Ordering::Relaxed);
 
-    // Evict retained entries that reference the retiring scratch, unregister handles,
-    // then park the imported textures for deferred drop/pool (not on the resize hot path).
     let teardown_t0 = std::time::Instant::now();
     let evicted = evict_retained_touching_scratch(backend, &destroyed_handles, &destroyed_slots);
     backend
@@ -521,7 +507,6 @@ pub(super) fn surface_resize(backend: &mut CudaBackend, surface: SurfaceHandle, 
         *state.present_cache.lock().unwrap() = [PresentListCache::default(); MAX_FRAMES];
     }
 
-    // Recreate DX12-only depth at the new size (free old DSV first).
     let (depth_format, old_dsv) = {
         let state = backend.surfaces.get_mut(&surface).unwrap();
         let df = state.depth_format;
@@ -538,10 +523,6 @@ pub(super) fn surface_resize(backend: &mut CudaBackend, surface: SurfaceHandle, 
         state.depth_texture = Some(tex);
         state.dsv_offset = Some(offset);
     }
-
-    // Intentionally do not drain pending scratch here: cuDestroyExternalMemory /
-    // pool insertion runs on the next acquire (`ensure_scratch`) so ResizeBuffers
-    // returns without paying import teardown on the interactive resize path.
 
     tracing::info!(
         width,
@@ -639,7 +620,6 @@ fn evict_retained_touching_scratch(
         .filter_map(|(&(ctx, key), entry)| touches(entry).then_some((ctx, key)))
         .collect();
 
-    // Belt-and-suspenders: if a captured graph somehow pinned imported scratch, evict it.
     if !destroyed_ptrs.is_empty() {
         for (&(ctx, key), entry) in backend.retained.iter() {
             if !matches!(entry, super::RetainedEntry::Segmented { .. }) {
@@ -696,16 +676,11 @@ pub(super) fn begin_frame(
         )
     };
 
-    // Per-surface present_cmd_slots: wait only this surface's recycle fence (plus DXGI
-    // waitable below). Do not touch companion.present_slots — those are shared and
-    // caused multi-window freezes/teardown hangs when one surface destroyed others' lists.
     let companion = companion_ref(backend, device)?;
     let slot_prev = backend.surfaces.get(&surface).unwrap().present_cmd_slots[present_slot]
         .fence_value
         .load(Ordering::Acquire);
     let wait_fence = prev_fence.max(slot_prev);
-    // DXGI waitable first (frame-latency cap), then this staging slot's recycle fence
-    // (allocator / ring wrap). Scratch identity is `present_slot`, not the DXGI index.
     if let Some(SendSyncHandle(waitable)) = waitable {
         let _tz = crate::tracy_zone!("surface.acquire.dxgi_wait");
         unsafe { WaitForSingleObject(waitable, INFINITE) };
@@ -753,11 +728,8 @@ pub(super) fn begin_frame(
 }
 
 pub(super) fn submit_frame(backend: &mut CudaBackend, frame: &FrameToken) -> Result<crate::timeline::TimelineValue> {
-    // Scheme present submits compute via the normal submit path before present.
-    // report the context's last submitted timeline value (0 if none yet).
     let context = backend.context(frame.context)?;
     let completed = context.completed.load(std::sync::atomic::Ordering::Acquire);
-    // Prefer the latest ledger entry for this context if higher.
     let ledger_max = {
         let guard = context.event_ledger.lock().unwrap();
         guard
@@ -821,9 +793,6 @@ pub(super) fn take_present_gpu_work(
         && direct_cuda_complete == 0
         && submit_tv > 0;
 
-    // DX12-raster presents are already guarded by their raster fence and do not
-    // depend on a CUDA submit-ledger event. CUDA scratch normally carries the
-    // tail signal in PresentSource; this lookup only supports legacy/fallback paths.
     let submit_event = if needs_fallback_handoff {
         let guard = event_ledger.lock().unwrap();
         let entry = guard.get(&submit_tv).with_context(|| {
@@ -850,12 +819,6 @@ pub(super) fn take_present_gpu_work(
         None
     };
 
-    // Goldy timeline value for present/copy completion (same namespace as compute).
-    //
-    // Scratch and raster-direct present both publish a companion-fence ledger entry.
-    // Fence values stay allocated at Signal time in `run` (not here) so allocation
-    // does not race other companion fence users or collapse present-slot wait depth.
-    // Compute submits must not `cuWaitExternalSemaphoresAsync` this value.
     let present_tv = submission_worker::allocate_timeline_value(&next_timeline);
     event_ledger.lock().unwrap().insert(
         present_tv,
@@ -870,12 +833,6 @@ pub(super) fn take_present_gpu_work(
         },
     );
 
-    // New CUDA scratch submits signal in their own tail. Keep a temporary handoff
-    // only for callers that supplied a submit timeline without a scratch-tail signal.
-    //
-    // Steady-state scratch: do **not** CPU-join the worker here (under the backend
-    // lock). `PresentGpuWork::run` waits for `submit_tv` so the ready-fence
-    // `SignalExternalFence` is queued before the hop `Wait`.
     let join_submit_tv = if direct_cuda_complete > 0 && submit_tv > 0 {
         Some(submit_tv)
     } else {
@@ -896,8 +853,6 @@ pub(super) fn take_present_gpu_work(
             .enqueue(0, Box::new(handoff))
             .context("CUDA/DX12: enqueue present handoff failed")?;
         backend.graph_stats.present_handoffs.fetch_add(1, Ordering::Relaxed);
-        // PresentGpuWork::wait_queue needs the CUDA→DX12 fence signal; flush so the handoff
-        // cannot still be queued behind unrelated worker jobs when DXGI work starts.
         worker
             .flush()
             .context("CUDA/DX12: flush present handoff before GPU work")?;
@@ -916,7 +871,6 @@ pub(super) fn take_present_gpu_work(
     let scratch_handle = scratch.texture_handle;
     let width = scratch.shared.width;
     let height = scratch.shared.height;
-    // Prefer a stashed DX12 raster RT over CUDA-written imported scratch.
     let (color_src, color_src_state, color_src_format) = match present_source {
         Some(PresentSource::Dx12Raster {
             resource,
@@ -1055,8 +1009,6 @@ struct CudaPresentHandoff {
     signal_value: u64,
 }
 
-// SAFETY: executed only on the goldy-submit worker; the semaphore is owned by
-// `Dx12Companion` for the lifetime of the device and is not freed while jobs run.
 unsafe impl Send for CudaPresentHandoff {}
 
 impl PendingSubmit for CudaPresentHandoff {
@@ -1070,8 +1022,6 @@ impl PendingSubmit for CudaPresentHandoff {
             self.stream.cu_stream(),
             self.signal_value,
         )?;
-        // Do not CPU-sync the stream: DX12 `wait_queue(signal_value)` orders the
-        // present copy after this CUDA→fence signal on the GPU timeline.
         Ok(())
     }
 }
@@ -1113,13 +1063,6 @@ struct CudaDx12PresentGpuWork {
 
 impl PresentGpuWork for CudaDx12PresentGpuWork {
     fn run(mut self: Box<Self>) -> Result<PresentFinishState> {
-        // Cross-domain only: CUDA→DX12 external fence. Raster→present on the same
-        // DIRECT queue is already ordered by submission; do not wait_queue(dx12_src_fence).
-        // Flip-model backbuffers are DWM-shared — CopyResource stays on DIRECT.
-        //
-        // Join the submission worker so `SignalExternalFence(cuda_complete)` has been
-        // issued to CUDA before we Queue.Signal a higher present return fence (module
-        // docs). Done here — off the backend lock — not in `take_present_gpu_work`.
         if let Some(submit_tv) = self.join_submit_tv {
             let _tz = crate::tracy_zone!("present.join_submit");
             self.worker
@@ -1134,10 +1077,8 @@ impl PresentGpuWork for CudaDx12PresentGpuWork {
         };
 
         if !self.reuse_list {
-            // begin_frame already CPU-waited the global + per-surface present-slot fences.
             unsafe { self.allocator.Reset() }.context("reset present allocator")?;
             unsafe { self.list.Reset(&self.allocator, None) }.context("reset present list")?;
-            // Invalidate reuse caches for this surface slot only.
             let new_gen = self.present_cmd_slots[self.present_slot]
                 .generation
                 .fetch_add(1, Ordering::AcqRel)
@@ -1171,14 +1112,11 @@ impl PresentGpuWork for CudaDx12PresentGpuWork {
             self.present_cache.lock().unwrap()[self.present_slot] = self.cache_entry;
         }
 
-        // Flip-model Present is ordered after the copy on the DX12 queue; no CPU wait.
         let (sync_interval, flags) = present_args(self.present_mode, self.allow_tearing);
         let hr = {
             let _tz = crate::tracy_zone!("present.swapchain");
             unsafe { self.swapchain.Present(sync_interval, flags) }
         };
-        // Present may fail after the copy is already submitted. Always retire
-        // `return_fence` so allocator / scratch reuse stays guarded via finish_present.
         let present_ok = hr.is_ok();
         if !present_ok {
             let removed = unsafe { self.companion.device.GetDeviceRemovedReason() };
@@ -1189,8 +1127,6 @@ impl PresentGpuWork for CudaDx12PresentGpuWork {
             );
         }
 
-        // Copy/Present completion is the companion fence (`return_fence`). Do not
-        // wait it on a CUDA stream — that wakes the CUDA context after DXGI Present.
         timeline::mark_recorded(&self.event_ledger, self.present_tv);
         self.context.poll_retire_events();
 
@@ -1234,7 +1170,6 @@ fn ensure_scratch(backend: &mut CudaBackend, surface: SurfaceHandle, image_index
         return Ok(handle);
     }
     if let Some((old, false)) = reuse {
-        // Size mismatch should be rare after resize clears slots; park for deferred drop.
         if let Some(slot) = backend
             .surfaces
             .get_mut(&surface)
@@ -1336,7 +1271,6 @@ fn drain_pending_scratch(backend: &mut CudaBackend, surface: SurfaceHandle) -> R
         if state.scratch_pool.len() < SCRATCH_POOL_CAP {
             state.scratch_pool.push(shared);
         } else {
-            // Prefer pooling the newly retired size; drop an arbitrary older entry.
             let _ = state.scratch_pool.pop();
             state.scratch_pool.push(shared);
         }
@@ -1405,7 +1339,6 @@ fn wait_surface_resources_idle(
         .context("CUDA/DX12: flush submission worker before surface teardown")?;
     backend.graph_stats.worker_flushes.fetch_add(1, Ordering::Relaxed);
 
-    // Recycle first so CUDA WaitExternalFence(scratch wrap) can complete, then ready.
     if let Some(companion) = companion.as_ref() {
         if recycle_high > 0 {
             let completed = unsafe { companion.recycle_fence.GetCompletedValue() };
@@ -1425,7 +1358,6 @@ fn wait_surface_resources_idle(
         }
     }
 
-    // See wait_device_idle_for_surface: drain cudarc sticky error_state after DX12 idle.
     if let Err(e) = cuda_ctx.check_err() {
         tracing::debug!("CUDA/DX12: cleared sticky context error before surface resource sync: {e:?}");
     }
@@ -1457,9 +1389,6 @@ fn wait_device_idle_for_surface(backend: &mut CudaBackend, device: DeviceHandle)
             Arc::clone(&gpu.ctx),
         )
     };
-    // Unblock CUDA WaitExternalFence on submission streams before joining
-    // the worker. Otherwise flush waits forever on a Wait whose Signal sits behind a
-    // stalled DX12 queue or was never issued (multi-window teardown).
     if let Some(companion) = companion.as_ref() {
         companion
             .signal_both_fences_for_teardown()
@@ -1470,18 +1399,12 @@ fn wait_device_idle_for_surface(backend: &mut CudaBackend, device: DeviceHandle)
         .context("CUDA/DX12: flush submission worker before surface teardown")?;
     backend.graph_stats.worker_flushes.fetch_add(1, Ordering::Relaxed);
 
-    // DX12 before CUDA stream sync: streams may still be waiting on companion fence
-    // values (scratch reuse WaitExternalFence). Waiting DX12 first unblocks them.
     if let Some(companion) = companion.as_ref() {
         companion
             .wait_idle()
             .context("CUDA/DX12: companion wait_idle before surface teardown")?;
     }
 
-    // cudarc records failures from Drop (e.g. destroying a stream after a raced /
-    // ignored context-destroy sync) into CudaContext::error_state. bind_to_thread
-    // returns that sticky error via check_err before touching the driver. Drain it
-    // only after DX12 is idle so subsequent stream syncs reflect real CUDA state.
     if let Err(e) = cuda_ctx.check_err() {
         tracing::debug!("CUDA/DX12: cleared sticky context error before surface teardown sync: {e:?}");
     }
@@ -1553,7 +1476,6 @@ mod present_tests {
 
     impl TestHwnd {
         fn create() -> Option<Self> {
-            // Use a built-in class so we do not need Win32_Graphics_Gdi (RegisterClassW).
             let hwnd = unsafe {
                 CreateWindowExW(
                     Default::default(),
@@ -1632,7 +1554,6 @@ mod present_tests {
             return;
         };
         let (token, _tex) = backend.begin_frame(surface, ctx).expect("begin_frame");
-        // submit_tv == 0: no compute wait, but present still publishes a Goldy TV.
         let work = backend.take_present_gpu_work(token, 0).expect("take_present_gpu_work");
         let finish = work.run().expect("present run");
         let present_tv = backend.finish_present(finish, 0).expect("finish_present");
@@ -1643,7 +1564,6 @@ mod present_tests {
         let completion = timeline::lookup_completion(&backend.context(ctx).unwrap().event_ledger, ctx, present_tv);
         match completion {
             None => {
-                // Recycle-fence present can retire and prune before lookup.
                 assert!(
                     backend.gpu_progress(ctx) >= present_tv,
                     "present_tv {present_tv} missing from ledger and not retired"

@@ -1,17 +1,6 @@
-// Compile-only test for goldy_exp algebraic abstractions.
-//
-// Validates three critical Slang features across SPIRV / DXIL / Metal:
-//   1. IMonoid interface definition and conformance via extension
-//   2. Generic function with `groupshared T[N]` parameter (T generic, N compile-time int)
-//   3. Monomorphization produces working code for multiple monoid types
-//
-// Run via: cargo test test_algebra_compiles
 
 import goldy_exp;
 
-// ---------------------------------------------------------------------------
-// Test monoid: uint under addition
-// ---------------------------------------------------------------------------
 struct UintAdd {
     uint val;
 };
@@ -29,9 +18,6 @@ extension UintAdd : IMonoid {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Test monoid: int2 under componentwise min
-// ---------------------------------------------------------------------------
 struct Int2Min {
     int2 val;
 };
@@ -49,11 +35,6 @@ extension Int2Min : IMonoid {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Gate test: generic function accepting groupshared T[N] parameter
-// This is the critical backend validation — Slang must lower the groupshared
-// array reference correctly for SPIRV, DXIL, and Metal.
-// ---------------------------------------------------------------------------
 [ForceInline]
 T generic_groupshared_reduce<T : IMonoid, let N : int>(
     T val, uint local_ix, groupshared T scratch[N]
@@ -70,7 +51,6 @@ T generic_groupshared_reduce<T : IMonoid, let N : int>(
     return val;
 }
 
-// Left-sweep variant (prefix scan direction)
 [ForceInline]
 T generic_groupshared_scan<T : IMonoid, let N : int>(
     T val, uint local_ix, groupshared T scratch[N]
@@ -87,9 +67,6 @@ T generic_groupshared_scan<T : IMonoid, let N : int>(
     return val;
 }
 
-// ---------------------------------------------------------------------------
-// Compute entry point exercising all of the above
-// ---------------------------------------------------------------------------
 static const uint WG_SIZE = 64;
 
 groupshared UintAdd sh_uint[WG_SIZE];
@@ -100,20 +77,16 @@ groupshared Int2Min sh_int2[WG_SIZE];
 void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
     uint ix = local_id.x;
 
-    // Exercise IMonoid identity
     UintAdd u = UintAdd.identity();
     u.val = ix;
 
     Int2Min m = Int2Min.identity();
     m.val = int2(int(ix), -int(ix));
 
-    // Exercise generic_groupshared_reduce with UintAdd (right-sweep)
     UintAdd reduced = generic_groupshared_reduce<UintAdd, WG_SIZE>(u, ix, sh_uint);
 
-    // Exercise generic_groupshared_scan with Int2Min (left-sweep)
     Int2Min scanned = generic_groupshared_scan<Int2Min, WG_SIZE>(m, ix, sh_int2);
 
-    // Write results to prevent dead-code elimination
     if (ix == 0) {
         OUT[0] = reduced.val;
         OUT[1] = uint(scanned.val.x);

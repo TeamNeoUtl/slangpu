@@ -59,8 +59,8 @@ fn gemv(a: Storage, m: u32, k: u32) -> Op {
 
 #[test]
 fn a_bf16_element_reads_either_half_of_its_word() {
-    let lo = 0x3fc0u16; // 1.5
-    let hi = 0xc020u16; // -2.5
+    let lo = 0x3fc0u16;
+    let hi = 0xc020u16;
     let word = f32::from_bits(u32::from(lo) | (u32::from(hi) << 16));
     assert_eq!(Encoding::Bf16.decode(&[word], 0), Some(1.5));
     assert_eq!(Encoding::Bf16.decode(&[word], 1), Some(-2.5));
@@ -188,7 +188,6 @@ fn an_encoded_read_of_written_storage_is_not_forwarded() {
         graph.push(gemv(encoded, m, k)),
         Err(GraphError::Compose(ComposeError::Unforwardable { .. }))
     ));
-    // Past the words the map writes, the halves are untouched storage.
     let beyond = Storage::strided(ParcelId(0), i64::from(m * k), &[i64::from(k), 1]).encoded(Encoding::Bf16);
     graph.push(gemv(beyond, m, k)).unwrap();
 }

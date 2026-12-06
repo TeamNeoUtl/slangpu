@@ -1,20 +1,3 @@
-// Portable interlocked (atomic) cells and operations.
-// Auto-included when you import goldy_exp.
-//
-// WGSL only allows atomics on `Atomic<T>` in storage / workgroup memory. Native
-// backends (DX12, Vulkan, Metal, CUDA) use ordinary `uint`/`int` plus HLSL
-// `Interlocked*` intrinsics — including plain loads/stores, which must stay
-// non-atomic on those targets.
-//
-// The serial CPU host-callable backend (`__CPU__`) has no atomic intrinsics;
-// groups execute one after another there, so plain read-modify-write is exact.
-//
-// `Interlocked<T>` is a 4-byte cell. Operations are [ForceInline] so native
-// compiles see `InterlockedAdd`/`Or`/`Xor`/`Min`/`Max`/`Exchange` on the scalar
-// field. Do not copy a cell out of a buffer or groupshared array; pass the
-// in-place location (`buf[i].field`, `sh[i]`).
-//
-// Call: InterlockedAdd(bump[0].lines, 1), InterlockedLoad(tile.backdrop), …
 
 implementing goldy_exp;
 

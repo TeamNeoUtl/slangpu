@@ -549,7 +549,6 @@ impl Prepared {
             .map(|&o| squeeze(&region.value(o).expect("live").shape))
             .collect();
         let rank = shapes.iter().map(Vec::len).max().unwrap_or(0);
-        // Parts of one rank share coordinates; each binds them in its own scope.
         let coords: Vec<IndexVar> = (0..rank).map(|a| region.index(&format!("c{a}"))).collect();
         let mut bodies = Vec::new();
         let mut at = Vec::new();
@@ -717,7 +716,6 @@ impl Prepared {
                     let (lo, hi) = (lo.div_euclid(per_word), hi.div_euclid(per_word));
                     for (m, ((o, _), at)) in self.bodies.iter().zip(&self.at).enumerate() {
                         let written = self.storage(*o);
-                        // Only a thread of the same part writes the element it reads.
                         let own = self.part_of[m] == k
                             && written.encoding == storage.encoding
                             && written.element(at) == element;
@@ -917,7 +915,6 @@ impl Prepared {
                 let x = emit.term(term, out)?;
                 out.push(let_float(&name, x));
             } else {
-                // It reads at the element's coordinates, which only valid threads have.
                 out.push(let_float(&name, float(0.0)));
                 let mut guarded = Vec::new();
                 emit.depth += 1;
@@ -955,15 +952,10 @@ impl Prepared {
         for &n in &part.outputs {
             collect_chains(&self.bodies[n].1, None, &mut chained);
         }
-        // The chained product is computed once per workgroup, not inside every row.
         known.extend(chained.iter().map(|slot| &slot.term));
         let (mut serial, mut loads, mut per_thread) = (0, 0, 0);
         let mut barriers = 0u64;
         let share = share && workgroup.is_power_of_two();
-        // Each shared reduction runs as its own phase before the term that reads it,
-        // inner ones first, and is a register for everything after it. Subtracting its
-        // full cost from the term undercounts a nested reduction and a term whose
-        // serial cost is the longer of two reductions.
         let shared: Vec<Vec<Term>> = hoisted
             .iter()
             .map(|term| {
@@ -987,8 +979,6 @@ impl Prepared {
                 serial += steps * (1 + cost::serial(body, &known, decode)) + tree;
                 per_thread += steps * (1 + cost::ops(body, &known, decode));
                 loads += steps * cost::loads(body, &known);
-                // The partials meet in shared memory, one barrier per tree level, and
-                // one after the root is read so the scratch can be reused.
                 barriers += 2 + tree;
                 known.push(reduction);
             }
@@ -1028,7 +1018,6 @@ impl Prepared {
             None => WORKGROUP_THREADS,
         };
         if let Some(lanes) = lanes {
-            // `per_group` row-groups compute that many chain elements at once.
             let wave = u64::from(per_group.max(1));
             let tree = u64::from(lanes.max(2).ilog2());
             for slot in &chained {
@@ -1036,7 +1025,6 @@ impl Prepared {
                 let per_thread = cost::serial(&slot.term, &[], decode).div_ceil(u64::from(lanes));
                 serial += chunks * per_thread;
                 loads += chunks * cost::loads(&slot.term, &[]).div_ceil(u64::from(lanes));
-                // Scratch write, the lane tree, and the store, once per chunk.
                 barriers += chunks * (2 + tree);
             }
         }
@@ -1044,7 +1032,6 @@ impl Prepared {
         let mut work = threads * per_thread;
         let groups = part.elements().div_ceil(u64::from(per_group.max(1))).max(1);
         for slot in &chained {
-            // Every workgroup recomputes the vector.
             work += groups * u64::from(slot.extent) * cost::ops(&slot.term, &[], decode);
         }
         for &n in &part.outputs {
@@ -1362,15 +1349,11 @@ impl Prepared {
             };
             let elements = part.elements();
             let per_group = lanes.map_or(threads, |(_, elements, _)| elements);
-            // A chained product is recomputed in every workgroup, so the consumer
-            // keeps its normal grid.
             let part_groups = elements.div_ceil(u64::from(per_group.max(1)));
             if elements > i32::MAX as u64 {
                 return Err(LowerError::Grid { elements });
             }
             let mut work = Vec::new();
-            // Element `t` of the part: its workgroup within the part's range, and its
-            // thread or lane group within the workgroup.
             let (group, local) = match single {
                 true => (cast(field(BuiltinFn::WorkgroupId), "int"), None),
                 false => (bin(BinOp::Sub, var("group"), int(groups as i64)?), Some(var("local"))),
@@ -1595,8 +1578,6 @@ impl Prepared {
                 stores.push(store);
                 continue;
             };
-            // Outside its prefix the output's reads can leave their storage, and what
-            // it computes inside the guard is local to it.
             values.push(let_float(&name, float(0.0)));
             let cached = emit.cache.len();
             let mut guarded = Vec::new();
@@ -1910,7 +1891,6 @@ impl Emit<'_> {
             });
             let name = self.fresh("h");
             out.push(let_float(&name, at(Expr::LitU32(0))));
-            // Every thread reads the root before any thread writes the next partial.
             out.push(barrier());
             self.mask(&reduction, &name, out);
             self.hoisted.push((reduction, name));
@@ -1954,8 +1934,6 @@ impl Emit<'_> {
                 len: slot.extent,
             });
             bytes += slot.extent * 4;
-            // Row group `g` computes element `base + g`, so the four groups in a
-            // 128-thread workgroup do not repeat the same product.
             let base = self.fresh("i");
             let elem = self.fresh("e");
             out.push(let_int(&base, int(0)?));
@@ -1979,8 +1957,6 @@ impl Emit<'_> {
                 ),
             ));
             let active = bin(BinOp::Lt, var(&elem), int(i64::from(slot.extent))?);
-            // An inactive group still runs the reduction, on element 0, so the
-            // barriers stay uniform and the load stays in range.
             body.push(Stmt::If {
                 cond: Expr::Unary {
                     op: IrUnaryOp::Not,
@@ -2109,7 +2085,6 @@ impl Emit<'_> {
                         base: Box::new(var(&parcel_name(storage.parcel))),
                         index: Box::new(element),
                     },
-                    // The word's half `e & 1` moved into the top of an f32.
                     Encoding::Bf16 => {
                         let word = Expr::Index {
                             base: Box::new(var(&parcel_name(storage.parcel))),
@@ -2448,8 +2423,6 @@ impl Emit<'_> {
                 Ok(reduced.len() as u32 * lanes * elements * 4)
             }
             Exchange::Subgroup => {
-                // Lanes can arrive from divergent loops, and a subgroup read needs all
-                // of them.
                 out.push(barrier());
                 let values: Vec<String> = reduced
                     .iter()
@@ -2465,7 +2438,6 @@ impl Emit<'_> {
                     call(BuiltinFn::SubgroupLane, Vec::new()),
                     cast(var(&s), "uint"),
                 );
-                // Lanes at or past `s` combine too; only lanes below it are read later.
                 let mut body: Vec<Stmt> = values
                     .iter()
                     .zip(reduced)
@@ -2614,7 +2586,6 @@ fn element_address(
         lo += coefficient.saturating_mul(start);
         hi += coefficient.saturating_mul(end);
         let name = names.get(&v).ok_or(LowerError::IndexRange)?;
-        // Each parameter clamps to its own readers' extents, so the name carries `tag`.
         let clamped = format!("{name}_{tag}_ix{coefficient}");
         body.push(let_int(&clamped, call(BuiltinFn::Min, vec![var(name), int(end)?])));
         let term = if coefficient == 1 {
@@ -2855,7 +2826,6 @@ mod shared_reduction_tests {
         assert!(relaxed_src.contains(&format!("+ {threads})")), "{relaxed_src}");
         assert!(relaxed_src.contains("< 300)"), "{relaxed_src}");
         assert!(relaxed.workgroup_bytes >= threads * 4, "{}", relaxed.workgroup_bytes);
-        // One dynamic barrier per tree level, plus the partials and the fence.
         assert_eq!(relaxed.estimate.barriers, 2 + u64::from(threads.ilog2()));
         assert!(relaxed.estimate.serial < exact.estimate.serial);
         assert!(root_reads_are_fenced(&relaxed_src), "{relaxed_src}");
@@ -2938,7 +2908,6 @@ mod shared_reduction_tests {
         let threads = lowered.kernel.workgroup_size[0];
         assert_eq!(lowered.estimate.barriers, 2 * (2 + u64::from(threads.ilog2())));
         assert!(lowered.estimate.serial < exact(&region).estimate.serial);
-        // The mean is broadcast before the variance's partials are written.
         let mean_root = slang.find("= g").unwrap();
         let variance = slang[mean_root..].find("((uint)local)] =").unwrap();
         let fence = slang[mean_root..].find("GroupMemoryBarrierWithGroupSync").unwrap();
@@ -3088,7 +3057,6 @@ mod shared_reduction_tests {
         let j = region.index("j");
         let p = region.index_param("p", 0..rows);
         let w = region.input("W", &[m, n], Storage::packed(ParcelId(0), &[m, n]));
-        // The gathered axis has stride zero and is read at this thread's `b`.
         let e = region.input("E", &[b, n], Storage::strided(ParcelId(1), p * i64::from(n), &[0, 1]));
         let row = |v| Term::read(e, [Affine::from(bi), Affine::from(v)]);
         let scale = (Term::sum(j, n, row(j) * row(j)) / Term::lit(n as f32) + Term::lit(1e-5))

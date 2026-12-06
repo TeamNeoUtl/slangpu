@@ -156,8 +156,6 @@ pub(super) fn create(
             max_vertices,
             vertex_stride,
         } => {
-            // Scratch/result sizes can differ for indexed vs non-indexed builds —
-            // allocate the max so either path is safe.
             let geom_indexed = dummy_triangle_geom(max_vertices, max_triangles, vertex_stride, true);
             let geom_list = dummy_triangle_geom(max_vertices, max_triangles, vertex_stride, false);
             let sizes_i = prebuild_sizes(
@@ -192,7 +190,6 @@ pub(super) fn create(
         }
     };
 
-    // Enhanced barriers: create in COMMON; first build uses COMMON→AS_WRITE.
     let as_res = create_committed(
         &ld.device,
         default_heap(),
@@ -276,7 +273,7 @@ pub(super) fn bindless_index(state: &Dx12State, handle: AccelerationStructureHan
 /// Record an AS build onto an already-open compute/direct list.
 ///
 /// `geom_keep` holds CPU `pGeometryDescs` until the command list is `Close()`d.
-#[allow(clippy::vec_box)] // heap-stable geometry desc pointers until command list Close()
+#[allow(clippy::vec_box)]
 pub(super) fn record_build_list(
     scope: &Dx12SubmitScope<'_>,
     cl: &ID3D12GraphicsCommandList,
@@ -328,17 +325,12 @@ pub(super) fn record_build_list(
                 dest_as.max_primitives
             );
 
-            // Per-resource barriers (global COMMON→typed is illegal per debug layer 1331).
-            // Rebuilds must use AS_READ→AS_WRITE: post-barrier leaves AS_READ, and
-            // claiming COMMON→AS_WRITE on a later build TDRs (RQ15 stress iter 3).
             let rebuild = dest_as.built.load(std::sync::atomic::Ordering::Relaxed);
             let as_access_before = if rebuild {
                 D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ
             } else {
                 D3D12_BARRIER_ACCESS_COMMON
             };
-            // Geometry stays in SRV after the first build's pre-barrier; rebuilds must
-            // not claim COMMON→SRV (enhanced barriers + RQ15 iter-2 TDR).
             let geom_access_before = if rebuild {
                 D3D12_BARRIER_ACCESS_SHADER_RESOURCE
             } else {
@@ -453,8 +445,6 @@ pub(super) fn record_build_list(
                 let d = D3D12_RAYTRACING_INSTANCE_DESC {
                     Transform: inst.transform,
                     _bitfield1: (inst.custom_index & 0x00ff_ffff) | (u32::from(inst.mask) << 24),
-                    // High 8 bits are instance flags; disable facing cull so a +Z ray
-                    // from -Z still hits a CCW triangle in the XY plane.
                     _bitfield2: (D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE.0 as u32) << 24,
                     AccelerationStructure: blas.gpu_va,
                 };

@@ -45,7 +45,6 @@ impl TestWindow {
                 Default::default(),
                 w!("STATIC"),
                 w!("goldy retained frame path"),
-                // Hidden: unit tests must not pop visible windows/dialogs.
                 WS_OVERLAPPEDWINDOW,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -264,10 +263,6 @@ fn cuda_compute_to_present_retained_steady_state() {
     }
 
     let stats = device.cuda_path_stats_for_test().expect("CUDA stats must be available");
-    // Present-bound float4→rgba8 launches write imported scratch on the stream path
-    // (Float4Rgba8Unorm is non-capturable). This API-level bind_destination path is
-    // still valid; Ekrano uses out_image + CopyTexture instead. Ops retention may
-    // rematerialize without a graph island — assert present still uses the submit-tail signal.
     assert_eq!(stats.present_handoffs, 0, "scratch present must use submit-tail signal");
     assert_eq!(stats.worker_flushes, 0, "scratch present must not flush the worker");
     assert_eq!(stats.shared_vb_binds, 0, "compute-to-present has no vertex binds");

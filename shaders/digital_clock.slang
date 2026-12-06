@@ -1,5 +1,3 @@
-// Digital clock shader - simple vertex coloring
-// Uses position and color attributes for 7-segment digit rendering
 
 struct VertexInput {
     float2 position : POSITION;

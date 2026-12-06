@@ -1,14 +1,6 @@
-// Common data types for Goldy shaders (EXPERIMENTAL)
-// Part of the goldy_exp module.
-//
-// Shader-side layouts for shared CPU/GPU structs. Matching Rust definitions live
-// next to the examples that use them (e.g. `examples/instance2d.rs` for instancing).
 
 implementing goldy_exp;
 
-// ============================================================================
-// Dispatch Types
-// ============================================================================
 
 /// Workgroup-count triple for compute dispatch (direct or indirect).
 /// Rust equivalent: goldy::DispatchShape
@@ -18,10 +10,6 @@ public struct DispatchShape {
     public uint z;
 };
 
-// ============================================================================
-// Particle System Types
-// Used by: compute_particles, starfield, bouncing_lines, game_of_life
-// ============================================================================
 
 /// 2D particle with position and velocity
 /// Rust equivalent: goldy::Particle2D
@@ -39,29 +27,21 @@ public struct Particle3D {
     public float lifetime;
 };
 
-// ============================================================================
-// Time/Frame Uniforms
-// The most common uniform pattern - time and frame count
-// ============================================================================
 
 /// Standard time/frame uniform block
 /// Rust equivalent: goldy::FrameUniforms
 public struct FrameUniforms {
-    public float time;        // Elapsed time in seconds
-    public float delta_time;  // Time since last frame
-    public uint frame;        // Frame counter
-    public uint _pad;         // Padding for 16-byte alignment
+    public float time;
+    public float delta_time;
+    public uint frame;
+    public uint _pad;
 };
 
-// ============================================================================
-// Transform Types
-// Used for instanced rendering where each instance has a transform
-// ============================================================================
 
 /// 2D transform (position, rotation, scale)
 public struct Transform2D {
     public float2 position;
-    public float rotation;    // Radians
+    public float rotation;
     public float2 scale;
-    public float _pad;        // Padding for alignment
+    public float _pad;
 };

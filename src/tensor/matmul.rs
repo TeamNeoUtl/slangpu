@@ -152,8 +152,6 @@ impl<'a> TensorRecorder<'a> {
                 "matmul_indexed: x matches the stride and out is [count * rows]".into(),
             ));
         }
-        // Rows are packed; slabs may lie further apart, as one half of each slab of a
-        // stacked weight does.
         let strides = weight.layout().strides().to_vec();
         let slab_elems = u64::from(rows) * u64::from(k);
         let rows_packed = (strides[2] == 1 || k == 1) && (strides[1] == i64::from(k) || rows == 1);
@@ -282,8 +280,6 @@ impl<'a> TensorRecorder<'a> {
             .a(&weight.backing(), MatMulView::offset(weight.storage_offset()))
             .b(&x.backing(), MatMulView::offset(x.storage_offset()))
             .out(&out.backing(), MatMulView::offset(out.storage_offset()));
-        // The GEMV binds an index vector it does not read without slabs. The weight
-        // stands in for it, so the recording holds nothing the caller does not.
         if n == 1 {
             builder.extra(&weight.backing(), MatMulView::packed()).record();
         } else {
@@ -512,7 +508,6 @@ impl<'a> TensorRecorder<'a> {
             ));
         }
         let batch = ad[0];
-        // Prefer looping semantic GEMM for packed slices so cuBLAS/MPS still run.
         if a.is_contiguous() && b.is_contiguous() && out.is_contiguous() {
             for bi in 0..batch {
                 let av = a.narrow(0, bi, 1)?.reshape(&[ad[1], ad[2]])?;

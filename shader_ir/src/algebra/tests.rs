@@ -61,7 +61,6 @@ fn contraction_epilogue() {
         &[i],
         Term::sum(k, n, Term::read(w, [i, k]) * Term::read(h, [k])),
     );
-    // Stored over the input it reads.
     let x2 = r.output(
         "x2",
         &[m],
@@ -134,11 +133,8 @@ fn shared_operand_reductions() {
     let fused = rewritten(&r, |f| assert_eq!(f.inline_temporaries(), 3));
     let sums = body(&fused, out).reductions();
     assert_eq!(sums.len(), 3);
-    // Substitution duplicated `g`. The copies are one computation.
     assert!(sums[0].alpha_eq(sums[1]));
     assert!(!sums[0].alpha_eq(sums[2]));
-    // Every reduction runs over the same extent at the same output index, so one loop
-    // can serve them all and load `x[k]` once.
     for sum in &sums {
         assert_eq!(sum.free_indices(), BTreeSet::from([i]));
         assert!(matches!(sum, Term::Reduce { extent: 5, .. }));
@@ -188,12 +184,9 @@ fn recompute_prologue() {
     let fused = rewritten(&r, |f| assert_eq!(f.inline_temporaries(), 2));
     let rows = body(&fused, y).invariants(&[i]);
     assert_eq!(rows.len(), 1);
-    // The normalized operand does not depend on the output row: one copy per
-    // workgroup serves every row it computes.
     assert_eq!(rows[0].free, BTreeSet::from([k]));
     let scalars = rows[0].term.invariants(&[k]);
     assert_eq!(scalars.len(), 1);
-    // The norm's scale depends on no index: compute it once rather than per term.
     assert!(scalars[0].free.is_empty());
     assert_eq!(scalars[0].term.reductions().len(), 1);
     assert_exact(&r, &fused, &env);
@@ -214,7 +207,6 @@ fn destination_composition() {
         &[i],
         Term::sum(k, n, Term::read(w, [i, k]) * Term::read(x, [k])),
     );
-    // One row of a `[rows, d]` cache, chosen at run time.
     let row = r.output(
         "row",
         &[d],
@@ -259,7 +251,6 @@ fn concatenated_contraction_splits() {
     let wq = r.input("Wq", &[a, n], Storage::packed(ParcelId(0), &[a, n]));
     let wk = r.input("Wk", &[b, n], Storage::packed(ParcelId(1), &[b, n]));
     let x = r.input("x", &[n], Storage::packed(ParcelId(2), &[n]));
-    // The rows of `Wq` followed by the rows of `Wk`, never stored.
     let wcat = r.temporary(
         "Wcat",
         &[a + b, n],
@@ -353,7 +344,6 @@ fn validation_rejects_ill_formed_regions() {
         })
     );
 
-    // A guard that excludes the last element makes the same read legal.
     let mut guarded = base.clone();
     guarded.temporary(
         "y",
@@ -412,8 +402,6 @@ fn substitution_does_not_capture_reader_indices() {
 
 #[test]
 fn substitution_keeps_guarded_reads_valid() {
-    // `c` concatenates even elements of `a` and `b`; substituting it at constant and strided rows leaves
-    // guards like `0 < 2` and `i * 2 + 1 < 2`, whose untaken branches read out of range.
     let mut r = Region::new();
     let i = r.index("i");
     let a = r.input("a", &[3], Storage::packed(ParcelId(0), &[3]));
@@ -440,7 +428,6 @@ fn substitution_keeps_guarded_reads_valid() {
     let fused = rewritten(&r, |f| assert_eq!(f.substitute(c), Ok(3)));
     assert_exact(&r, &fused, &env);
 
-    // A window `c[i + j]` leaves `i + j < 2 ? a[2*i + 2*j]`, a guard of two indices.
     let mut window = r.clone();
     let j = window.index("j");
     window.output(
@@ -455,7 +442,6 @@ fn substitution_keeps_guarded_reads_valid() {
     let window_env = env.clone().with_parcel(ParcelId(3), vec![0.0; 3]);
     assert_exact(&window, &fused, &window_env);
 
-    // At a parameter the guard becomes `pos < 2`, which must narrow `pos`.
     let mut r = r.clone();
     let pos = r.index_param("pos", 0..5);
     r.output("z", &[], &[], Term::read(c, [pos]), Storage::packed(ParcelId(3), &[]));
@@ -478,7 +464,6 @@ fn alpha_equivalence_respects_free_indices() {
     assert!(a.alpha_eq(&Term::sum(j, 4, Term::read(x, [i, j]))));
     assert!(!a.alpha_eq(&Term::sum(j, 4, Term::read(x, [j, j]))));
     assert!(!a.alpha_eq(&Term::sum(k, 3, Term::read(x, [i, k]))));
-    // `i` is free on one side and bound on the other.
     assert!(!a.alpha_eq(&Term::sum(i, 4, Term::read(x, [i, i]))));
 }
 

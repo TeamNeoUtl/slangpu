@@ -310,25 +310,12 @@ impl TransientPool {
                 self.park_texture(texture, ready_after);
             }
             RetainedHold::Buffer(buffer) => {
-                // Partitioned buffers (from `Runtime::acquire_record`) cannot be
-                // reissued from the bin since the pool keys on single-parcel descriptors.
-                // Drop them directly; the backend's deferred deletion queue provides the
-                // same epoch-gated reclamation the bin would otherwise give.
-                //
-                // NOTE: as of this writing, no caller actually routes a partitioned
-                // buffer through `park_buffer` → `adopt`. The composite
-                // `cached_scheme_indirect` buffer is evicted via `drop(buf)` in
-                // `alloc_or_reuse_scheme_indirect` and never touches this path. This
-                // branch is defensive for future callers.
                 let byte_size = buffer.byte_size();
                 match buffer.into_transient_parcel() {
                     Ok(parcel) => {
-                        // Stamp retirement happens inside return_buffer_parcel.
                         self.return_buffer_parcel(parcel, ready_after);
                     }
                     Err(_) => {
-                        // Partitioned buffer — not binneable for reuse; drop it.
-                        // `Buffer::drop` marks stamps dead and queues deferred destruction.
                         tracing::trace!(
                             byte_size,
                             "transient_pool: dropping partitioned buffer — \
@@ -485,7 +472,6 @@ fn promote_pending<E>(
 fn trim_ready_spares<E>(ready: &mut Vec<E>, max_spares: usize, mut on_drop: impl FnMut(&E)) -> usize {
     let excess = ready.len().saturating_sub(max_spares);
     for _ in 0..excess {
-        // Newest ready entries were pushed last; pop preserves the oldest warm spare(s).
         if let Some(entry) = ready.pop() {
             on_drop(&entry);
         }
@@ -662,7 +648,6 @@ mod tests {
         let device = test_device();
         let ctx = device.create_context().unwrap();
 
-        // Acquire a fresh parcel directly from the pool (simulates lease_buffer allocation).
         let mut p = ctx
             .with_transient_pool(|pool| {
                 pool.acquire_buffer(
@@ -676,14 +661,12 @@ mod tests {
             .expect("initial acquire");
         let handle_before = p.buffer_handle().expect("buffer handle");
 
-        // Simulate Scheme::drop: release bookkeeping then return the parcel.
         let ready_after = p.last_referenced();
         p.release_bookkeeping();
         ctx.with_transient_pool(|pool| pool.return_buffer_parcel(p, ready_after));
 
         assert_eq!(ctx.with_transient_pool(|t| t.pending_count()), 1, "parcel is pending");
 
-        // Re-acquire — the epoch table is empty so parcel is immediately ready.
         let p2 = ctx
             .with_transient_pool(|pool| {
                 pool.acquire_buffer(
@@ -844,7 +827,6 @@ mod tests {
         let allocs_after_first = ctx.transient_texture_alloc_count();
         ctx.return_transient_texture(tex);
 
-        // Simulate end-of-frame reclamation that used to drop all ready textures.
         ctx.flush_deferred_deletions();
 
         let tex2 = ctx.acquire_transient_texture(8, 8, fmt, acc, flags).expect("reacquire");

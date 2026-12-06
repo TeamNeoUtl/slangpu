@@ -139,8 +139,6 @@ void cs_main(Accel scene, Scattered<uint> hits, ThreadId id)
             .acquire_buffer_sized::<u32>(1, BufferKind::Scattered, BufferFlags::empty())
             .expect("hits");
 
-        // Create-time max_triangles (2) is larger than max_vertices/3 so DX12
-        // prebuild must size from IndexCount, not VertexCount alone.
         let blas = AccelerationStructure::blas_triangles(&device, 2, 3, 12).expect("BLAS");
         let tlas = AccelerationStructure::tlas(&device, 1).expect("TLAS");
         let shader = ShaderModule::from_slang(&device, TRACE_SLANG).expect("compile ray query shader");

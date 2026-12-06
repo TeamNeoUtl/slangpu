@@ -1,5 +1,3 @@
-// Spinning 3D wireframe cube
-// Rendered entirely in fragment shader using SDF techniques
 
 import goldy_exp;
 
@@ -42,7 +40,6 @@ float4 fs_main(TimeUniforms uniforms, FullscreenVarying input) : SV_Target {
     float2 uv = (input.uv - 0.5) * 2.0;
     float t = uniforms.time;
     
-    // Cube vertices
     float3 verts[8];
     verts[0] = float3(-1.0, -1.0, -1.0);
     verts[1] = float3(1.0, -1.0, -1.0);
@@ -53,40 +50,33 @@ float4 fs_main(TimeUniforms uniforms, FullscreenVarying input) : SV_Target {
     verts[6] = float3(1.0, 1.0, 1.0);
     verts[7] = float3(-1.0, 1.0, 1.0);
     
-    // Rotate vertices
     for (int i = 0; i < 8; i++) {
         verts[i] = rotate_y(verts[i], t * 0.7);
         verts[i] = rotate_x(verts[i], t * 0.5);
     }
     
-    // Project to 2D
     float2 proj[8];
     for (int i = 0; i < 8; i++) {
         proj[i] = project(verts[i]);
     }
     
-    // Calculate distance to cube edges
     float min_dist = 1000.0;
     
-    // Back face
     min_dist = min(min_dist, line_dist(uv, proj[0], proj[1]));
     min_dist = min(min_dist, line_dist(uv, proj[1], proj[2]));
     min_dist = min(min_dist, line_dist(uv, proj[2], proj[3]));
     min_dist = min(min_dist, line_dist(uv, proj[3], proj[0]));
     
-    // Front face
     min_dist = min(min_dist, line_dist(uv, proj[4], proj[5]));
     min_dist = min(min_dist, line_dist(uv, proj[5], proj[6]));
     min_dist = min(min_dist, line_dist(uv, proj[6], proj[7]));
     min_dist = min(min_dist, line_dist(uv, proj[7], proj[4]));
     
-    // Connecting edges
     min_dist = min(min_dist, line_dist(uv, proj[0], proj[4]));
     min_dist = min(min_dist, line_dist(uv, proj[1], proj[5]));
     min_dist = min(min_dist, line_dist(uv, proj[2], proj[6]));
     min_dist = min(min_dist, line_dist(uv, proj[3], proj[7]));
     
-    // Draw edges with glow
     float edge = smoothstep(0.02, 0.005, min_dist);
     float glow = 0.01 / (min_dist + 0.01);
     

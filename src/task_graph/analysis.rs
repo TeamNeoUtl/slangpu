@@ -25,10 +25,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use super::ir::{BarrierSet, BarrierUsage, CompiledSchedule, GraphIR, NodeKind, ResourceBinding, UsageKindFlags, Wave};
-// NodeAccess / Result are used in the test module (and cfg(test) helpers) via `super::*`
 #[cfg(test)]
 use super::ir::NodeAccess;
+use super::ir::{BarrierSet, BarrierUsage, CompiledSchedule, GraphIR, NodeKind, ResourceBinding, UsageKindFlags, Wave};
 use super::{ResourceId, SlotResolver};
 use crate::backend::shared::DISPATCH_BATCH_STRIDE;
 use crate::backend::{GpuCommand, GraphCommand, TextureHandle};
@@ -273,8 +272,6 @@ pub fn build_edges(ir: &GraphIR) -> Vec<(usize, usize)> {
         return Vec::new();
     }
 
-    // Canonical grouping key: buffers and buffer ranges map to the parent
-    // handle; textures map to their own handle in a separate namespace.
     #[derive(Hash, Eq, PartialEq, Clone, Copy)]
     enum GroupKey {
         Buffer(u64),
@@ -309,7 +306,6 @@ pub fn build_edges(ir: &GraphIR) -> Vec<(usize, usize)> {
         }
     }
 
-    // Map each canonical key to the set of node indices that reference it.
     let mut resource_nodes: HashMap<GroupKey, Vec<usize>> = HashMap::new();
     for (idx, node) in ir.nodes.iter().enumerate() {
         #[cfg(feature = "graphics")]
@@ -330,8 +326,6 @@ pub fn build_edges(ir: &GraphIR) -> Vec<(usize, usize)> {
     let mut edge_set: HashSet<(usize, usize)> = HashSet::new();
 
     for node_indices in resource_nodes.values() {
-        // Deduplicate (a node can appear multiple times if it has several
-        // bindings on the same canonical resource).
         let mut unique = node_indices.clone();
         unique.sort_unstable();
         unique.dedup();
@@ -349,9 +343,6 @@ pub fn build_edges(ir: &GraphIR) -> Vec<(usize, usize)> {
         }
     }
 
-    // Upload-phase ordering: buffer staging copies (CopyBuffer, ClearBuffer, WriteBuffer)
-    // run in an earlier wave than texture uploads (CopyBufferToTexture, WriteTexture, …)
-    // so retainable buffer-only partitions can be submitted separately from texture uploads.
     let mut buffer_upload_nodes: Vec<usize> = Vec::new();
     let mut texture_upload_nodes: Vec<usize> = Vec::new();
     for (idx, node) in ir.nodes.iter().enumerate() {
@@ -507,7 +498,6 @@ pub fn schedule_waves(ir: &GraphIR, edges: &[(usize, usize)]) -> CompiledSchedul
         return CompiledSchedule { waves: Vec::new() };
     }
 
-    // Adjacency list: for each node, which nodes depend on it.
     let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut in_degree: Vec<usize> = vec![0; n];
 
@@ -516,7 +506,6 @@ pub fn schedule_waves(ir: &GraphIR, edges: &[(usize, usize)]) -> CompiledSchedul
         in_degree[to] += 1;
     }
 
-    // BFS-based topological sort with depth tracking.
     let mut depth: Vec<usize> = vec![0; n];
     let mut queue: Vec<usize> = (0..n).filter(|&i| in_degree[i] == 0).collect();
     let mut processed = 0;
@@ -535,17 +524,11 @@ pub fn schedule_waves(ir: &GraphIR, edges: &[(usize, usize)]) -> CompiledSchedul
 
     let num_waves = depth.iter().copied().max().unwrap_or(0) + 1;
 
-    // Group nodes into waves.
     let mut wave_nodes: Vec<Vec<usize>> = vec![Vec::new(); num_waves];
     for (i, &d) in depth.iter().enumerate() {
         wave_nodes[d].push(i);
     }
 
-    // CPU dispatches execute on the host between GPU submits, so each one must own a
-    // wave of its own. Peel them out of their depth group: GPU nodes at the same depth
-    // keep one wave, then each CPU node follows in its own wave. Barrier computation
-    // keeps using the *depth* (not the expanded wave index) so crossing edges are
-    // still recognised after the split.
     let mut expanded: Vec<(usize, Vec<usize>)> = Vec::with_capacity(num_waves);
     for (d, nodes) in wave_nodes.into_iter().enumerate() {
         let (cpu, gpu): (Vec<usize>, Vec<usize>) = nodes
@@ -559,14 +542,6 @@ pub fn schedule_waves(ir: &GraphIR, edges: &[(usize, usize)]) -> CompiledSchedul
         }
     }
 
-    // For each wave (beyond depth 0), compute which resources need barriers.
-    // A barrier is needed for resource R before wave W if:
-    //   - some node in a prior wave writes R, and some node in wave W accesses R
-    //   - OR some node in a prior wave reads R, and some node in wave W writes R
-    //
-    // Bucket crossing edges by the consumer's depth once. Scanning every edge
-    // for every wave is quadratic in a long chain (one node per wave), which is
-    // what one recorded token looks like.
     let mut edges_into_depth: Vec<Vec<(usize, usize)>> = vec![Vec::new(); num_waves];
     for &(from, to) in edges {
         let consumer = depth[to];
@@ -637,7 +612,6 @@ fn node_usage_kind(node: &super::ir::TaskNode) -> UsageKindFlags {
         | NodeKind::CopyTextureRegion { .. }
         | NodeKind::CopyRenderTarget { .. } => UsageKindFlags::TRANSFER,
         NodeKind::BuildAccelerationStructure(_) => UsageKindFlags::TRANSFER,
-        // The device-visible footprint of a CPU dispatch is its staging copies.
         NodeKind::CpuDispatch { .. } => UsageKindFlags::TRANSFER,
     }
 }
@@ -693,7 +667,6 @@ fn compute_barriers(
     let mut transient_usage: HashMap<u32, BarrierUsage> = HashMap::new();
     let mut upload_usage: HashMap<u32, BarrierUsage> = HashMap::new();
 
-    // Any edge crossing into this wave means the conflicting resource needs a barrier.
     for &(from, to) in edges {
         if depth[from] < wave_idx && wave_set.contains(&to) {
             let from_node = &ir.nodes[from];
@@ -737,7 +710,6 @@ fn compute_barriers(
                             }
                             ResourceId::Accel(_) => {}
                             _ => {
-                                // Collapse sub-range to parent for backend barrier commands.
                                 if let Some(h) = bi.resource.canonical_buffer_handle() {
                                     let entry = buffer_usage.entry(h).or_default();
                                     entry.src.merge(
@@ -801,7 +773,6 @@ pub(crate) fn emit_waves_to_commands(
     for wave in waves {
         if !wave.barriers_before.is_empty() {
             let mut barrier_buffers = wave.barriers_before.buffers.clone();
-            // Resolve transient buffer IDs to their concrete parent handles.
             if !wave.barriers_before.transient_ids.is_empty() {
                 if let Some(r) = resolver {
                     for &(tid, usage) in &wave.barriers_before.transient_ids {
@@ -830,8 +801,6 @@ pub(crate) fn emit_waves_to_commands(
             });
         }
 
-        // Emit blit-type nodes before dispatches within each wave to minimise
-        // compute↔blit encoder transitions on Metal.
         for &idx in &wave.node_indices {
             let node = &ir.nodes[idx];
             match &node.kind {
@@ -971,13 +940,6 @@ pub(crate) fn emit_waves_to_commands(
             }
         }
 
-        // Emit dispatch nodes, batching consecutive same-pipeline direct dispatches
-        // into a single `DispatchBatch` command that can be executed with
-        // `ExecuteIndirect` on DX12 (reducing per-dispatch CPU recording cost).
-        //
-        // Indirect dispatches (GPU-driven counts) are NOT batched because they
-        // already read counts from a GPU buffer; mixing them with the CPU arg
-        // buffer layout is not straightforward.
         {
             enum SlotData<'a> {
                 Borrowed(&'a Vec<u32>),
@@ -1039,7 +1001,6 @@ pub(crate) fn emit_waves_to_commands(
                 }
             }
 
-            // Emit indirect dispatches one by one.
             if has_indirect {
                 for &idx in &wave.node_indices {
                     let node = &ir.nodes[idx];
@@ -1066,7 +1027,6 @@ pub(crate) fn emit_waves_to_commands(
                 }
             }
 
-            // Emit direct dispatches, batching consecutive same-pipeline groups.
             let mut i = 0;
             while i < pending.len() {
                 let cur_pipeline = pending[i].pipeline;
@@ -1140,7 +1100,6 @@ pub(crate) fn emit_waves_to_commands(
             emit_matmul_node(&mut commands, &mut frame_table, &ir.nodes[idx], resolver);
         }
 
-        // Render-pass guard — not expected in pure-compute graphs.
         for &idx in &wave.node_indices {
             let node = &ir.nodes[idx];
             if let NodeKind::RenderPass { .. } = &node.kind {
@@ -1149,8 +1108,6 @@ pub(crate) fn emit_waves_to_commands(
         }
     }
 
-    // Only insert the staging prefix when at least one dispatch wrote bind data.
-    // Pure copy/write/barrier streams must not bump the submission counter.
     frame_table.check()?;
     if !commands.is_empty() && frame_table.has_bindings() {
         commands.insert(
@@ -1294,8 +1251,7 @@ pub(crate) fn describe_logical_partitions(ir: &GraphIR, schedule: &CompiledSched
         }];
     }
 
-    // Collect split points: indices of waves that begin a new logical partition.
-    let mut splits: Vec<usize> = vec![0]; // always start with wave 0
+    let mut splits: Vec<usize> = vec![0];
     let mut seen_bindings: Vec<u32> = Vec::new();
     let mut seen_swapchain_output = false;
 
@@ -1320,7 +1276,6 @@ pub(crate) fn describe_logical_partitions(ir: &GraphIR, schedule: &CompiledSched
             continue;
         }
 
-        // CPU boundary: a host wave never shares a partition with GPU waves on either side.
         if wave_cpu_dispatch(ir, wave).is_some() || wave_cpu_dispatch(ir, &waves[i - 1]).is_some() {
             splits.push(i);
             for &id in &wave_bindings {
@@ -1337,9 +1292,6 @@ pub(crate) fn describe_logical_partitions(ir: &GraphIR, schedule: &CompiledSched
             .iter()
             .any(|&ni| matches!(ir.nodes[ni].kind, NodeKind::RenderPass { .. }));
 
-        // Present-binding boundary: wave introduces a previously unseen lease /
-        // swapchain output. Multiple surfaces in different waves become distinct
-        // partitions so each acquires at its own first dependent work.
         if introduces_new_binding {
             splits.push(i);
             for &id in &wave_bindings {
@@ -1348,10 +1300,9 @@ pub(crate) fn describe_logical_partitions(ir: &GraphIR, schedule: &CompiledSched
                 }
             }
             seen_swapchain_output |= has_swapchain;
-            continue; // don't also split on render-kind here
+            continue;
         }
 
-        // Render-kind boundary: render→compute or compute→render transition.
         if is_render != prev_render && !splits.contains(&i) {
             splits.push(i);
         }
@@ -1360,7 +1311,6 @@ pub(crate) fn describe_logical_partitions(ir: &GraphIR, schedule: &CompiledSched
     splits.sort_unstable();
     splits.dedup();
 
-    // Build partition descriptors from the split-point list.
     let mut result = Vec::with_capacity(splits.len());
     for (k, &start) in splits.iter().enumerate() {
         let end = if k + 1 < splits.len() { splits[k + 1] } else { n };
@@ -1399,12 +1349,6 @@ pub(crate) fn waves_can_retain(ir: &GraphIR, waves: &[Wave]) -> bool {
                 | NodeKind::CopyTexture { .. }
                 | NodeKind::CopyTextureRegion { .. }
                 | NodeKind::CpuDispatch { .. } => return false,
-                // CopyRenderTarget → PresentLease is retainable via the slot-key
-                // mechanism (§5.3 of render-scheme.md); it must NOT be standalone.
-                // CopyRenderTarget → Texture is also retainable: the texture handle
-                // is stable across submissions, so the blit CB can be reused as-is.
-                // All other destinations (e.g. SwapchainOutput) are not stable and
-                // must be submitted standalone.
                 #[cfg(feature = "graphics")]
                 NodeKind::CopyRenderTarget { dst, .. }
                     if !matches!(dst, ResourceId::PresentLease(_) | ResourceId::Texture(_)) =>
@@ -1487,16 +1431,10 @@ fn split_wave_range_at_retainability(
     for i in 1..len {
         let prev_retain = waves_can_retain(ir, &waves[i - 1..i]);
         let curr_retain = waves_can_retain(ir, &waves[i..i + 1]);
-        // Isolate retainable buffer-only upload waves before texture uploads. Do not
-        // split non-retainable upload waves (WriteBuffer) from subsequent compute — those
-        // stay in one partition for payload refresh and barrier-cost heuristics.
         if prev_retain && !curr_retain {
             out.push(sub_start..base + i);
             sub_start = base + i;
         } else if wave_has_accel_build(ir, &waves[i - 1]) && !wave_has_accel_build(ir, &waves[i]) {
-            // AS builds must not share a retained CB with RayQuery/TraceRays: re-executing
-            // BuildRaytracingAccelerationStructure every frame stalls the DIRECT queue
-            // (CPU-wait on present) and flickers the TLAS.
             out.push(sub_start..base + i);
             sub_start = base + i;
         }
@@ -1571,7 +1509,7 @@ fn push_partition_with_barrier_heuristic(
             .skip(1)
             .map(|(i, w)| (i, w.barriers_before.buffers.len() + w.barriers_before.textures.len()))
             .max_by_key(|&(_, cost)| cost)
-            .unwrap(); // safe: len >= 3
+            .unwrap();
 
         if max_cost > 0 {
             let abs_split = wave_range.start + split_offset;
@@ -1750,7 +1688,6 @@ pub(crate) fn emit_graph_commands_for_waves(
             }));
         }
 
-        // Blit-type nodes first to minimize encoder transitions.
         for &idx in &wave.node_indices {
             let node = &ir.nodes[idx];
             match &node.kind {
@@ -1892,7 +1829,6 @@ pub(crate) fn emit_graph_commands_for_waves(
             }
         }
 
-        // Dispatches and render passes second.
         for &idx in &wave.node_indices {
             let node = &ir.nodes[idx];
             match &node.kind {
@@ -2051,7 +1987,7 @@ mod tests {
                 .collect(),
             kind: NodeKind::Dispatch {
                 pipeline,
-                resource_slots: vec![pipeline as u32 + 100], // non-empty → alloc_dispatch called
+                resource_slots: vec![pipeline as u32 + 100],
                 user_slots: Vec::new(),
                 launch_words: Vec::new(),
                 dispatch: DispatchDim::Direct { x: wg, y: 1, z: 1 },
@@ -2361,7 +2297,6 @@ mod tests {
         };
 
         let commands = emit_waves_to_commands_ok(&ir, &schedule.waves, Some(&resolver));
-        // Bind-free copy must NOT receive a FrameTableStaging prefix.
         assert!(matches!(
             commands.as_slice(),
             [GpuCommand::CopyRenderTarget { src: 5, dst: 42 }]
@@ -2402,9 +2337,6 @@ mod tests {
         };
 
         let commands = emit_waves_to_commands_ok(&ir, &schedule.waves, Some(&resolver));
-        // A bind-free copy must NOT receive a FrameTableStaging prefix.
-        // Inserting one bumps the submission counter and silently overwrites
-        // the selector with zeros, corrupting every in-flight frame.
         assert!(
             matches!(commands.as_slice(), [GpuCommand::CopyTexture { src: 1, dst: 99 }]),
             "bind-free CopyTexture must not get a FrameTableStaging prefix; got {commands:?}"
@@ -2442,7 +2374,7 @@ mod tests {
                 }],
                 kind: NodeKind::Dispatch {
                     pipeline: 1,
-                    resource_slots: vec![42u32], // non-empty → alloc_dispatch is called
+                    resource_slots: vec![42u32],
                     user_slots: Vec::new(),
                     launch_words: Vec::new(),
                     dispatch: DispatchDim::Direct { x: 4, y: 1, z: 1 },
@@ -2460,7 +2392,6 @@ mod tests {
 
     #[test]
     fn linear_chain_raw() {
-        // A writes X, B reads X -> A before B
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -2481,7 +2412,6 @@ mod tests {
 
     #[test]
     fn independent_nodes_same_wave() {
-        // A writes X, B writes Y -> no dependency, same wave
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -2499,7 +2429,6 @@ mod tests {
 
     #[test]
     fn swmr_multiple_reads() {
-        // A reads X, B reads X -> no conflict, same wave
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Read)], 1),
@@ -2517,7 +2446,6 @@ mod tests {
 
     #[test]
     fn war_edge() {
-        // A reads X, B writes X -> WAR dependency
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Read)], 1),
@@ -2534,7 +2462,6 @@ mod tests {
 
     #[test]
     fn waw_edge() {
-        // A writes X, B writes X -> WAW dependency
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -2551,7 +2478,6 @@ mod tests {
 
     #[test]
     fn write_to_overwrite_keeps_waw_edge() {
-        // Inaugural voids contents, not ordering — Write→Overwrite still edges.
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -2604,11 +2530,6 @@ mod tests {
 
     #[test]
     fn diamond_dependency() {
-        //   A (writes X)
-        //  / \
-        // B   C  (both read X, write Y/Z respectively)
-        //  \ /
-        //   D  (reads Y and Z)
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -2621,7 +2542,6 @@ mod tests {
         let edges = build_edges(&ir);
 
         let schedule = schedule_waves(&ir, &edges);
-        // Wave 0: A, Wave 1: B+C (both read X), Wave 2: D (reads Y,Z)
         assert_eq!(schedule.waves.len(), 3);
         assert_eq!(schedule.waves[0].node_indices, vec![0]);
         let mut w1 = schedule.waves[1].node_indices.clone();
@@ -2657,8 +2577,6 @@ mod tests {
 
     #[test]
     fn barrier_targets_correct_resources() {
-        // A writes buf0, B writes buf1, C reads buf0 and buf1
-        // A->C (buf0 RAW), B->C (buf1 RAW), A and B independent
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -2689,10 +2607,6 @@ mod tests {
         let schedule = schedule_waves(&ir, &edges);
         let cmds = emit_commands(&ir, &schedule, None);
 
-        // No staging (test nodes have no resource_slots → no bindings).
-        // Wave 0: SetPipeline(10), Dispatch(8,1,1)
-        // ResourceBarrier([0])
-        // Wave 1: SetPipeline(20), Dispatch(4,1,1)
         assert_eq!(cmds.len(), 5);
         assert!(matches!(cmds[0], GpuCommand::SetPipeline(10)));
         assert!(matches!(
@@ -2728,7 +2642,6 @@ mod tests {
         let schedule = schedule_waves(&ir, &edges);
         let cmds = emit_commands(&ir, &schedule, None);
 
-        // Single wave, no barriers, no staging (test nodes have no resource_slots).
         assert_eq!(cmds.len(), 4);
         assert!(!cmds.iter().any(|c| matches!(c, GpuCommand::FrameTableStaging { .. })));
         assert!(!cmds.iter().any(|c| matches!(c, GpuCommand::ResourceBarrier { .. })));
@@ -2772,13 +2685,8 @@ mod tests {
         ));
     }
 
-    // -------------------------------------------------------------------------
-    // ClearBuffer and WriteBuffer node emission tests
-    // -------------------------------------------------------------------------
-
     #[test]
     fn clear_node_emits_clear_buffer_command() {
-        // A single ClearBuffer node should emit exactly one ClearBuffer command.
         let ir = GraphIR {
             nodes: vec![clear_node("clear", buf(0), 0)],
             ..Default::default()
@@ -2787,7 +2695,6 @@ mod tests {
         let schedule = schedule_waves(&ir, &edges);
         let cmds = emit_commands(&ir, &schedule, None);
 
-        // No staging: bind-free node must not trigger a prologue.
         assert_eq!(cmds.len(), 1);
         assert!(matches!(cmds[0], GpuCommand::ClearBuffer { .. }));
     }
@@ -2802,14 +2709,12 @@ mod tests {
         let schedule = schedule_waves(&ir, &edges);
         let cmds = emit_commands(&ir, &schedule, None);
 
-        // No staging: bind-free upload must not trigger a prologue.
         assert_eq!(cmds.len(), 1);
         assert!(matches!(cmds[0], GpuCommand::WriteBuffer { .. }));
     }
 
     #[test]
     fn clear_then_read_produces_barrier() {
-        // ClearBuffer buf0 → dispatch reads buf0: two waves, one barrier
         let ir = GraphIR {
             nodes: vec![
                 clear_node("clear", buf(0), 0),
@@ -2824,8 +2729,6 @@ mod tests {
         assert_eq!(schedule.waves.len(), 2);
 
         let cmds = emit_commands(&ir, &schedule, None);
-        // ClearBuffer, ResourceBarrier, SetPipeline, Dispatch
-        // No staging: dispatch has no resource_slots → no alloc_dispatch → no prologue.
         assert_eq!(cmds.len(), 4);
         assert!(matches!(cmds[0], GpuCommand::ClearBuffer { .. }));
         assert!(matches!(cmds[1], GpuCommand::ResourceBarrier { .. }));
@@ -2835,7 +2738,6 @@ mod tests {
 
     #[test]
     fn clear_and_independent_dispatch_same_wave() {
-        // ClearBuffer buf0, dispatch writes buf1 → independent → wave 0, no barrier
         let ir = GraphIR {
             nodes: vec![
                 clear_node("clear", buf(0), 0),
@@ -2857,7 +2759,6 @@ mod tests {
 
     #[test]
     fn write_buffer_then_dispatch_produces_barrier() {
-        // WriteBuffer buf0 → dispatch reads buf0: two waves, one barrier
         let ir = GraphIR {
             nodes: vec![
                 write_node("write", buf(0), 0),
@@ -2872,14 +2773,12 @@ mod tests {
         assert_eq!(schedule.waves.len(), 2);
 
         let cmds = emit_commands(&ir, &schedule, None);
-        // No staging (dispatch has no resource_slots).
         assert!(matches!(cmds[0], GpuCommand::WriteBuffer { .. }));
         assert!(matches!(cmds[1], GpuCommand::ResourceBarrier { .. }));
     }
 
     #[test]
     fn write_buffer_and_independent_dispatch_same_wave() {
-        // WriteBuffer buf0, dispatch writes buf1 → independent → no barrier
         let ir = GraphIR {
             nodes: vec![
                 write_node("write", buf(0), 0),
@@ -2907,7 +2806,6 @@ mod tests {
         let schedule = schedule_waves(&ir, &edges);
         let cmds = emit_commands(&ir, &schedule, None);
 
-        // No staging: bind-free upload must not trigger a prologue.
         assert_eq!(cmds.len(), 1);
         assert!(matches!(cmds[0], GpuCommand::WriteTexture { .. }));
     }
@@ -2928,7 +2826,6 @@ mod tests {
         assert_eq!(schedule.waves.len(), 2);
 
         let cmds = emit_commands(&ir, &schedule, None);
-        // No staging (dispatch has no resource_slots).
         assert!(matches!(cmds[0], GpuCommand::WriteTexture { .. }));
         assert!(matches!(cmds[1], GpuCommand::ResourceBarrier { .. }));
     }
@@ -2954,7 +2851,6 @@ mod tests {
 
     #[test]
     fn multiple_clears_independent_same_wave() {
-        // Two clears on different buffers → independent → wave 0, no barrier
         let ir = GraphIR {
             nodes: vec![clear_node("clear_a", buf(0), 0), clear_node("clear_b", buf(1), 1)],
             ..Default::default()
@@ -2969,9 +2865,6 @@ mod tests {
 
     #[test]
     fn diamond_with_clear_at_root() {
-        // ClearBuffer buf0 (root), two dispatches read buf0 + write y/z,
-        // final dispatch reads y+z. Same DAG shape as compile_diamond but
-        // root is a clear instead of a dispatch.
         let ir = GraphIR {
             nodes: vec![
                 clear_node("clear_x", buf(0), 0),
@@ -2984,7 +2877,6 @@ mod tests {
         let edges = build_edges(&ir);
         let schedule = schedule_waves(&ir, &edges);
 
-        // 3 waves: [clear_x], [B, C], [D]
         assert_eq!(schedule.waves.len(), 3);
         assert_eq!(schedule.waves[0].node_indices, vec![0]);
         let mut w1 = schedule.waves[1].node_indices.clone();
@@ -2992,68 +2884,51 @@ mod tests {
         assert_eq!(w1, vec![1, 2]);
         assert_eq!(schedule.waves[2].node_indices, vec![3]);
 
-        // Two barriers: before wave 1 (clear→B,C) and before wave 2 (B,C→D)
         let barrier_count = schedule.waves.iter().filter(|w| !w.barriers_before.is_empty()).count();
         assert_eq!(barrier_count, 2);
     }
 
-    // -------------------------------------------------------------------------
-    // Category A: ranges_overlap (8 tests)
-    // -------------------------------------------------------------------------
-
     #[test]
     fn ranges_overlap_disjoint_before() {
-        // [0, 10) and [10, 20) — touch at boundary but do not overlap
         assert!(!ranges_overlap(0, 10, 10, 10));
     }
 
     #[test]
     fn ranges_overlap_disjoint_after() {
-        // [10, 20) and [0, 10) — symmetric of above
         assert!(!ranges_overlap(10, 10, 0, 10));
     }
 
     #[test]
     fn ranges_overlap_exact() {
-        // [5, 15) and [5, 15) — identical ranges overlap
         assert!(ranges_overlap(5, 10, 5, 10));
     }
 
     #[test]
     fn ranges_overlap_partial_left() {
-        // [0, 10) and [5, 15) — overlap in [5, 10)
         assert!(ranges_overlap(0, 10, 5, 10));
     }
 
     #[test]
     fn ranges_overlap_partial_right() {
-        // [5, 15) and [0, 10) — symmetric of above
         assert!(ranges_overlap(5, 10, 0, 10));
     }
 
     #[test]
     fn ranges_overlap_contained() {
-        // [0, 100) contains [10, 20) — overlap
         assert!(ranges_overlap(0, 100, 10, 10));
     }
 
     #[test]
     fn ranges_overlap_containing() {
-        // [10, 20) is contained by [0, 100) — overlap (symmetric)
         assert!(ranges_overlap(10, 10, 0, 100));
     }
 
     #[test]
     fn ranges_overlap_zero_length() {
-        // Zero-length ranges never overlap anything
         assert!(!ranges_overlap(5, 0, 5, 10));
         assert!(!ranges_overlap(5, 10, 5, 0));
         assert!(!ranges_overlap(5, 0, 5, 0));
     }
-
-    // -------------------------------------------------------------------------
-    // Category B: bindings_conflict cross-variant matrix (12 tests)
-    // -------------------------------------------------------------------------
 
     fn range(parent: u64, offset: u64, len: u64) -> ResourceId {
         ResourceId::BufferRange { parent, offset, len }
@@ -3093,7 +2968,6 @@ mod tests {
 
     #[test]
     fn conflict_buffer_vs_range_parent_writes() {
-        // Whole-buffer write conflicts with any range of that buffer
         assert!(bindings_conflict(
             &binding(buf(10), NodeAccess::Write),
             &binding(range(10, 0, 100), NodeAccess::Read)
@@ -3102,7 +2976,6 @@ mod tests {
 
     #[test]
     fn conflict_range_vs_buffer_range_reads_parent_writes() {
-        // Symmetric: range read vs whole buffer write
         assert!(bindings_conflict(
             &binding(range(10, 0, 100), NodeAccess::Read),
             &binding(buf(10), NodeAccess::Write)
@@ -3119,7 +2992,6 @@ mod tests {
 
     #[test]
     fn conflict_range_vs_range_overlapping_one_writes() {
-        // Overlapping ranges of the same parent — write creates conflict
         assert!(bindings_conflict(
             &binding(range(5, 0, 512), NodeAccess::Write),
             &binding(range(5, 256, 512), NodeAccess::Read)
@@ -3128,7 +3000,6 @@ mod tests {
 
     #[test]
     fn conflict_range_vs_range_disjoint_same_parent_no_conflict() {
-        // Disjoint ranges of the same parent — no conflict even if both write
         assert!(!bindings_conflict(
             &binding(range(5, 0, 256), NodeAccess::Write),
             &binding(range(5, 256, 256), NodeAccess::Write)
@@ -3137,7 +3008,6 @@ mod tests {
 
     #[test]
     fn conflict_range_vs_range_different_parent_no_conflict() {
-        // Same offsets but different parents — no conflict
         assert!(!bindings_conflict(
             &binding(range(1, 0, 256), NodeAccess::Write),
             &binding(range(2, 0, 256), NodeAccess::Read)
@@ -3146,7 +3016,6 @@ mod tests {
 
     #[test]
     fn conflict_both_read_range_vs_range_no_conflict() {
-        // Two reads on the same range — SWMR, no conflict
         assert!(!bindings_conflict(
             &binding(range(5, 0, 256), NodeAccess::Read),
             &binding(range(5, 0, 256), NodeAccess::Read)
@@ -3163,20 +3032,14 @@ mod tests {
 
     #[test]
     fn conflict_buffer_vs_texture_no_conflict() {
-        // Cross-type: buffer and texture never conflict
         assert!(!bindings_conflict(
             &binding(buf(0), NodeAccess::Write),
             &binding(tex(0), NodeAccess::Write)
         ));
     }
 
-    // -------------------------------------------------------------------------
-    // Category C: build_edges with mixed ResourceIds (10 tests)
-    // -------------------------------------------------------------------------
-
     #[test]
     fn edges_disjoint_ranges_same_parent_one_writes_no_edge() {
-        // A writes [0,256) of parent 0; B reads [256,512) — disjoint, no edge
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(0, 0, 256), NodeAccess::Write)], 1),
@@ -3189,7 +3052,6 @@ mod tests {
 
     #[test]
     fn edges_overlapping_ranges_same_parent_creates_edge() {
-        // A writes [0, 512); B reads [256, 512) — overlap, edge required
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(0, 0, 512), NodeAccess::Write)], 1),
@@ -3202,7 +3064,6 @@ mod tests {
 
     #[test]
     fn edges_whole_buffer_vs_range_same_parent_creates_edge() {
-        // A writes whole Buffer(10); B reads range of parent 10 — aliased
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(10), NodeAccess::Write)], 1),
@@ -3227,7 +3088,6 @@ mod tests {
 
     #[test]
     fn edges_n_disjoint_views_all_writing_no_edges() {
-        // 6 nodes, each writing a non-overlapping 256-byte region of parent 0
         let nodes: Vec<TaskNode> = (0..6)
             .map(|i| node("dispatch", i, vec![(range(0, i * 256, 256), NodeAccess::Write)], 1))
             .collect();
@@ -3240,8 +3100,6 @@ mod tests {
 
     #[test]
     fn edges_mixed_pooled_and_standalone_only_real_conflicts() {
-        // A writes standalone buf(99); B writes range of parent 0; C reads buf(99)
-        // Only A->C conflicts; B is independent
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(99), NodeAccess::Write)], 1),
@@ -3256,8 +3114,6 @@ mod tests {
 
     #[test]
     fn edges_node_with_multiple_ranges_partial_overlap() {
-        // A reads [0,256) and [512,768) of parent 0
-        // B writes [200,400) of parent 0 — overlaps [0,256) but not [512,768)
         let ir = GraphIR {
             nodes: vec![
                 node(
@@ -3278,7 +3134,6 @@ mod tests {
 
     #[test]
     fn edges_range_adjacent_no_overlap_no_edge() {
-        // [0, 100) and [100, 200) — touching boundary is NOT overlap
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(0, 0, 100), NodeAccess::Write)], 1),
@@ -3291,7 +3146,6 @@ mod tests {
 
     #[test]
     fn edges_range_vs_range_same_offset_different_parents_no_edge() {
-        // Same offset/length but different parents — no alias
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(1, 0, 1024), NodeAccess::Write)], 1),
@@ -3304,7 +3158,6 @@ mod tests {
 
     #[test]
     fn edges_range_contained_within_another_creates_edge() {
-        // A writes [0, 1024); B reads [256, 512) — fully contained, must conflict
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(0, 0, 1024), NodeAccess::Write)], 1),
@@ -3315,13 +3168,8 @@ mod tests {
         assert_eq!(build_edges(&ir), vec![(0, 1)]);
     }
 
-    // -------------------------------------------------------------------------
-    // Category D: schedule_waves wave structure (10 tests)
-    // -------------------------------------------------------------------------
-
     #[test]
     fn waves_8_disjoint_views_independent_writes_one_wave() {
-        // 8 nodes, each writing a distinct 128-byte window of parent 0 — all independent
         let nodes: Vec<TaskNode> = (0..8)
             .map(|i| node("write", i, vec![(range(0, i * 128, 128), NodeAccess::Write)], 1))
             .collect();
@@ -3338,8 +3186,6 @@ mod tests {
 
     #[test]
     fn waves_simulated_coarse_fine_pipeline_collapses_waves() {
-        // 10 nodes: 5 pairs of (write_viewN, read_viewN) where each pair is independent
-        // — result should be far fewer than 10 waves
         let mut nodes = Vec::new();
         for i in 0..5u64 {
             nodes.push(node(
@@ -3361,8 +3207,6 @@ mod tests {
         };
         let edges = build_edges(&ir);
         let schedule = schedule_waves(&ir, &edges);
-        // Each pair (write → read) is a chain of 2 waves, but pairs are independent
-        // so total waves = 2, not 10.
         assert!(
             schedule.waves.len() < 10,
             "expected far fewer than 10 waves, got {}",
@@ -3372,8 +3216,6 @@ mod tests {
 
     #[test]
     fn waves_diamond_pooled_views() {
-        // A writes view [0,256); B and C both read [0,256) and write separate regions
-        // D reads B's and C's regions — diamond
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(0, 0, 256), NodeAccess::Write)], 1),
@@ -3409,7 +3251,6 @@ mod tests {
         };
         let edges = build_edges(&ir);
         let schedule = schedule_waves(&ir, &edges);
-        // Wave 0: A; Wave 1: B+C (both read [0,256)); Wave 2: D
         assert_eq!(schedule.waves.len(), 3);
         assert_eq!(schedule.waves[0].node_indices, vec![0]);
         let mut w1 = schedule.waves[1].node_indices.clone();
@@ -3420,7 +3261,6 @@ mod tests {
 
     #[test]
     fn waves_fan_out_fan_in_pooled() {
-        // A writes view0; B writes view1; C reads both view0 and view1 → chain
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(0, 0, 256), NodeAccess::Write)], 1),
@@ -3439,17 +3279,15 @@ mod tests {
         };
         let edges = build_edges(&ir);
         let schedule = schedule_waves(&ir, &edges);
-        // A and B are independent (different regions), both needed before C
         assert_eq!(schedule.waves.len(), 2);
         let mut w0 = schedule.waves[0].node_indices.clone();
         w0.sort();
-        assert_eq!(w0, vec![0, 1]); // A and B in same wave
-        assert_eq!(schedule.waves[1].node_indices, vec![2]); // C after
+        assert_eq!(w0, vec![0, 1]);
+        assert_eq!(schedule.waves[1].node_indices, vec![2]);
     }
 
     #[test]
     fn waves_all_overlapping_views_degrades_to_chain() {
-        // 4 nodes all writing the same region — must be fully serialized
         let nodes: Vec<TaskNode> = (0..4)
             .map(|i| node("w", i, vec![(range(0, 0, 512), NodeAccess::Write)], 1))
             .collect();
@@ -3495,7 +3333,6 @@ mod tests {
 
     #[test]
     fn waves_range_read_read_same_region_one_wave() {
-        // Two reads on the same overlapping range — SWMR, one wave
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(0, 0, 512), NodeAccess::Read)], 1),
@@ -3526,8 +3363,6 @@ mod tests {
 
     #[test]
     fn waves_range_independent_then_dependent_correct_depth() {
-        // A writes view0; B writes view1 (independent of A);
-        // C reads view0 AND view1 — must be after both A and B
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(0, 0, 256), NodeAccess::Write)], 1),
@@ -3550,14 +3385,8 @@ mod tests {
         assert_eq!(schedule.waves[1].node_indices, vec![2]);
     }
 
-    // -------------------------------------------------------------------------
-    // Category E: compute_barriers correctness (6 tests)
-    // -------------------------------------------------------------------------
-
     #[test]
     fn barriers_range_collapses_to_parent_handle() {
-        // A writes a BufferRange with parent=42; B reads same range
-        // The barrier should name the parent handle 42, not some sub-range handle
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(42, 0, 256), NodeAccess::Write)], 1),
@@ -3573,7 +3402,6 @@ mod tests {
 
     #[test]
     fn barriers_multiple_disjoint_ranges_same_parent_one_barrier_entry() {
-        // A writes [0,256); B writes [256,512); C reads both — one parent barrier
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(99, 0, 256), NodeAccess::Write)], 1),
@@ -3593,14 +3421,11 @@ mod tests {
         let edges = build_edges(&ir);
         let schedule = schedule_waves(&ir, &edges);
         assert_eq!(schedule.waves.len(), 2);
-        // Only one barrier entry (parent 99), deduplicated
         assert_eq!(schedule.waves[1].barriers_before.buffers[0].0, 99);
     }
 
     #[test]
     fn barriers_mixed_buffer_and_range_same_parent_one_entry() {
-        // A writes Buffer(5) (whole); B reads range of parent 5
-        // Barrier should list parent 5 once
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(5), NodeAccess::Write)], 1),
@@ -3616,8 +3441,6 @@ mod tests {
 
     #[test]
     fn barriers_ranges_in_different_parents_separate_entries() {
-        // A writes range of parent 1; B writes range of parent 2;
-        // C reads both — two separate barrier entries
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(1, 0, 256), NodeAccess::Write)], 1),
@@ -3648,7 +3471,6 @@ mod tests {
 
     #[test]
     fn barriers_disjoint_ranges_same_wave_no_barrier() {
-        // A and B in same wave, no cross-wave edge — no barrier even if same parent
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(range(0, 0, 256), NodeAccess::Write)], 1),
@@ -3664,7 +3486,6 @@ mod tests {
 
     #[test]
     fn barriers_texture_unaffected_by_buffer_range_logic() {
-        // A writes texture 7; B reads texture 7 — barrier targets texture, not buffer
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(tex(7), NodeAccess::Write)], 1),
@@ -3678,10 +3499,6 @@ mod tests {
         assert!(schedule.waves[1].barriers_before.buffers.is_empty());
         assert_eq!(schedule.waves[1].barriers_before.textures[0].0, 7);
     }
-
-    // -------------------------------------------------------------------------
-    // emit_partitioned_commands tests
-    // -------------------------------------------------------------------------
 
     /// Helper: run the full analysis pipeline and return partitions.
     fn partitions(ir: &GraphIR) -> Vec<Vec<GpuCommand>> {
@@ -3699,7 +3516,6 @@ mod tests {
 
     #[test]
     fn partition_single_wave_no_split() {
-        // Single-wave graph: all nodes independent, no barrier → one partition.
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 4),
@@ -3709,13 +3525,11 @@ mod tests {
         };
         let parts = partitions(&ir);
         assert_eq!(parts.len(), 1, "single wave must not be split");
-        // The single partition equals the flat emission.
         assert_eq!(parts[0], flat_commands(&ir));
     }
 
     #[test]
     fn partition_two_waves_below_threshold() {
-        // Two-wave linear chain: below the 3-wave minimum → single partition.
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -3730,9 +3544,6 @@ mod tests {
 
     #[test]
     fn partition_three_wave_diamond_splits() {
-        // Diamond: A→(B,C)→D produces 3 waves.  Wave 1 has barrier for buf0,
-        // wave 2 has barriers for buf1 and buf2 → wave 2 has the larger cost.
-        // node_bound ensures resource_slots are non-empty so FrameTableStaging is emitted.
         let ir = GraphIR {
             nodes: vec![
                 node_bound("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -3745,18 +3556,13 @@ mod tests {
         let parts = partitions(&ir);
         assert_eq!(parts.len(), 2, "3-wave diamond must produce two partitions");
 
-        // Partition 0 starts with frame-table staging (not a barrier).
         assert!(matches!(parts[0].first(), Some(GpuCommand::FrameTableStaging { .. })));
-        // Partition 1 starts with staging then barrier before its dispatches.
         assert!(matches!(parts[1].first(), Some(GpuCommand::FrameTableStaging { .. })));
         assert!(
             parts[1].iter().any(|c| matches!(c, GpuCommand::ResourceBarrier { .. })),
             "second partition must include a barrier"
         );
 
-        // Structural commands (pipelines, dispatches, barriers, uploads) must match
-        // flat emission order. Frame-table commands (staging prefix, bind-raw bases)
-        // are per-partition-local and intentionally differ from the flat stream.
         fn strip_frame_table(cmds: &[GpuCommand]) -> Vec<&GpuCommand> {
             cmds.iter()
                 .filter(|c| {
@@ -3851,23 +3657,6 @@ mod tests {
 
     #[test]
     fn partition_coarse_fine_pipeline_splits_at_boundary() {
-        // Simulates a coarse→fine rendering pattern:
-        //   Wave 0: upload scene data (W buf0)
-        //   Wave 1: coarse_a (R buf0, W buf1), coarse_b (R buf0, W buf2) — both read upload
-        //   Wave 2: coarse_c (R buf1, R buf2, W buf3)                    — reads coarse_a,_b
-        //   Wave 3: fine_a  (R buf3, W buf4), fine_b (R buf3, W buf5)    — reads coarse_c
-        //   Wave 4: composite (R buf4, R buf5, W buf6)                   — reads fine_a,_b
-        //
-        // Barrier costs:
-        //   wave 1: 1  (buf0)
-        //   wave 2: 2  (buf1, buf2)
-        //   wave 3: 1  (buf3)          ← coarse→fine boundary; only 1 resource
-        //   wave 4: 2  (buf4, buf5)
-        //
-        // The largest barrier is a tie between wave 2 and wave 4 (cost 2).
-        // max_by_key returns the last maximum in iteration order, so split = 4.
-        // The test verifies two partitions and the flatten invariant.
-        // node_bound ensures resource_slots are non-empty so FrameTableStaging is emitted.
         let ir = GraphIR {
             nodes: vec![
                 write_node("upload", buf(0), 0),
@@ -3921,7 +3710,6 @@ mod tests {
         let parts = partitions(&ir);
         assert_eq!(parts.len(), 2, "coarse/fine graph must produce two partitions");
 
-        // Late partition includes a barrier after its frame-table staging prefix.
         assert!(matches!(parts[1].first(), Some(GpuCommand::FrameTableStaging { .. })));
         assert!(
             parts[1].iter().any(|c| matches!(c, GpuCommand::ResourceBarrier { .. })),
@@ -3944,7 +3732,6 @@ mod tests {
 
     #[test]
     fn partition_all_independent_single_partition() {
-        // Many dispatches on disjoint buffers — one wave, no barrier → single partition.
         let ir = GraphIR {
             nodes: (0u64..10)
                 .map(|i| node("x", i + 1, vec![(buf(i), NodeAccess::Write)], 1))
@@ -3953,16 +3740,12 @@ mod tests {
         };
         let parts = partitions(&ir);
         assert_eq!(parts.len(), 1, "all-independent graph must not be split");
-        // No barrier anywhere.
         let has_barrier = parts[0].iter().any(|c| matches!(c, GpuCommand::ResourceBarrier { .. }));
         assert!(!has_barrier);
     }
 
     #[test]
     fn partition_flatten_invariant_linear_five_waves() {
-        // A→B→C→D→E: 5 waves, each boundary has cost 1 (equal barriers).
-        // With equal costs, max_by_key returns the last maximum (wave 4).
-        // The invariant test is what matters here.
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -3991,20 +3774,6 @@ mod tests {
 
     #[test]
     fn partition_zero_barrier_cost_stays_single() {
-        // Graph with 3 waves but no actual cross-wave resource conflicts would
-        // have zero barrier cost at every boundary → single partition fallback.
-        //
-        // Build this via two groups that individually have chains but share no resources:
-        //   A (W buf0) → B (R buf0)   [two-wave sub-chain]
-        //   C (W buf1) [independent]
-        //
-        // A and C are in wave 0 (independent), B is in wave 1.
-        // But wave 1 barrier costs 1 (buf0) — not a zero-cost scenario.
-        //
-        // To get true zero-cost: use a 3-wave chain where nodes have no bindings.
-        // Construct explicitly: nodes share no resources but forced ordering
-        // is impossible without edges.  Instead, verify the fallback path by
-        // constructing a schedule manually.
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -4013,13 +3782,10 @@ mod tests {
             ],
             ..Default::default()
         };
-        // All three nodes are independent → one wave → fewer than 3 waves → single partition.
         let parts = partitions(&ir);
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0], flat_commands(&ir));
     }
-
-    // ── node_to_wave_map / transient interval tests ─────────────────────────
 
     fn transient_buf(id: u32) -> ResourceId {
         ResourceId::TransientBuffer(super::super::TransientId(id))
@@ -4032,7 +3798,6 @@ mod tests {
     /// `node_to_wave_map` must produce the same mapping as `graph_node_waves`.
     #[test]
     fn node_to_wave_map_matches_graph_node_waves() {
-        // 3-wave diamond: A→(B,C)→D
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(buf(0), NodeAccess::Write)], 1),
@@ -4050,7 +3815,6 @@ mod tests {
         let new_map = node_to_wave_map(&schedule, ir.nodes.len());
 
         assert_eq!(old_map, new_map, "node_to_wave_map must equal graph_node_waves");
-        // Sanity: wave 0 is A, wave 1 is B and C, wave 2 is D
         assert_eq!(new_map[0], 0);
         assert_eq!(new_map[1], 1);
         assert_eq!(new_map[2], 1);
@@ -4061,8 +3825,6 @@ mod tests {
     /// from the old path that re-ran the full scheduler internally.
     #[test]
     fn transient_wave_intervals_via_precomputed_map() {
-        // A writes transient 0, B reads transient 0 and writes transient 1, C reads transient 1.
-        // Expected intervals: t0 = [0,1], t1 = [1,2]
         let ir = GraphIR {
             nodes: vec![
                 node("A", 1, vec![(transient_buf(0), NodeAccess::Write)], 1),
@@ -4092,7 +3854,6 @@ mod tests {
     /// `transient_texture_wave_intervals` with pre-computed map produces correct ranges.
     #[test]
     fn transient_texture_wave_intervals_via_precomputed_map() {
-        // Upload transient texture 0, read it in wave 1, use transient texture 1 in wave 2.
         let ir = GraphIR {
             nodes: vec![
                 node("upload", 1, vec![(transient_tex(0), NodeAccess::Write)], 1),

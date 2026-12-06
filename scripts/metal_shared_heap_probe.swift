@@ -50,10 +50,6 @@ if CommandLine.arguments.contains("--shared-heap") {
 guard let mode else { exit(0) }
 let name = modeName(mode)
 
-// Match Goldy's heap descriptor (tracked, automatic, default cache). 4 MB is
-// large enough for devices that reject a 64 KB heap as too small; Goldy's
-// runtime heaps are 64 MB. An illegal storage mode aborts inside makeHeap
-// instead of returning nil.
 let desc = MTLHeapDescriptor()
 desc.size = 4 * 1024 * 1024
 desc.storageMode = mode

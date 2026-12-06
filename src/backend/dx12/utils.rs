@@ -99,7 +99,7 @@ pub fn vendor_name(vendor_id: u32) -> &'static str {
         0x13B5 => "ARM",
         0x5143 => "Qualcomm",
         0x106B => "Apple",
-        0x1414 => "Microsoft", // For WARP adapter
+        0x1414 => "Microsoft",
         _ => "Unknown",
     }
 }
@@ -109,8 +109,6 @@ pub fn device_type_from_flags(flags: Dxgi::DXGI_ADAPTER_FLAG) -> crate::types::D
     if flags.contains(Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE) {
         crate::types::DeviceType::Cpu
     } else {
-        // Can't easily distinguish discrete vs integrated from DXGI alone
-        // Default to discrete for hardware adapters
         crate::types::DeviceType::DiscreteGpu
     }
 }
@@ -331,6 +329,5 @@ pub(super) fn wait_for_fence_timeout(fence: &ID3D12Fence, value: u64, timeout_ms
     let result = unsafe { WaitForSingleObject(event, timeout_ms) };
     unsafe { CloseHandle(event) }.ok();
 
-    // WAIT_OBJECT_0 when signaled, WAIT_TIMEOUT when timeout elapses
     Ok(result == WAIT_OBJECT_0)
 }

@@ -348,7 +348,6 @@ fn align_up(value: u64, align: u64) -> u64 {
 
 #[cfg(feature = "graphics")]
 fn pick_swapchain_format(formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat> {
-    // Prefer formats that can be storage UAVs so Direct/Copy stay available.
     const PREFERRED: &[wgpu::TextureFormat] = &[
         wgpu::TextureFormat::Rgba8Unorm,
         wgpu::TextureFormat::Bgra8Unorm,
@@ -373,7 +372,6 @@ fn map_present_mode(requested: PresentMode, modes: &[wgpu::PresentMode]) -> Resu
     let mapped = match requested {
         PresentMode::Fifo => first_supported(&[wgpu::PresentMode::Fifo]),
         PresentMode::Mailbox => first_supported(&[wgpu::PresentMode::Mailbox]),
-        // AutoNoVsync is wgpu's portable "prefer unlocked" mode when Immediate is absent.
         PresentMode::Immediate => first_supported(&[
             wgpu::PresentMode::Immediate,
             wgpu::PresentMode::AutoNoVsync,
@@ -1000,8 +998,6 @@ fn load_wgpu_pipeline_cache(
     };
     let path = dirs::cache_dir().map(|root| root.join("goldy").join(filename));
     let data = path.as_ref().and_then(|p| std::fs::read(p).ok());
-    // Safety: `data` is either empty or bytes previously produced by `PipelineCache::get_data`
-    // for this adapter class (`pipeline_cache_key`). `fallback: true` ignores a mismatch.
     let cache = unsafe {
         device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
             label: Some("goldy-webgpu-pipeline-cache"),
@@ -2545,8 +2541,6 @@ impl WebGpuBackend {
         }
         let bind_layout = bind_layout();
         let gpu = self.device(device)?;
-        // Bind-group `pop()` polls the device every dispatch. Skip unless
-        // `GOLDY_VALIDATION` requested GPU API validation (debug PSO scopes stay on).
         let bind_group = with_wgpu_error_scope(
             &gpu.device,
             self.validation.gpu_api,
@@ -3148,8 +3142,6 @@ impl WebGpuBackend {
             }
         }
 
-        // Fill user words on the second walk; first walk only reserved offsets.
-        // Rebuild slots with actual words below.
         let user_bytes_needed = next_user_offset;
         self.ensure_user_uniform(device_handle, user_bytes_needed)?;
         let user_uniform_buffer = self.device(device_handle)?.user_uniform.clone();
@@ -3160,7 +3152,6 @@ impl WebGpuBackend {
         let mut current_pipeline: Option<ComputePipelineHandle> = None;
         let mut current_indices: Vec<u32> = Vec::new();
         let mut current_user: Vec<u32> = Vec::new();
-        // WebGPU kernels read tensor offsets from the metadata parcel, so launch words only pad the scalars.
         let mut current_has_launch = false;
         let mut frame_table: Option<&[u32]> = None;
         let mut user_slot_i = 0usize;
@@ -3391,9 +3382,7 @@ impl WebGpuBackend {
                     GpuCommand::FrameTableStaging { data } => {
                         frame_table = Some(data.as_ref());
                     }
-                    GpuCommand::ResourceBarrier { .. } => {
-                        // WebGPU tracks resource transitions within a submitted command buffer.
-                    }
+                    GpuCommand::ResourceBarrier { .. } => {}
                     GpuCommand::DispatchBatch { arg_data, count, label } => {
                         let _tz = tracy_zone!("wgpu.dispatch_batch");
                         let pipeline_handle =
@@ -4115,7 +4104,6 @@ impl GpuBackendPresentSplit for WebGpuBackend {
                 .surfaces
                 .get_mut(&surface)
                 .context("WebGPU: invalid surface handle")?;
-            // Drawable was moved into PresentGpuWork (or never acquired on skip).
             state.acquired = None;
             if finish.present_ok {
                 state.current_texture_handle = finish.scratch_texture.or(state.scratch);
@@ -4160,8 +4148,6 @@ impl GpuBackend for WebGpuBackend {
     }
 
     fn adapter_capabilities(&self, adapter_id: u32) -> crate::runtime::RuntimeCapabilities {
-        // WGSL cannot mark an operation exact, and wgpu builds Metal libraries with fast
-        // math. Only a software Vulkan rasterizer rounds each operation as written.
         let fp_contraction = match self.adapters.get(adapter_id as usize).map(wgpu::Adapter::get_info) {
             Some(wgpu::AdapterInfo {
                 backend: wgpu::Backend::Vulkan,
@@ -4191,12 +4177,9 @@ impl GpuBackend for WebGpuBackend {
             has_zero_copy_storage_readback: false,
             buffer_resize_cost: BufferResizeCost::Copy,
             buffer_decommit_supported: false,
-            // No dedicated worker thread: deferred host writes run at enqueue via
-            // queue-ordered `Queue::write_buffer`. Ekrano keys nonblocking reuse off this flag.
             host_sidecar_on_submit_worker: true,
             compute_partition_split: crate::runtime::ComputePartitionSplit::None,
             fuse_upload_with_compute_partitions: true,
-            // Slang WGSL has no TraceRayInline; do not advertise ray_query until shaders work.
             ray_query: false,
             ..crate::runtime::RuntimeCapabilities::default()
         }
@@ -4224,7 +4207,6 @@ impl GpuBackend for WebGpuBackend {
             limits = limits.using_acceleration_structure_values(adapter.limits());
         }
         let experimental_features = if ray_query {
-            // wgpu experimental ray query is still UB-adjacent; opt in so Goldy can try the same Accel API.
             unsafe { wgpu::ExperimentalFeatures::enabled() }
         } else {
             wgpu::ExperimentalFeatures::disabled()
@@ -4238,7 +4220,6 @@ impl GpuBackend for WebGpuBackend {
             trace: wgpu::Trace::Off,
         }))
         .context("WebGPU: request device")?;
-        // Default handler panics on validation errors (including those we turn into Result).
         device.on_uncaptured_error(Arc::new(|error| {
             eprintln!("WebGPU uncaptured error: {error}");
         }));
@@ -5509,8 +5490,6 @@ impl GpuBackend for WebGpuBackend {
         let display_handle = display
             .display_handle()
             .map_err(|error| anyhow::anyhow!("WebGPU: display handle: {error:?}"))?;
-        // SAFETY: Goldy surfaces require the window to outlive the `Surface` handle,
-        // matching native backends that store HWND / NSView / wl_surface pointers.
         let wgpu_surface = unsafe {
             self.instance
                 .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
@@ -5622,13 +5601,10 @@ impl GpuBackend for WebGpuBackend {
                 state.pending_height = Some(height);
                 return Ok(());
             }
-            // wgpu panics if a SurfaceTexture is live across configure().
             state.acquired = None;
             state.width = width;
             state.height = height;
         }
-        // In-flight present copies hold their own `wgpu::Texture` clones; ping-pong
-        // scratches keep the next frame off that GPU resource.
         self.drop_surface_scratch(surface);
         self.configure_surface(surface)?;
         let path = self
@@ -5680,7 +5656,6 @@ impl GpuBackend for WebGpuBackend {
                 state.pending_present_mode = Some(mapped);
                 return Ok(());
             }
-            // wgpu panics if a SurfaceTexture is live across configure().
             state.acquired = None;
             state.present_mode = mapped;
         }
@@ -6036,7 +6011,6 @@ mod tests {
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::RENDER_ATTACHMENT;
         let features = wgpu::Features::BGRA8UNORM_STORAGE;
-        // wgpu swapchain images cannot be storage UAVs; Direct is never auto-selected.
         assert_eq!(
             choose_present_path(storage_copy, wgpu::TextureFormat::Bgra8Unorm, features, None).unwrap(),
             WebGpuPresentPath::Copy

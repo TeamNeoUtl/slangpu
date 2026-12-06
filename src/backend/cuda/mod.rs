@@ -148,7 +148,6 @@ pub(super) struct CudaBufferArg {
     count: usize,
 }
 
-// SAFETY: plain POD matching Slang's CUDA StructuredBuffer / RWStructuredBuffer ABI.
 unsafe impl DeviceRepr for CudaBufferArg {}
 
 pub(crate) struct CudaBackend {
@@ -320,8 +319,6 @@ impl ContextGpuProgress for CudaProgress {
         self.context.poll_retire_events();
         let completed = self.context.completed.load(Ordering::Acquire);
         let retired = self.context.device_retired.load(Ordering::Acquire);
-        // Runtime-contiguous retirement covers pruned entries this context may have
-        // already lost from `completed` due to a racing poller snapshot.
         completed.max(retired)
     }
 }
@@ -375,7 +372,6 @@ impl ContextDestroyHandle for CudaDestroyContext {
             .context("CUDA: flush submission worker before context destroy")?;
         #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
         if let Some(companion) = self.companion.as_ref() {
-            // Unblock any stream-side WaitExternalFence before cuStreamSynchronize.
             companion
                 .wait_idle()
                 .context("CUDA/DX12: companion wait_idle before context destroy sync")?;
@@ -385,7 +381,6 @@ impl ContextDestroyHandle for CudaDestroyContext {
     }
 
     fn finish(self: Box<Self>) -> Result<()> {
-        // Poller was joined in `wait`; clear any residual handle.
         if let Some(handle) = self.fence_thread.lock().unwrap().take() {
             crate::backend::signal_fence::join_fence_poller(&self.fence_shutdown, Some(handle));
         }
@@ -896,11 +891,6 @@ impl CudaBackend {
     }
 
     fn sync_device_streams_for_immediate_api(&mut self, device: DeviceHandle) -> Result<()> {
-        // Immediate host writes (deposit staging, clear, resize) run on `alloc_stream`.
-        // Do **not** host-synchronize submission context streams here: on WDDM+D3D12 they
-        // carry WaitExternalFence/SignalExternalFence and `cuStreamSynchronize` deposits
-        // sticky CUDA_ERROR_NOT_SUPPORTED (or AVs). Deposit pools already epoch-gate
-        // staging reuse via gpu_progress; surface teardown waits DX12 before those syncs.
         let (worker, alloc_stream, cuda_ctx) = {
             let gpu = self.device(device)?;
             (
@@ -932,14 +922,11 @@ impl CudaBackend {
         flags: BufferFlags,
     ) -> Result<BufferHandle> {
         let mut capacity = capacity.max(logical_size).max(4);
-        // D3D12 CBVs require a 256-byte aligned range that fits in the resource.
         if kind == BufferKind::Broadcast {
             capacity = capacity.max((logical_size + 255) & !255);
         }
         let gpu = self.device(device)?;
         let _gate = capture_gate::lock_capture_alloc_gate();
-        // Graphics+DX12: defer physical backing until scheme usage is known (Shared vs
-        // Native vs NativeAndTwin). Compute-only builds still allocate eagerly.
         #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
         let memory = None;
         #[cfg(not(all(feature = "graphics", feature = "dx12", target_os = "windows")))]
@@ -956,7 +943,7 @@ impl CudaBackend {
         } else {
             None
         };
-        let _ = &gpu; // used in non-graphics branch for `alloc_stream`
+        let _ = &gpu;
         let handle = self.next_buffer;
         self.next_buffer += 1;
         let slot = self.next_slot;
@@ -1169,7 +1156,6 @@ impl CudaBackend {
                 indices.len()
             );
         }
-        // Launch words pad the scalars to the full region.
         let scalars_ok = if launch.is_empty() {
             user.len() == expected_scalars
         } else {
@@ -1182,7 +1168,6 @@ impl CudaBackend {
             );
         }
 
-        // Resolve the single effective sampler configuration for this dispatch.
         let mut sampler_keys = Vec::new();
         let mut index_i = 0usize;
         for kind in launch_layout {
@@ -1256,7 +1241,6 @@ impl CudaBackend {
                     index_i += 1;
                 }
                 CudaLaunchArgKind::Sampler => {
-                    // Slang emits an unused SamplerState parameter (pointer-sized).
                     let _index = indices[index_i];
                     args.push(CudaLaunchArg::Handle(0));
                     index_i += 1;
@@ -1342,11 +1326,6 @@ impl CudaBackend {
             storage_slot,
             sampled_slot,
         )?;
-        // Keep import alive by leaking into a side table keyed by the texture — the
-        // D3D12 resource map holds the graphics object; import must outlive CUDA views.
-        // Store import on a dedicated map by retaining the SharedScratchTexture pattern
-        // via texture_dx12 + dropping import last through deferred drop of the Arc texture
-        // (array is borrowed; import must live in texture_imports).
         let handle = self.next_texture;
         self.next_texture += 1;
         if let Some(slot) = storage_slot {
@@ -1362,7 +1341,6 @@ impl CudaBackend {
                 .write_texture_srv(&companion.device, slot, &d3d12_resource, format)?;
         }
         self.texture_dx12.insert(handle, d3d12_resource);
-        // Pin import for the lifetime of the texture handle.
         self.texture_imports.insert(handle, import);
         let _ = device;
         self.textures.insert(handle, resource);
@@ -1397,7 +1375,6 @@ impl CudaBackend {
             .try_slice_mut(start..end)
             .context("CUDA: write range out of bounds")?;
         stream.memcpy_htod(data, &mut view).context("CUDA: HtoD write failed")?;
-        // Deposit staging uses alloc_stream; submit copies on the context stream.
         stream
             .synchronize()
             .context("CUDA: sync alloc stream after host write")?;
@@ -1463,8 +1440,6 @@ impl CudaBackend {
         let byte_len = size as usize;
 
         if Arc::ptr_eq(src.memory_arc()?, dst.memory_arc()?) {
-            // Same allocation: avoid simultaneous &/&mut CudaSlice views. A device temp
-            // keeps both overlapping and non-overlapping self-copies memmove-safe.
             let mut temp = stream
                 .alloc_zeros::<u8>(byte_len)
                 .context("CUDA: alloc overlapping-copy scratch")?;
@@ -1489,7 +1464,6 @@ impl CudaBackend {
             return Ok(());
         }
 
-        // Distinct allocations: lock in pointer order to avoid AB/BA deadlocks.
         let src_arc = Arc::clone(src.memory_arc()?);
         let dst_arc = Arc::clone(dst.memory_arc()?);
         let src_ptr = Arc::as_ptr(&src_arc);
@@ -1560,7 +1534,6 @@ impl CudaBackend {
             ),
             shared_mem_bytes: 0,
         };
-        // SAFETY: argument order/types match the Slang CUDA entry signature.
         unsafe {
             let mut builder = stream.launch_builder(&function);
             for arg in &launch_args {
@@ -1736,8 +1709,6 @@ impl CudaBackend {
             .context("CUDA: invalid compute pipeline")?;
         let specs = self.resolve_storage_texture_specs(&pipeline.launch_layout, indices)?;
         let (module, max_threads_per_block) = self.ensure_compute_kernel(pipeline_handle, &specs)?;
-        // Format-specialized PTX variants stay on the stream-replay path (multi-island
-        // stream segments). Identity DirectSpatial stays capturable.
         let graph_capture_ok = specs
             .iter()
             .all(|spec| matches!(spec, CudaStorageTextureSpec::Identity));
@@ -1898,7 +1869,6 @@ impl CudaBackend {
                     .with_context(|| format!("CUDA: registry key {index} references a destroyed texture"))?;
                 textures.push(Arc::clone(texture));
             } else if self.sampler_slots.contains_key(&index) {
-                // Samplers are CPU-side descriptors; nothing to pin.
             } else {
                 anyhow::bail!("CUDA: binding {binding} references unknown registry key {index}");
             }
@@ -1909,7 +1879,6 @@ impl CudaBackend {
     #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
     fn ensure_requirements_for_commands(&mut self, commands: &[GpuCommand]) -> Result<()> {
         use buffer_phys::CudaBufferReq;
-        // Collect (handle, req) then apply — avoids borrow issues while scanning.
         let mut updates: Vec<(BufferHandle, CudaBufferReq)> = Vec::new();
         let mut current_indices: Vec<u32> = Vec::new();
         let mut frame_table: Option<&[u32]> = None;
@@ -1929,7 +1898,6 @@ impl CudaBackend {
                     }
                 }
                 GpuCommand::DispatchBatch { arg_data, count, .. } => {
-                    // DispatchBatch does not emit BindResourcesRaw; indices live in FrameTableStaging.
                     let entry_count = *count as usize;
                     if entry_count == 0 {
                         continue;
@@ -1950,11 +1918,9 @@ impl CudaBackend {
                         let layout: PushLayout = *bytemuck::from_bytes(&arg_data[base..base + TOTAL_PUSH_BYTES]);
                         bases.push(layout._reserved[dispatch_table_base_word_index()]);
                     }
-                    // Infer buffer count from uniform frame-table spacing (same as materialize).
                     let n_buffers = if entry_count >= 2 {
                         bases[1].saturating_sub(bases[0]) as usize
                     } else if let Some(table) = frame_table {
-                        // Single-entry batch should not occur, but fall back to remaining row words.
                         table.len().saturating_sub(bases[0] as usize)
                     } else {
                         0
@@ -1979,7 +1945,6 @@ impl CudaBackend {
                             }
                         }
                     }
-                    // Also honor any lingering BindResourcesRaw indices.
                     for index in &current_indices {
                         if let Some(handle) = self.buffer_slots.get(index) {
                             updates.push((*handle, CudaBufferReq::KERNEL));
@@ -2006,8 +1971,6 @@ impl CudaBackend {
                     updates.push((*buffer, CudaBufferReq::HOST_WRITE));
                 }
                 GpuCommand::CopyBuffer { src, dst, .. } => {
-                    // CPU_WRITABLE deposit staging stays host-only; Copy materializes as HtoD
-                    // into dst — do not force TRANSFER materialization of the staging parcel.
                     let src_host = self.buffers.get(src).is_some_and(|b| b.has_host_staging());
                     let dst_readback = self.buffers.get(dst).is_some_and(|b| b.readback);
                     if !src_host {
@@ -2182,7 +2145,6 @@ impl CudaBackend {
         let _gate = capture_gate::lock_capture_alloc_gate();
         #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
         {
-            // Late-physicalize from this submit's usage before building CudaOps.
             self.ensure_requirements_for_commands(commands)?;
         }
         let host_copy = {
@@ -2245,7 +2207,6 @@ impl CudaBackend {
                     } else {
                         *size
                     };
-                    // Invalidate shared DX12 VB twins used by raster.
                     buffer.bump_content_epoch();
                     let memory = Arc::clone(buffer.memory_arc()?);
                     let abs_offset = buffer.offset + *offset;
@@ -2262,7 +2223,6 @@ impl CudaBackend {
                     if *offset + data.len() as u64 > buffer.size {
                         anyhow::bail!("CUDA: write exceeds logical buffer size");
                     }
-                    // Invalidate shared DX12 VB twins used by raster (deposit / staging path).
                     buffer.bump_content_epoch();
                     ops.push(CudaOp::Write {
                         memory: Arc::clone(buffer.memory_arc()?),
@@ -2588,8 +2548,6 @@ impl CudaBackend {
                 GpuCommand::CopyRenderTarget { src, dst } => {
                     #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
                     {
-                        // Fast path: copy into surface present scratch → stash the DX12 RT
-                        // so present can blit it directly (no CUDA array round-trip).
                         if let Some((surf, image_index)) = surface::scratch_slot_for_texture(self, *dst) {
                             let (d3d12_resource, fence, format) = {
                                 let rt = self
@@ -2804,8 +2762,6 @@ impl CudaBackend {
         self.buffers
             .iter()
             .filter_map(|(handle, buf)| {
-                // Only Shared-primary memory is an external import. NativeAndTwin's
-                // `shared` twin is separate from `memory` and is graph-safe to write.
                 if !buf.memory_is_external {
                     return None;
                 }
@@ -2828,10 +2784,6 @@ impl CudaBackend {
         } else {
             scratch_images.to_vec()
         };
-        // Signal the companion fence when CUDA wrote surface scratch (present).
-        // Deposit-only Shared-primary writes (e.g. solid_cube upload scheme) do not
-        // publish a CUDA→DX12 fence — raster syncs alloc_stream before IA instead
-        // (see SharedBufferBacking::pending_host_sync in dx12_interop.rs).
         if bump_content_epochs {
             self.bump_content_epochs_for_native_twin_writes(ops);
         }
@@ -2868,7 +2820,6 @@ impl CudaBackend {
                 slot.dx12_complete = 0;
             }
         }
-        // Shared-primary rewrites must not race an in-flight DX12 IA draw.
         let mut ia_wait = 0u64;
         for shared in &shared_primaries {
             ia_wait = ia_wait.max(shared.last_dx12_ia_fence.load(Ordering::Acquire));
@@ -2880,9 +2831,6 @@ impl CudaBackend {
                 .context("CUDA/DX12: wait IA fence before Shared buffer rewrite")?;
         }
         if !waits.is_empty() {
-            // Wait immediately before the first imported-scratch write (typically
-            // CopyTexture export). Prepending to the whole last stream segment would
-            // stall `cs_main` on the previous present's DX12 fence.
             let insert_at = self.first_imported_scratch_write_index(ops, &touched).unwrap_or(0);
             let mut suffix = ops.split_off(insert_at);
             let mut prefix = std::mem::take(ops);
@@ -2892,14 +2840,9 @@ impl CudaBackend {
         }
 
         if touched.is_empty() {
-            // Deposit-only: copy ops stay in `ops`; raster prologue syncs alloc_stream.
             return Ok(());
         }
 
-        // Scratch present needs a CUDA→DX12 fence Signal so the DIRECT queue can Wait
-        // before reading imported scratch. Publishing `last_cuda_fence` before the
-        // worker runs is safe as long as DX12 always `wait_queue`s that value before
-        // Signal'ing past it (see refresh_shared_vertex_backing).
         let cuda_complete = companion.next_fence_value();
         ops.push(CudaOp::SignalExternalFence {
             cuda_ctx: Arc::clone(&companion.cuda_ctx),
@@ -2993,9 +2936,6 @@ impl CudaBackend {
                 } => {
                     #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
                     {
-                        // Pre-declare VERTEX for deposit-only VBs/IBs so Copy lands Shared.
-                        // If the batch has a dispatch, skip — KERNEL+VERTEX must materialize
-                        // Native (then twin) without a Shared→NativeAndTwin promote mid-submit.
                         let batch_has_dispatch = batch.iter().any(|c| {
                             matches!(
                                 c,
@@ -3026,21 +2966,16 @@ impl CudaBackend {
                                     GpuCommand::ClearBuffer { buffer: dst, .. }
                                     | GpuCommand::WriteBuffer { buffer: dst, .. } => dst == buffer,
                                     GpuCommand::CopyBuffer { dst, .. } => dst == buffer,
-                                    // Conservatively sync when any dispatch precedes an IA draw —
-                                    // the dispatch may have written VB/IB through bindless indices.
                                     GpuCommand::Dispatch { .. } | GpuCommand::DispatchIndirect { .. } => true,
                                     _ => false,
                                 })
                             });
-                            // Capture before clear: Scheme emits FrameTableStaging in this batch.
                             let graph_staging = batch.iter().find_map(|c| match c {
                                 GpuCommand::FrameTableStaging { data } => Some(Arc::clone(data)),
                                 _ => None,
                             });
                             last_tv = self.submit_commands(ctx, &batch, sync)?;
                             if written_ia_buffer {
-                                // Compute may have rewritten native IA storage without a
-                                // WriteBuffer op; invalidate shared twins so raster DtoDs.
                                 for render in render_cmds.iter() {
                                     let buffer = match render {
                                         RenderCommand::SetVertexBuffer { buffer, .. }
@@ -3182,8 +3117,6 @@ impl CudaBackend {
             self.graph_stats.empty_submits_elided.fetch_add(1, Ordering::Relaxed);
             return Ok(self.gpu_progress(ctx));
         }
-        // Empty body + DX12-fence-only waits: nothing runs on the CUDA stream, so a
-        // completion event / stream join is pure overhead (raster-direct present path).
         #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
         if matches!(&body, CudaSubmitBody::Ops { ops, .. } if ops.is_empty())
             && self.empty_ops_sync_is_dx12_fence_only(ctx, sync)?
@@ -3242,11 +3175,7 @@ impl CudaBackend {
                 match timeline::completion_for_wait(&event_ledger, &device_retired, epoch.context, epoch.value) {
                     timeline::WaitCompletion::Pending(LedgerCompletion::CudaEvent(event)) => stream_waits.push(event),
                     #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
-                    timeline::WaitCompletion::Pending(LedgerCompletion::Dx12Fence { .. }) => {
-                        // Present completion is a companion fence. Joining it here
-                        // (`cuWaitExternalSemaphoresAsync`) serializes worker kernels
-                        // behind the CUDA↔DX12 present tail and wakes CUDA after Present.
-                    }
+                    timeline::WaitCompletion::Pending(LedgerCompletion::Dx12Fence { .. }) => {}
                     timeline::WaitCompletion::AlreadyComplete => {}
                     timeline::WaitCompletion::Missing => {
                         anyhow::bail!(
@@ -3263,9 +3192,7 @@ impl CudaBackend {
                 match timeline::completion_for_wait(&event_ledger, &device_retired, epoch.context, epoch.value) {
                     timeline::WaitCompletion::Pending(LedgerCompletion::CudaEvent(event)) => host_waits.push(event),
                     #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
-                    timeline::WaitCompletion::Pending(LedgerCompletion::Dx12Fence { .. }) => {
-                        // Same skip as sync.waits: do not wake CUDA on present-fence epochs.
-                    }
+                    timeline::WaitCompletion::Pending(LedgerCompletion::Dx12Fence { .. }) => {}
                     timeline::WaitCompletion::AlreadyComplete => {}
                     timeline::WaitCompletion::Missing => {
                         anyhow::bail!(
@@ -3342,7 +3269,6 @@ impl CudaBackend {
             device_retired: Arc::clone(&device.retired),
             retire_fallback,
         };
-        // Best-effort: eviction is ordered after prior launches on the same worker.
         if let Err(error) = device.submission_worker.enqueue(0, Box::new(job)) {
             tracing::warn!(?error, ctx, key, "CUDA: failed to enqueue retained-graph eviction");
         }
@@ -3515,7 +3441,6 @@ fn ensure_cuda_toolkit_on_path() {
         #[cfg(not(windows))]
         new_path.push(":");
         new_path.push(&path);
-        // SAFETY: called before concurrent Slang/NVRTC work in this process for the PoC.
         unsafe { std::env::set_var("PATH", new_path) };
         return;
     }
@@ -3753,7 +3678,6 @@ impl GpuBackendTimelineWait for CudaBackend {
                 recycle,
             }) => {
                 if fence_value == 0 {
-                    // Present TV reserved but not yet Signal'd — treat as not submitted.
                     Ok(Some(Box::new(timeline::CudaAbsentTimelineWait { context: ctx, value })))
                 } else {
                     Ok(Some(Box::new(timeline::Dx12FenceTimelineBlockingWait {
@@ -3763,8 +3687,6 @@ impl GpuBackendTimelineWait for CudaBackend {
                     })))
                 }
             }
-            // Match DX12: waiting on a never-submitted value still yields a timeout-capable
-            // wait object (not an immediate Err that used to deadlock under classify+lock).
             timeline::WaitCompletion::Missing => {
                 Ok(Some(Box::new(timeline::CudaAbsentTimelineWait { context: ctx, value })))
             }
@@ -3776,18 +3698,11 @@ impl GpuBackendTimelineWait for CudaBackend {
     fn finish_timeline_wait(&mut self, ctx: ContextHandle, value: crate::timeline::TimelineValue) -> Result<()> {
         let context = Arc::clone(self.context(ctx)?);
         let device_handle = context.device;
-        // Runtime-contiguous retirement is authoritative once prune has dropped ledger
-        // entries: a wait target at or below `device_retired` is already complete even
-        // if a racing poller briefly lagged `context.completed`.
         if value > 0 && value <= context.device_retired.load(Ordering::Acquire) {
             let retired = context.device_retired.load(Ordering::Acquire);
             drain_deletion_queue_up_to(&context.deletion_queue, retired);
             return Ok(());
         }
-        // When the timeline has already retired, skip worker flush. Flush joins the
-        // submission thread; if it is blocked in cuWaitExternalSemaphoresAsync (common
-        // at multi-window teardown), Scheme::drop would hang forever even though
-        // gpu_progress >= value.
         if self.gpu_progress(ctx) < value {
             if let Some(device) = self.devices.get(&device_handle) {
                 device.submission_worker.flush()?;
@@ -3871,8 +3786,6 @@ impl GpuBackend for CudaBackend {
             .copied()
             .unwrap_or((0, 0));
         crate::runtime::RuntimeCapabilities {
-            // Surfaces expose shared Rgba8Unorm scratch (DirectSpatial<float4> packs);
-            // swapchain is matching R8G8B8A8 for a single CopyResource present.
             preferred_surface_format: TextureFormat::Rgba8Unorm,
             preferred_render_target_format: TextureFormat::Rgba8Unorm,
             supported_surface_formats: vec![TextureFormat::Rgba8Unorm],
@@ -3884,9 +3797,7 @@ impl GpuBackend for CudaBackend {
             compute_partition_split: crate::runtime::ComputePartitionSplit::None,
             fuse_upload_with_compute_partitions: true,
             subgroup_width: Some(32),
-            // `mma.sync` m16n8k16 with f16 operands, as Slang emits for 16×16 tiles.
             matrix_multiply: major >= 8,
-            // NVRTC compiles with `--fmad=true`; `__fadd_rn`-style intrinsics hold.
             fp_contraction: crate::FpContraction::Unmarked,
             ..crate::runtime::RuntimeCapabilities::default()
         }
@@ -3912,10 +3823,6 @@ impl GpuBackend for CudaBackend {
             runtime_module::load_host_copy(&ctx, (major, minor))
                 .with_context(|| format!("CUDA: load host-copy kernel for adapter {adapter_id}"))?,
         );
-        // Dedicated non-blocking stream — never the legacy default stream. Default-stream
-        // allocs implicitly wait on every other stream, including a THREAD_LOCAL graph
-        // capture on the submit worker, which yields CUDA_ERROR_STREAM_CAPTURE_ISOLATION
-        // and invalidates in-flight upload graphs.
         let alloc_stream = ctx
             .new_stream()
             .with_context(|| format!("CUDA: create alloc stream for adapter {adapter_id}"))?;
@@ -4008,10 +3915,7 @@ impl GpuBackend for CudaBackend {
                 .render_targets
                 .iter()
                 .filter(|(_, rt)| rt.device == device)
-                .map(|(_, rt)| {
-                    // Find texture handles that alias the RT cuda_texture via slot map.
-                    rt.cuda_texture.storage_slot
-                })
+                .map(|(_, rt)| rt.cuda_texture.storage_slot)
                 .collect();
             self.render_targets.retain(|_, rt| rt.device != device);
             self.raster_list_cache.clear();
@@ -4214,9 +4118,6 @@ impl GpuBackend for CudaBackend {
             return Ok(());
         }
 
-        // CPU_WRITABLE / deposit staging: host memcpy only (DX12 UPLOAD model). HtoD is
-        // performed at Copy/CopyBufferToTexture materialization on the context stream —
-        // never flush the submission worker or sync alloc_stream here.
         {
             if let Some((target, stage_offset, logical_size)) = self.host_staging_target(buffer, offset)? {
                 if offset + data.len() as u64 > logical_size {
@@ -4245,8 +4146,6 @@ impl GpuBackend for CudaBackend {
 
         #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
         {
-            // Stage host bytes on deferred buffers — do not force Native materialization
-            // before scheme usage is known (deposit→Shared path). Views stage into the parent.
             let (is_deferred, parent, abs_offset, logical_size) = {
                 let buf = self.buffers.get(&buffer).context("CUDA: invalid buffer handle")?;
                 (buf.phys_kind.is_deferred(), buf.parent, buf.offset + offset, buf.size)
@@ -4276,7 +4175,6 @@ impl GpuBackend for CudaBackend {
                 buf.requirements |= buffer_phys::CudaBufferReq::HOST_WRITE;
                 buf.bump_content_epoch();
                 if let Some(view) = parent.map(|_| buffer) {
-                    // Keep view epoch in sync for retained fingerprints.
                     if let Some(v) = self.buffers.get_mut(&view) {
                         v.bump_content_epoch();
                     }
@@ -4357,8 +4255,6 @@ impl GpuBackend for CudaBackend {
             anyhow::bail!("CUDA: read exceeds readback buffer size");
         }
         let device = buffer.device;
-        // Drain pending worker enqueue so a caller that skipped `wait_until` still
-        // observes the DtoH that lives on the producing context stream.
         let worker = Arc::clone(&self.device(device)?.submission_worker);
         worker.flush()?;
         self.graph_stats.worker_flushes.fetch_add(1, Ordering::Relaxed);
@@ -4395,7 +4291,6 @@ impl GpuBackend for CudaBackend {
         height: u32,
         format: TextureFormat,
     ) -> Result<TextureCopyFootprint> {
-        // Reject unsupported formats early (e.g. BGRA).
         texture::format_info(format)?;
         let row_pitch = width.saturating_mul(format.bytes_per_pixel());
         let logical_bytes = row_pitch as u64 * height as u64;
@@ -4438,14 +4333,12 @@ impl GpuBackend for CudaBackend {
         if !buf.readback {
             anyhow::bail!("CUDA: read_texture_readback_staging requires a withdraw staging buffer");
         }
-        // Tight footprint: staging == logical.
         let mut staging = vec![0u8; layout.staging_bytes as usize];
         self.read_readback_buffer(buffer, &mut staging)?;
         if layout.row_pitch == layout.tight_row_bytes() && layout.footprint_offset == 0 {
             output.copy_from_slice(&staging[..layout.logical_bytes as usize]);
             return Ok(());
         }
-        // Pitched unpack (defensive; CUDA uses tight rows today).
         let tight = layout.tight_row_bytes() as usize;
         let pitch = layout.row_pitch as usize;
         let base = layout.footprint_offset as usize;
@@ -4458,8 +4351,6 @@ impl GpuBackend for CudaBackend {
     }
 
     fn texture_copy_retention_tag(&self, _texture: TextureHandle) -> u64 {
-        // CUDA arrays have no layout transitions; a constant tag keeps pitched
-        // buffer→texture partition fingerprints stable across submits.
         0
     }
 
@@ -4575,7 +4466,6 @@ impl GpuBackend for CudaBackend {
                 element_stride: element_stride.or(parent.element_stride),
                 kind: parent.kind,
                 flags: parent.flags,
-                // Views write through the parent; no separate host staging.
                 host_staging: None,
                 readback_host: None,
                 readback_stream: None,
@@ -4632,7 +4522,6 @@ impl GpuBackend for CudaBackend {
                         *pending = vec![0u8; new_size as usize];
                     }
                     None if preserve_contents || new_size > 0 => {
-                        // Unwritten deferred bytes are zeros; keep that contract after resize.
                         buf.pending_init = Some(vec![0u8; new_size as usize]);
                     }
                     None => {}
@@ -4700,7 +4589,6 @@ impl GpuBackend for CudaBackend {
         }
         #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
         {
-            // Shared twin is size-specific; drop and recreate on next VB bind.
             target.shared = None;
             target.shared_epoch = 0;
             target.phys_kind = buffer_phys::CudaPhysKind::Native;
@@ -4949,13 +4837,7 @@ impl GpuBackend for CudaBackend {
 
     fn write_texture(&mut self, texture: TextureHandle, data: &[u8], width: u32, height: u32) -> Result<()> {
         let tex = self.textures.get(&texture).context("CUDA: invalid texture handle")?;
-        let device = {
-            // Find owning device via context of the array's CudaContext — textures store ctx Arc.
-            // Use any device whose ctx matches; fall back to syncing all isn't needed if we sync
-            // via the texture's own context stream.
-            tex.ctx.clone()
-        };
-        // Sync all devices that share this context (one CUDA context per device).
+        let device = { tex.ctx.clone() };
         let device_handle = self
             .devices
             .iter()
@@ -5013,8 +4895,6 @@ impl GpuBackend for CudaBackend {
             if let Some(slot) = resource.sampled_slot {
                 self.texture_slots.remove(&slot);
             }
-            // Pull import/D3D12 out of the live maps now, but keep them alive until after
-            // `resource` drops — the CUarray is borrowed from the mapped mipmapped array.
             #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
             let import = self.texture_imports.remove(&texture);
             #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
@@ -5048,7 +4928,6 @@ impl GpuBackend for CudaBackend {
                     return;
                 }
             }
-            // No device / deletion queue: drop CUDA views before import before D3D12.
             drop(resource);
             #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
             {
@@ -5059,10 +4938,10 @@ impl GpuBackend for CudaBackend {
     }
 
     fn texture_bindless_index(&self, texture: TextureHandle) -> Option<u32> {
-        self.textures.get(&texture)?.storage_slot.or_else(|| {
-            // Interpolated-only textures expose their sampled slot as the primary index.
-            self.textures.get(&texture)?.sampled_slot
-        })
+        self.textures
+            .get(&texture)?
+            .storage_slot
+            .or_else(|| self.textures.get(&texture)?.sampled_slot)
     }
 
     fn texture_bindless_sampled_index(&self, texture: TextureHandle) -> Option<u32> {
@@ -5272,7 +5151,6 @@ impl GpuBackend for CudaBackend {
         key: u64,
         sync: Option<&SubmitSync>,
     ) -> Result<crate::timeline::TimelineValue> {
-        // Render partitions are not CUDA-graph-capturable; fall back to the blocking path.
         if Self::graph_has_render(commands) {
             if self.retained.remove(&(ctx, key)).is_some() {
                 self.enqueue_evict_retained(ctx, key);
@@ -5285,7 +5163,6 @@ impl GpuBackend for CudaBackend {
             return self.submit_graph_with_renders(ctx, commands, sync);
         }
 
-        // Evict any previous artifact for this key before recording a replacement.
         if self.retained.remove(&(ctx, key)).is_some() {
             self.enqueue_evict_retained(ctx, key);
         }
@@ -5303,7 +5180,6 @@ impl GpuBackend for CudaBackend {
         });
         let stripped = pending_submit::strip_external_fence_ops(ops);
         let mut segments = pending_submit::partition_ops_into_segments(stripped);
-        // Demote graph islands that touch D3D12 shared-primary memory to stream replay.
         for segment in &mut segments {
             if let pending_submit::CudaOpSegment::Graph(ops) = segment {
                 if self.ops_touch_external_buffers(ops) {
@@ -5311,7 +5187,6 @@ impl GpuBackend for CudaBackend {
                 }
             }
         }
-        // Coalesce adjacent stream segments created by demotion (do not reclassify).
         segments = pending_submit::coalesce_adjacent_stream_segments(segments);
 
         #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
@@ -5325,16 +5200,11 @@ impl GpuBackend for CudaBackend {
         if let Some((target, surface)) = direct_present {
             self.retained
                 .insert((ctx, key), RetainedEntry::PresentRenderTarget { target, surface });
-            // No CUDA stream work / completion event — present uses the DX12 fence ledger.
-            // Sync waits on prior DX12 present fences are redundant with queue/raster ordering.
             let _ = sync;
             return Ok(self.gpu_progress(ctx));
         }
 
         let graph_islands = pending_submit::graph_island_count(&segments);
-        // Capture when at least one graph-safe island remains. Stream segments (clears,
-        // specialized kernels, present CopyTexture export + fence) stay as replayed ops
-        // interleaved with island launches on the same stream.
         if graph_islands > 0 && self.graph_capture_enabled() {
             let device_handle = self.context(ctx)?.device;
             let device = self.device(device_handle)?;
@@ -5551,9 +5421,6 @@ impl GpuBackend for CudaBackend {
             }
         };
 
-        // Preload float4↔Rgba8Unorm specialization when every DirectSpatial slot is float4.
-        // Lazy cuModuleLoad on first specialized launch can deadlock / fault under CUDA's
-        // default lazy module loading while other kernels are in flight on the stream.
         let mut variants = HashMap::new();
         let storage_elements: Vec<&str> = launch_layout
             .iter()
@@ -5685,7 +5552,7 @@ mod tests {
     use super::*;
     use std::sync::{RwLockReadGuard, RwLockWriteGuard};
 
-    #[allow(dead_code)] // held for RAII lock lifetime
+    #[allow(dead_code)]
     enum CudaTestGate {
         #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
         Shared(RwLockReadGuard<'static, ()>),
@@ -5933,7 +5800,6 @@ void cs_main(uniform RWStructuredBuffer<uint> data, uint3 id : SV_DispatchThread
     }
 
     fn try_cuda_device_with_stats() -> Result<Option<(CudaTestDevice, Arc<CudaGraphStats>)>> {
-        // Quiet counter window: exclusive against other shared-device / raw-backend tests.
         let gate = cuda_exclusive_guard();
         #[cfg(all(feature = "graphics", feature = "dx12", target_os = "windows"))]
         {
@@ -6255,8 +6121,6 @@ void cs_main(Params cfg, Scattered<uint> values, ThreadId id) {
         assert_ne!(ptx, wgsl);
     }
 
-    // ─── M2: multi-node command coverage ───────────────────────────────────
-
     const M2_FILL_SHADER: &str = r#"
 import goldy_exp;
 [goldy_compute]
@@ -6394,7 +6258,6 @@ void cs_main(Scattered<uint> data, ThreadId id) {
         let pool = &device;
         let a = pool.acquire_buffer_sized::<u32>(64, BufferKind::Scattered, BufferFlags::empty())?;
         let b = pool.acquire_buffer_sized::<u32>(64, BufferKind::Scattered, BufferFlags::empty())?;
-        // Distinct pipeline objects so analysis emits two Dispatch commands, not DispatchBatch.
         let fill_a = crate::ComputePipeline::new(&device, &crate::ShaderModule::from_slang(&device, M2_FILL_SHADER)?)?;
         let fill_b = crate::ComputePipeline::new(&device, &crate::ShaderModule::from_slang(&device, M2_FILL_SHADER)?)?;
 
@@ -6547,7 +6410,6 @@ void cs_main(Scattered<uint> data, ThreadId id) {
         let bytes = (&mut submission >> &cells[1]).take::<u8>()?;
         assert_eq!(bytemuck::cast_slice::<u8, u32>(&bytes), src.as_slice());
 
-        // Isolation: doubling one field must leave the sibling untouched.
         let sentinel = vec![100u32; N];
         let work: Vec<u32> = (1..=N as u32).collect();
         let cells = pool.acquire_record([
@@ -6637,7 +6499,6 @@ void cs_main(Scattered<uint> data, ThreadId id) {
             Some(4),
             BufferFlags::COPY_SRC | BufferFlags::COPY_DST,
         )?;
-        // [1,2,3,4,5,6,7,8] → copy first 16 bytes onto offset 8 (overlap).
         backend.write_buffer(buffer, 0, bytemuck::cast_slice(&[1u32, 2, 3, 4, 5, 6, 7, 8]))?;
         backend.submit_standalone(
             ctx,
@@ -6708,7 +6569,6 @@ void cs_main(Scattered<uint> data, ThreadId id) {
         backend.read_readback_buffer(readback, &mut bytes)?;
         let words = bytemuck::cast_slice::<u8, u32>(&bytes);
         assert_eq!(&words[..4], &[10, 20, 30, 40]);
-        // Newly grown tail is zero-filled by alloc_zeros.
         assert_eq!(&words[4..], &[0, 0, 0, 0]);
         Ok(())
     }
@@ -6760,7 +6620,6 @@ void cs_main(Scattered<uint> data, ThreadId id) {
             ],
             None,
         )?;
-        // Submit must return a timeline value without requiring GPU completion first.
         assert!(submitted >= 1);
         wait_for(&mut backend, ctx, submitted)?;
         assert_eq!(backend.gpu_progress(ctx), submitted);
@@ -6855,7 +6714,6 @@ void cs_main(Scattered<uint> data, ThreadId id) {
             err.contains("PTX JIT failed") || err.contains("error log") || err.contains("JIT"),
             "expected JIT failure diagnostics, got:\n{err}"
         );
-        // Error log from the driver should be non-trivial for garbage PTX.
         assert!(err.len() > 32, "expected non-empty JIT diagnostic text, got:\n{err}");
         Ok(())
     }
@@ -6944,7 +6802,6 @@ void cs_main(Scattered<uint> data, ThreadId id) {
         let captures_after_first = after_first.captures;
         let launches_after_first = after_first.launches;
 
-        // Stable resubmit without rebinding withdraw (would dirty IR).
         let mut submission = scheme.submit()?;
         let bytes2 = (&mut submission >> &buffer).take::<u8>()?.to_vec();
         assert_eq!(bytemuck::cast_slice::<u8, u32>(&bytes2), &[4, 8, 12, 16]);
@@ -6994,13 +6851,11 @@ void cs_main(Scattered<uint> data, ThreadId id) {
         let captures_after_first = stats.snapshot().captures;
         assert!(captures_after_first >= 1);
 
-        // Mutate scalar param → dirty scheme → new partition fingerprint / recapture.
         scheme
             .node("fill", &pipeline)
             .with_parcel(&out, crate::NodeAccess::Write)
             .with_param(9u32)
             .dispatch(1, 1, 1);
-        // Rebuilding the node above may not clear prior nodes; use a fresh scheme instead.
         let mut scheme = crate::Scheme::new(&ctx);
         scheme
             .node("fill", &pipeline)
@@ -7606,7 +7461,6 @@ void cs_main(Scattered<uint> data, ThreadId id) {
             "WriteBuffer retain path should count as fallback: {snap:?}"
         );
 
-        // Resubmit still works via command replay.
         let tv = backend
             .try_resubmit_retained(ctx, 0xDEAD_F001, None)?
             .context("expected retained fallback entry")?;
@@ -7681,7 +7535,6 @@ void cs_main(Scattered<uint> data, ThreadId id) {
             stats.snapshot()
         );
 
-        // Resubmit after eviction must miss and return None.
         assert!(backend.try_resubmit_retained(ctx, KEY, None)?.is_none());
         Ok(())
     }
@@ -7810,7 +7663,6 @@ void cs_main(Scattered<DispatchShape> shape, ThreadId id) {
             "clear+indirect should use multi-island capture, not full Ops fallback: {snap:?}"
         );
 
-        // Stable resubmit: no recapture, graph relaunches.
         let captures_after_first = snap.captures;
         let launches_after_first = snap.launches;
         let mut submission = scheme.submit()?;
@@ -7841,7 +7693,6 @@ void cs_main(Scattered<DispatchShape> shape, ThreadId id) {
         let a = pool.acquire_buffer_with_data(&[1u32, 2, 3, 4], BufferKind::Scattered)?;
         let b = pool.acquire_buffer_with_data(&[10u32, 20, 30, 40], BufferKind::Scattered)?;
 
-        // Launch(a) → Clear(b) → Launch(b): all graph-safe, one captured island.
         let mut scheme = crate::Scheme::new(&ctx);
         scheme
             .node("double_a", &pipeline)
@@ -7875,7 +7726,6 @@ void cs_main(Scattered<DispatchShape> shape, ThreadId id) {
         let bytes_a2 = (&mut submission >> &a).take::<u8>()?.to_vec();
         let bytes_b2 = (&mut submission >> &b).take::<u8>()?.to_vec();
         assert_eq!(bytemuck::cast_slice::<u8, u32>(&bytes_a2), &[4, 8, 12, 16]);
-        // Cleared every resubmit, then doubled from zeros → still zeros.
         assert_eq!(bytemuck::cast_slice::<u8, u32>(&bytes_b2), &[0, 0, 0, 0]);
 
         let after_second = stats.snapshot();
@@ -7940,7 +7790,6 @@ void cs_main(Scattered<DispatchShape> shape, ThreadId id) {
             );
         }
 
-        // Immediate recreate+upload is the failure mode for an early import drop.
         let large = backend.create_texture(
             device,
             64,

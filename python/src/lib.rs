@@ -2,10 +2,7 @@
 //!
 //! This crate provides Python bindings for the Goldy GPU library using PyO3.
 
-// PyO3 0.28+: automatic `FromPyObject` for `#[pyclass]` + `Clone` is deprecated pending
-// explicit `from_py_object` / `skip_from_py_object`; allow until bindings are migrated.
 #![allow(deprecated)]
-// Enum variant names mirror Python / Goldy public API (e.g. SCATTERED, VULKAN).
 #![allow(clippy::upper_case_acronyms)]
 #![allow(clippy::wrong_self_convention)]
 
@@ -36,10 +33,8 @@ use pyo3::prelude::*;
 /// A modern GPU library targeting Vulkan 1.4+, DX12, and Metal.
 #[pymodule]
 fn _goldy(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    // Register the custom exception
     m.add("GoldyError", m.py().get_type::<error::GoldyError>())?;
 
-    // Register types - enums
     m.add_class::<types::PyDeviceType>()?;
     m.add_class::<types::PyBackendType>()?;
     m.add_class::<types::PyTextureFormat>()?;
@@ -57,7 +52,6 @@ fn _goldy(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<types::PyVertexBufferLayout>()?;
     m.add_class::<types::PyDepthStencilState>()?;
 
-    // Register core classes
     m.add_class::<instance::PyInstance>()?;
     m.add_class::<instance::PyAdapter>()?;
     m.add_class::<runtime::PyRuntime>()?;
@@ -82,10 +76,8 @@ fn _goldy(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<pipeline::PyRenderPipeline>()?;
     m.add_class::<pipeline::PyRenderPipelineDesc>()?;
 
-    // Shader builtins
     m.add_class::<shader::PyBuiltins>()?;
 
-    // Compute
     m.add_class::<compute::PyComputePipeline>()?;
 
     #[cfg(feature = "tensor")]

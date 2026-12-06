@@ -249,7 +249,7 @@ impl MockBackend {
                 id: 0,
                 name: "Mock GPU".to_string(),
                 vendor: "Goldy Test".to_string(),
-                backend: BackendType::Vulkan, // Pretend to be Vulkan
+                backend: BackendType::Vulkan,
                 device_type: DeviceType::DiscreteGpu,
             }],
             devices: HashMap::new(),
@@ -712,7 +712,6 @@ impl GpuBackend for MockBackend {
         self.contexts.retain(|_, c| c.lock().unwrap().device != device);
         self.device_retired_floor.remove(&device);
 
-        // Clean up resources owned by this device
         self.buffers.retain(|_, b| b.device_handle != device);
         self.shaders.retain(|_, s| s.device_handle != device);
         #[cfg(feature = "graphics")]
@@ -923,7 +922,6 @@ impl GpuBackend for MockBackend {
     }
 
     fn buffer_bindless_srv_index(&self, buffer: BufferHandle) -> Option<u32> {
-        // Mock backend uses a unified bindless index
         self.buffers.get(&buffer).map(|b| b.bindless_index)
     }
 
@@ -1259,7 +1257,6 @@ impl GpuBackend for MockBackend {
         )
     }
 
-    // RenderTarget API
     #[cfg(feature = "graphics")]
     fn create_render_target_with_depth(
         &mut self,
@@ -1322,7 +1319,6 @@ impl GpuBackend for MockBackend {
             anyhow::bail!("Render target belongs to a different device");
         }
 
-        // Record commands
         self.recorded_commands.push(commands.to_vec());
 
         match color_load {
@@ -1347,7 +1343,6 @@ impl GpuBackend for MockBackend {
         Ok(())
     }
 
-    // Surface API (mock implementation)
     #[cfg(feature = "graphics")]
     fn create_surface(
         &mut self,
@@ -1367,9 +1362,9 @@ impl GpuBackend for MockBackend {
             handle,
             MockSurface {
                 device_handle: device,
-                width: 800, // Default size
+                width: 800,
                 height: 600,
-                format: self.default_surface_format, // Use configured format
+                format: self.default_surface_format,
                 next_image: 0,
                 current_texture_handle: None,
                 pending_frame_compute: Vec::new(),
@@ -1471,7 +1466,6 @@ impl GpuBackend for MockBackend {
             .unwrap_or(TextureFormat::Bgra8UnormSrgb)
     }
 
-    // Texture management
     fn create_texture(
         &mut self,
         device: DeviceHandle,
@@ -1491,7 +1485,6 @@ impl GpuBackend for MockBackend {
         let bindless_index = self.next_bindless_index;
         self.next_bindless_index += 1;
 
-        // For DirectInterpolated, allocate a second slot for the sampled-texture pool.
         let sampled_bindless_index = if matches!(access, TextureKind::DirectInterpolated) {
             let idx = self.next_bindless_index;
             self.next_bindless_index += 1;
@@ -1597,7 +1590,6 @@ impl GpuBackend for MockBackend {
         self.textures.get(&texture).and_then(|t| t.sampled_bindless_index)
     }
 
-    // Sampler management
     fn create_sampler(&mut self, device: DeviceHandle, desc: &SamplerDesc) -> Result<SamplerHandle> {
         if !self.devices.contains_key(&device) {
             anyhow::bail!("Invalid device handle");
@@ -1668,8 +1660,6 @@ impl GpuBackend for MockBackend {
             let horizon = self.mock_scheduled_horizon(device);
             dev.submission_worker.wait_submitted_if_scheduled(value, horizon)?;
         }
-        // On the mock, advance every context on this device to at least `value`
-        // so that device_retired() >= value after the call.
         let ctx_ids: Vec<_> = self
             .contexts
             .iter()
@@ -1849,7 +1839,6 @@ impl GpuBackend for MockBackend {
         Ok(tv)
     }
 
-    // Compute pipeline management
     fn create_compute_pipeline(
         &mut self,
         device: DeviceHandle,
@@ -1937,7 +1926,6 @@ mod tests {
             .render_to_target(device, target, crate::types::TargetLoad::Clear(Color::RED), &commands)
             .unwrap();
 
-        // Commands should be recorded
         assert_eq!(backend.recorded_commands.len(), 1);
     }
 
@@ -1950,7 +1938,6 @@ mod tests {
             .create_render_target_with_depth(device, 10, 10, TextureFormat::Rgba8Unorm, None)
             .unwrap();
 
-        // Render multiple times to the same target
         backend
             .render_to_target(device, target, crate::types::TargetLoad::Clear(Color::RED), &[])
             .unwrap();
@@ -1963,7 +1950,6 @@ mod tests {
 
         assert_eq!(backend.recorded_commands.len(), 3);
 
-        // Only one target was created
         assert_eq!(backend.targets_created.len(), 1);
     }
 
@@ -1978,18 +1964,15 @@ mod tests {
             .create_render_target_with_depth(device, 100, 100, TextureFormat::Rgba8Unorm, None)
             .unwrap();
 
-        // Create an index buffer
         let index_buffer = backend
             .create_buffer(device, 12, BufferKind::Scattered, None, BufferFlags::empty())
             .unwrap();
 
-        // Write some indices (6 u16 indices for 2 triangles)
         let indices: [u16; 6] = [0, 1, 2, 2, 3, 0];
         backend
             .write_buffer(index_buffer, 0, bytemuck::cast_slice(&indices))
             .unwrap();
 
-        // Record indexed drawing commands
         let commands = vec![
             RenderCommand::SetIndexBuffer {
                 buffer: index_buffer,
@@ -2009,11 +1992,9 @@ mod tests {
             .render_to_target(device, target, crate::types::TargetLoad::Clear(Color::BLACK), &commands)
             .unwrap();
 
-        // Verify commands were recorded
         assert_eq!(backend.recorded_commands.len(), 1);
         assert_eq!(backend.recorded_commands[0].len(), 2);
 
-        // Check SetIndexBuffer was recorded correctly
         match &backend.recorded_commands[0][0] {
             RenderCommand::SetIndexBuffer { buffer, offset, format } => {
                 assert_eq!(*buffer, index_buffer);
@@ -2023,7 +2004,6 @@ mod tests {
             _ => panic!("Expected SetIndexBuffer command"),
         }
 
-        // Check DrawIndexed was recorded correctly
         match &backend.recorded_commands[0][1] {
             RenderCommand::DrawIndexed {
                 index_count,
@@ -2056,18 +2036,17 @@ mod tests {
             .create_buffer(device, 24, BufferKind::Scattered, None, BufferFlags::empty())
             .unwrap();
 
-        // Test with offset and base_vertex
         let commands = vec![
             RenderCommand::SetIndexBuffer {
                 buffer: index_buffer,
-                offset: 12, // Skip first 3 u32 indices
+                offset: 12,
                 format: IndexFormat::Uint32,
             },
             RenderCommand::DrawIndexed {
                 index_count: 3,
                 instance_count: 10,
                 first_index: 0,
-                base_vertex: 100, // Offset into vertex buffer
+                base_vertex: 100,
                 first_instance: 5,
             },
         ];
@@ -2076,7 +2055,6 @@ mod tests {
             .render_to_target(device, target, crate::types::TargetLoad::Clear(Color::BLACK), &commands)
             .unwrap();
 
-        // Verify the offset and base_vertex were preserved
         match &backend.recorded_commands[0][0] {
             RenderCommand::SetIndexBuffer { offset, format, .. } => {
                 assert_eq!(*offset, 12);
@@ -2106,11 +2084,9 @@ mod tests {
         let mut backend = MockBackend::new();
         let device = backend.create_device(0).unwrap();
 
-        // Create a mock window handle for surface creation
         struct MockWindow;
         impl raw_window_handle::HasWindowHandle for MockWindow {
             fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-                // Return a null handle - mock backend doesn't use it
                 Ok(unsafe {
                     raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Web(
                         raw_window_handle::WebWindowHandle::new(0),
@@ -2130,7 +2106,6 @@ mod tests {
 
         let surface = backend.create_surface(device, &MockWindow, &MockWindow, None).unwrap();
 
-        // Default format should be Bgra8UnormSrgb
         assert_eq!(backend.surface_format(surface), TextureFormat::Bgra8UnormSrgb);
     }
 
@@ -2139,7 +2114,6 @@ mod tests {
     fn test_surface_format_configurable() {
         let mut backend = MockBackend::new();
 
-        // Configure a different format (simulating a GPU that prefers RGBA)
         backend.default_surface_format = TextureFormat::Rgba8Unorm;
 
         let device = backend.create_device(0).unwrap();
@@ -2166,15 +2140,12 @@ mod tests {
 
         let surface = backend.create_surface(device, &MockWindow, &MockWindow, None).unwrap();
 
-        // Should return the configured format, not the default
         assert_eq!(backend.surface_format(surface), TextureFormat::Rgba8Unorm);
     }
 
     #[cfg(feature = "graphics")]
     #[test]
     fn test_surface_format_multiple_formats() {
-        // Test that different surfaces can have different formats
-        // (when configured between creations)
         let mut backend = MockBackend::new();
         let device = backend.create_device(0).unwrap();
 
@@ -2198,17 +2169,13 @@ mod tests {
             }
         }
 
-        // Create first surface with default format
         let surface1 = backend.create_surface(device, &MockWindow, &MockWindow, None).unwrap();
         assert_eq!(backend.surface_format(surface1), TextureFormat::Bgra8UnormSrgb);
 
-        // Change default and create second surface
         backend.default_surface_format = TextureFormat::Rgba8UnormSrgb;
         let surface2 = backend.create_surface(device, &MockWindow, &MockWindow, None).unwrap();
 
-        // First surface should retain its original format
         assert_eq!(backend.surface_format(surface1), TextureFormat::Bgra8UnormSrgb);
-        // Second surface should have the new format
         assert_eq!(backend.surface_format(surface2), TextureFormat::Rgba8UnormSrgb);
     }
 
@@ -2217,7 +2184,6 @@ mod tests {
         let mut backend = MockBackend::new();
         let device = backend.create_device(0).unwrap();
 
-        // Create multiple buffers and verify they get sequential bindless indices
         let buffer1 = backend
             .create_buffer(device, 64, BufferKind::Broadcast, None, BufferFlags::empty())
             .unwrap();
@@ -2238,7 +2204,6 @@ mod tests {
         let mut backend = MockBackend::new();
         let device = backend.create_device(0).unwrap();
 
-        // Create a buffer first to verify textures share the same index namespace
         let _buffer = backend
             .create_buffer(device, 64, BufferKind::Broadcast, None, BufferFlags::empty())
             .unwrap();
@@ -2264,7 +2229,6 @@ mod tests {
             )
             .unwrap();
 
-        // Textures should continue from where buffers left off
         assert_eq!(backend.texture_bindless_index(texture1), Some(1));
         assert_eq!(backend.texture_bindless_index(texture2), Some(2));
     }
@@ -2286,7 +2250,6 @@ mod tests {
         let mut backend = MockBackend::new();
         let device = backend.create_device(0).unwrap();
 
-        // Create resources in interleaved order to verify shared namespace
         let buffer1 = backend
             .create_buffer(device, 64, BufferKind::Broadcast, None, BufferFlags::empty())
             .unwrap();
@@ -2305,7 +2268,6 @@ mod tests {
             .create_buffer(device, 128, BufferKind::Scattered, None, BufferFlags::empty())
             .unwrap();
 
-        // All resources share a single incrementing index
         assert_eq!(backend.buffer_bindless_index(buffer1), Some(0));
         assert_eq!(backend.texture_bindless_index(texture1), Some(1));
         assert_eq!(backend.sampler_bindless_index(sampler1), Some(2));
@@ -2316,7 +2278,6 @@ mod tests {
     fn test_bindless_index_invalid_handle() {
         let backend = MockBackend::new();
 
-        // Invalid handles should return None
         assert_eq!(backend.buffer_bindless_index(999), None);
         assert_eq!(backend.texture_bindless_index(999), None);
         assert_eq!(backend.sampler_bindless_index(999), None);

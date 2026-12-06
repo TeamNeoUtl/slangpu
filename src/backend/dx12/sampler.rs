@@ -51,7 +51,7 @@ pub(super) fn create(state: &mut Dx12State, device_handle: DeviceHandle, desc: &
             device_handle,
             sampler_offset,
             desc: desc.clone(),
-            bindless_offset: Some(sampler_offset), // Sampler offset is the bindless offset
+            bindless_offset: Some(sampler_offset),
         },
     );
 

@@ -387,7 +387,6 @@ mod tests {
         assert_eq!(clone.gpu_handle(), handle);
         drop(clone);
 
-        // Owning original still alive after non-owning clone drop.
         assert!(texture.is_owned());
         assert_eq!(texture.gpu_handle(), handle);
         assert!(device
@@ -403,13 +402,7 @@ mod tests {
     fn test_texture_with_data() {
         let device = create_test_device();
 
-        // Create a 2x2 RGBA texture
-        let data = vec![
-            255, 0, 0, 255, // Red
-            0, 255, 0, 255, // Green
-            0, 0, 255, 255, // Blue
-            255, 255, 255, 255, // White
-        ];
+        let data = vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255];
 
         let texture = TextureBacking::with_data(
             &device,
@@ -430,8 +423,7 @@ mod tests {
     fn test_texture_with_data_size_mismatch() {
         let device = create_test_device();
 
-        // Data is too small for a 2x2 RGBA texture
-        let data = vec![255, 0, 0, 255]; // Only 1 pixel
+        let data = vec![255, 0, 0, 255];
 
         let result = TextureBacking::with_data(
             &device,
@@ -449,7 +441,7 @@ mod tests {
     #[test]
     fn test_texture_r8_unorm() {
         let device = create_test_device();
-        let data = vec![128u8; 64 * 64]; // 1 byte per pixel
+        let data = vec![128u8; 64 * 64];
         let texture = TextureBacking::with_data(
             &device,
             &data,
@@ -470,7 +462,7 @@ mod tests {
     #[test]
     fn test_texture_rg8_unorm() {
         let device = create_test_device();
-        let data = vec![0u8; 32 * 32 * 2]; // 2 bytes per pixel
+        let data = vec![0u8; 32 * 32 * 2];
         let texture = TextureBacking::with_data(
             &device,
             &data,
@@ -491,7 +483,7 @@ mod tests {
     #[test]
     fn test_texture_r8_data_size_validation() {
         let device = create_test_device();
-        let data = vec![0u8; 100]; // Wrong size for 64x64 R8
+        let data = vec![0u8; 100];
         let result = TextureBacking::with_data(
             &device,
             &data,

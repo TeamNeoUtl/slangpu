@@ -72,17 +72,12 @@ pub(super) fn create(
         _ => anyhow::bail!("Expected Win32 window handle"),
     };
 
-    // Get window dimensions
     let mut rect = RECT::default();
     unsafe { GetClientRect(hwnd, &mut rect) }.context("Failed to get window rect")?;
 
     let width = (rect.right - rect.left) as u32;
     let height = (rect.bottom - rect.top) as u32;
 
-    // Create swapchain (render-target usage only).
-    // DXGI/D3D12 rejects `DXGI_USAGE_UNORDERED_ACCESS` on flip-model swapchain buffers;
-    // `CreateSwapChainForHwnd` fails (e.g. HRESULT 0x887A698F). Compute-to-surface must
-    // use an intermediate UAV texture + copy, not a UAV on the swapchain image.
     let swap_chain_flags = {
         let mut flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         if state.allow_tearing {
@@ -115,8 +110,6 @@ pub(super) fn create(
         .cast()
         .context("Failed to cast swapchain to IDXGISwapChain3")?;
 
-    // Set up the frame-latency waitable object so that acquire() blocks on DXGI
-    // readiness rather than stalling the CPU with an explicit fence inside present().
     let frame_latency_waitable: Option<SendSyncHandle> = {
         let sc2: IDXGISwapChain2 = swapchain
             .cast()
@@ -132,7 +125,6 @@ pub(super) fn create(
         }
     };
 
-    // Get swapchain buffers and create RTVs
     let mut render_targets = Vec::new();
     let mut rtv_offsets = Vec::new();
 
@@ -160,7 +152,6 @@ pub(super) fn create(
         rtv_offsets.push(rtv_offset);
     }
 
-    // Create depth buffer if requested
     let (depth_texture, dsv_offset) = if let Some(df) = depth_format {
         let heap_properties = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_DEFAULT,
@@ -223,7 +214,6 @@ pub(super) fn create(
         (None, None)
     };
 
-    // Create per-frame sync resources
     let mut frame_sync = Vec::new();
     for _ in 0..MAX_FRAMES_IN_FLIGHT {
         let command_allocator: ID3D12CommandAllocator = unsafe {
@@ -340,7 +330,6 @@ pub(super) fn acquire(
         tracing::warn!("Previous surface frame was not presented; continuing acquire");
     }
 
-    // Extract values needed before the pre-acquire blocking waits.
     let (present_slot, device_handle, waitable, prev_fence) = {
         let surface = state.surfaces.get(&surface_handle).context("Invalid surface handle")?;
         let present_slot = surface.current_frame;
@@ -352,18 +341,11 @@ pub(super) fn acquire(
         )
     };
 
-    // Fix 2: Block until DXGI signals it is ready to accept a new frame.
-    // This caps CPU-ahead frames to MAX_FRAMES_IN_FLIGHT and replaces the
-    // ad-hoc fence stall that previously occurred inside present().
     if let Some(SendSyncHandle(waitable_handle)) = waitable {
         let _tz = crate::tracy_zone!("surface.acquire.dxgi_wait");
         unsafe { WaitForSingleObject(waitable_handle, INFINITE) };
     }
 
-    // Fix 1: Ensure this slot's command allocator and scratch texture are no
-    // longer in use by the GPU before we reset and reuse them.  With
-    // With MAX_FRAMES_IN_FLIGHT=3 this is almost always a near-zero stall because
-    // enough CPU frames have elapsed since the slot was last submitted.
     if prev_fence > 0 {
         {
             let _tz = crate::tracy_zone!("surface.acquire.fence_wait");
@@ -378,7 +360,6 @@ pub(super) fn acquire(
         }
     }
 
-    // Process deferred deletions now that the fence wait has completed.
     if let Some(device) = state.devices.get(&device_handle) {
         let _tz = crate::tracy_zone!("surface.acquire.deletion_queue");
         device.process_deletion_queue_up_to(&state.context_fences);
@@ -718,13 +699,11 @@ impl crate::backend::PresentGpuWork for Dx12PresentGpuWork {
 /// Resize a surface.
 #[allow(clippy::too_many_lines)]
 pub(super) fn resize(state: &mut Dx12State, surface_handle: SurfaceHandle, width: u32, height: u32) -> Result<()> {
-    // Get device handle and surface format first
     let (device_handle, surface_format) = {
         let surface = state.surfaces.get(&surface_handle).context("Invalid surface handle")?;
         (surface.device_handle, surface.format)
     };
 
-    // Wait for GPU
     {
         let logical_device = state
             .devices
@@ -745,9 +724,6 @@ pub(super) fn resize(state: &mut Dx12State, surface_handle: SurfaceHandle, width
         texture::destroy(state, h);
     }
 
-    // Release old render targets, depth buffer, and resize swapchain.
-    // Return the old descriptor slots to the free lists before clearing them so
-    // they can be reused immediately for the new render targets below.
     let depth_format = {
         let surface = state.surfaces.get_mut(&surface_handle).unwrap();
         for old_offset in surface.rtv_offsets.drain(..) {
@@ -767,7 +743,6 @@ pub(super) fn resize(state: &mut Dx12State, surface_handle: SurfaceHandle, width
             }
             flags
         };
-        // Resize swapchain
         unsafe {
             surface
                 .swapchain
@@ -780,7 +755,6 @@ pub(super) fn resize(state: &mut Dx12State, surface_handle: SurfaceHandle, width
         df
     };
 
-    // Get device info for creating RTVs
     let (rtv_heap, rtv_descriptor_size, device) = {
         let logical_device = state
             .devices
@@ -793,7 +767,6 @@ pub(super) fn resize(state: &mut Dx12State, surface_handle: SurfaceHandle, width
         )
     };
 
-    // Recreate render targets
     for i in 0..MAX_FRAMES_IN_FLIGHT {
         let surface = state.surfaces.get(&surface_handle).unwrap();
         let buffer: ID3D12Resource =
@@ -820,7 +793,6 @@ pub(super) fn resize(state: &mut Dx12State, surface_handle: SurfaceHandle, width
         surface.rtv_offsets.push(rtv_offset);
     }
 
-    // Recreate depth buffer if the surface had one
     if let Some(df) = depth_format {
         let logical_device = state
             .devices
@@ -971,8 +943,6 @@ pub(super) fn format(state: &Dx12State, surface_handle: SurfaceHandle) -> Textur
         .unwrap_or(TextureFormat::Bgra8Unorm)
 }
 
-// Helper functions
-
 fn wait_for_fence(fence: &ID3D12Fence, value: u64) -> Result<()> {
     let event = unsafe { CreateEventA(None, false, false, None) }.context("Failed to create event")?;
     unsafe { fence.SetEventOnCompletion(value, event) }.context("Failed to set event on completion")?;
@@ -996,8 +966,6 @@ fn present_args(mode: crate::types::PresentMode, allow_tearing: bool) -> (u32, D
             if allow_tearing {
                 (0, DXGI_PRESENT_ALLOW_TEARING)
             } else {
-                // Flip-model swapchains without DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING: Present(0,0)
-                // without ALLOW_TEARING has triggered DXGI_ERROR_DEVICE_REMOVED on some drivers.
                 (1, DXGI_PRESENT(0))
             }
         }

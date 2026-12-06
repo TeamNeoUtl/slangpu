@@ -197,8 +197,6 @@ macro_rules! impl_cpu_main {
 
             #[allow(unused_variables, unused_mut, clippy::too_many_arguments)]
             fn invoke(&self, args: &mut [CpuArgView<'_>]) {
-                // Calling `self` directly is ambiguous between the two `Fn` bounds;
-                // route through an inner fn that only sees the instantiated one.
                 #[allow(clippy::too_many_arguments)]
                 fn call_inner<$($P),*>(f: &impl Fn($($P),*), $($v: $P),*) {
                     f($($v),*)
@@ -347,8 +345,6 @@ impl_cpu_main!(
     (A15, a15)
 );
 
-// ---- Record-time validation ------------------------------------------------
-
 /// Check a virtual-main signature against the recorded bindings and params.
 ///
 /// Returns, per parcel parameter, nothing but an error when the shape does not match;
@@ -416,8 +412,6 @@ pub(crate) fn validate_signature(
     }
     Ok(())
 }
-
-// ---- Execution record ------------------------------------------------------
 
 /// 16-byte aligned block so staged bytes can be viewed as any `Pod` slice in place.
 #[derive(Clone, Copy, Default)]
@@ -792,16 +786,11 @@ mod tests {
         let ok = kinds(&|_a: &[f32], _b: &mut [u32], _x: u32| {});
         assert!(validate_signature("t", &ok, &[(NodeAccess::Read, 16), (NodeAccess::Write, 8)], 1).is_ok());
 
-        // Wrong parcel count.
         assert!(validate_signature("t", &ok, &[(NodeAccess::Read, 16)], 1).is_err());
-        // Wrong scalar count.
         assert!(validate_signature("t", &ok, &[(NodeAccess::Read, 16), (NodeAccess::Write, 8)], 0).is_err());
-        // Mutability vs access mismatch.
         assert!(validate_signature("t", &ok, &[(NodeAccess::Write, 16), (NodeAccess::Write, 8)], 1).is_err());
         assert!(validate_signature("t", &ok, &[(NodeAccess::Read, 16), (NodeAccess::Read, 8)], 1).is_err());
-        // Byte size not a multiple of the element size.
         assert!(validate_signature("t", &ok, &[(NodeAccess::Read, 6), (NodeAccess::Write, 8)], 1).is_err());
-        // Scalars before slices.
         let bad_order = vec![
             CpuArgKind::Scalar,
             CpuArgKind::Parcel {

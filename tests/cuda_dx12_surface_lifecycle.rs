@@ -30,7 +30,6 @@ mod cuda_dx12_present_lock;
 use cuda_dx12_present_lock::CudaDx12PresentLock;
 
 fn try_cuda_instance() -> Option<Instance> {
-    // SAFETY: test process; GOLDY_BACKEND is read during Instance::new.
     unsafe { std::env::set_var("GOLDY_BACKEND", "cuda") };
     Instance::new().ok().filter(|i| {
         i.enumerate_adapters()
@@ -50,7 +49,6 @@ impl TestWindow {
                 Default::default(),
                 w!("STATIC"),
                 w!("goldy cuda surface lifecycle"),
-                // Hidden: unit tests must not pop visible windows/dialogs.
                 WS_OVERLAPPEDWINDOW,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -226,7 +224,6 @@ fn cuda_surface_minimize_restore() {
     let (w0, h0) = surface.size();
     surface.resize(0, 0).expect("minimize no-op");
     assert_eq!(surface.size(), (w0, h0));
-    // Skip frames while minimized (app pattern).
     surface.resize(192, 144).expect("restore");
     assert_eq!(surface.size(), (192, 144));
     present_one_fill(&surface, &pipeline, &ctx);
@@ -274,10 +271,8 @@ fn cuda_surface_destroy_with_inflight_submit() {
         .dispatch(w.div_ceil(8), h.div_ceil(8), 1);
     let mut submission = scheme.submit().expect("submit");
     let _claim = present_tx.claim(&mut submission).expect("claim");
-    // Drop surface (and claim) without consuming present — teardown must idle safely.
     drop(surface);
     drop(window);
-    // Context/device drop after idle must also succeed.
     drop(submission);
     drop(ctx);
     drop(device);
@@ -317,7 +312,6 @@ fn cuda_surface_same_size_resize_is_cheap() {
     let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
     present_one_fill(&surface, &pipeline, &ctx);
 
-    // Deferred resize: recording a new extent is near-free; apply happens on present.
     let record = Instant::now();
     surface.resize(256, 256).expect("record structural");
     let record_dt = record.elapsed();
@@ -397,7 +391,6 @@ fn cuda_surface_resize_latency_microbench() {
         eprintln!("cuda resize {w}x{h}: record {record_dt:?} apply+present {apply_dt:?}");
     }
 
-    // Window-size storm: many resize() calls, one present applies the last extent.
     present_one_fill(&surface, &pipeline, &ctx);
     let storm = Instant::now();
     for i in 0..30u32 {
@@ -625,7 +618,6 @@ fn cuda_teardown_surface_then_context_after_raster_present() {
             .expect("present");
     }
 
-    // Correct order (surface while ctx alive).
     drop(surface);
     drop(window);
     drop(vertex_buffer);
@@ -711,7 +703,6 @@ fn cuda_teardown_context_before_surface_after_raster_present() {
             .expect("present");
     }
 
-    // Intentional reverse order (ctx before surface) — backend must tolerate it.
     drop(ctx);
     drop(device);
     drop(surface);

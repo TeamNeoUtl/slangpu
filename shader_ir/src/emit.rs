@@ -237,7 +237,6 @@ pub fn assemble_virtual_entry(sig: &VirtualEntrySignature, body: &LoweredBody) -
         .iter()
         .map(|p| format!("{} {}", p.slang_param_type(), p.name))
         .collect();
-    // Hidden builtins appended in stable order.
     if sig.builtins.global_id {
         sig_parts.push("ThreadId _goldy_gid".to_string());
     }
@@ -360,8 +359,6 @@ fn emit_stmt(out: &mut String, stmt: &Stmt, level: usize, builtins: &BuiltinMask
             ty,
             init,
         } => {
-            // Slang requires typed locals; default to uint when the frontend
-            // could not infer a more precise type.
             let ty_s = ty.as_deref().unwrap_or("uint");
             out.push_str(&format!(
                 "{pad}{ty_s} {name} = {};\n",
@@ -476,11 +473,6 @@ fn emit_subgroup_tree(out: &mut String, level: usize, op: WorkgroupReduceOp, ext
     out.push_str(&format!(
         "{pad}for (uint _goldy_s = 1u; _goldy_s < {extent}; _goldy_s <<= 1u) {{\n"
     ));
-    // Slang lowers `WaveReadLaneAt` on CUDA by synthesizing an active mask, which puts a
-    // warp vote on every branch of the calling function. Every lane of every subgroup
-    // runs this loop, so the full mask is exact, and `__shfl_sync` waits for all of them.
-    // Metal and WGSL have no masked shuffle intrinsic, and lower `WaveReadLaneAt` directly
-    // to `simd_shuffle` / `subgroupShuffle`.
     out.push_str("#if defined(__METAL__) || defined(__WGSL__)\n");
     out.push_str(&format!(
         "{inner}float _goldy_other = WaveReadLaneAt(_goldy_red, int(_goldy_lane ^ _goldy_s));\n"
@@ -737,7 +729,6 @@ fn emit_workgroup_softmax(
 fn emit_expr(expr: &Expr, builtins: &BuiltinMask, tensor_slots: &TensorSlots) -> String {
     match expr {
         Expr::LitU32(v) => format!("{v}u"),
-        // `2147483648` is no int literal, so its negation is not one either.
         Expr::LitI32(i32::MIN) => format!("({} - 1)", i32::MIN + 1),
         Expr::LitI32(v) => format!("{v}"),
         Expr::LitF32(v) => {
@@ -819,8 +810,6 @@ fn emit_call(func: BuiltinFn, args: &[Expr], builtins: &BuiltinMask, tensor_slot
             "_goldy_wid".to_string()
         }
         BuiltinFn::WorkgroupSize => {
-            // Compile-time constant — callers should prefer the KernelDef field;
-            // as an expression we emit a uint3 literal only if args carry the size.
             if let [Expr::LitU32(x), Expr::LitU32(y), Expr::LitU32(z)] = args {
                 format!("uint3({x}u, {y}u, {z}u)")
             } else {

@@ -151,22 +151,15 @@ impl MetalDeviceFacts {
 
     /// `None` when the device meets the floor. The string is a clean error, not a panic.
     pub fn floor_rejection(self) -> Option<&'static str> {
-        // `os_major == 0` means the host version could not be read. Do not
-        // reject Apple silicon CI on that alone.
         if self.os_major > 0 && self.os_major < 13 {
             return Some("Goldy Metal requires macOS 13 or newer (C-layout argument buffers)");
         }
-        // GitHub's Apple paravirtual GPU is Apple-family and Tier 2 but does not
-        // report `MTLGPUFamilyMetal3`. Non-Apple GPUs still need Metal 3, which
-        // is what excludes Polaris.
         if !self.apple_family && !self.metal3 {
             return Some("Goldy Metal requires a Metal 3 GPU (Polaris and older are outside the floor)");
         }
         if !self.argument_buffers_tier2 {
             return Some("Goldy Metal requires Argument Buffers Tier 2");
         }
-        // GitHub's Apple paravirtual GPU runs storage images but can under-report
-        // the read-write tier. Non-Apple GPUs still have to advertise tier 2.
         if !self.apple_family && !self.read_write_texture_tier2 {
             return Some("Goldy Metal requires read-write texture tier 2");
         }
@@ -257,7 +250,6 @@ mod tests {
 
     #[test]
     fn apple_silicon_keeps_shared_heaps() {
-        // M-series: unified memory, Apple family, and Mac2 (compatibility).
         let plan = features(true, true, true).plan_with(false);
         assert_eq!(plan.heap, HeapStorage::Shared);
         assert_eq!(plan.host_visible_buffer, HostVisibleBufferPlacement::SharedHeap);
@@ -268,8 +260,6 @@ mod tests {
 
     #[test]
     fn intel_mac2_uses_private_heaps_and_standalone_shared_buffers() {
-        // Intel MacBook / AMD discrete: Mac2, no Apple family, no unified memory.
-        // This is the `Shared storage mode disallowed` case.
         let feats = features(false, false, true);
         assert!(!feats.allows_shared_heaps());
         assert_eq!(feats.family_summary(), "mac2-discrete");
@@ -282,9 +272,6 @@ mod tests {
 
     #[test]
     fn intel_igpu_reports_unified_memory_and_still_uses_private_heaps() {
-        // Iris / UHD: Mac2, hasUnifiedMemory, not an Apple-family GPU.
-        // This is the single-GPU Intel MacBook that still aborted under a
-        // hasUnifiedMemory predicate.
         let feats = features(true, false, true);
         assert!(!feats.allows_shared_heaps());
         assert_eq!(feats.family_summary(), "mac2-unified");
@@ -297,7 +284,6 @@ mod tests {
 
     #[test]
     fn apple_family_allows_shared_heaps_without_the_unified_bit() {
-        // The heap gate is supportsFamily(Apple1), not hasUnifiedMemory.
         let feats = features(false, true, true);
         assert!(feats.allows_shared_heaps());
         assert_eq!(feats.family_summary(), "apple-non-unified");

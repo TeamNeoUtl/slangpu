@@ -60,9 +60,6 @@ fn patch_compute_msl_entry_point_params(msl: &str) -> String {
     if !msl.contains("EntryPointParams_0") || msl.contains("EntryPointParams_0 constant*") {
         return msl.to_string();
     }
-    // Locate the ill-formed kernel parameter `EntryPointParams_0 VARNAME)`.
-    // The struct definition ends with `\n{` (no space) and the KernelContext member
-    // ends with `;`, so only the kernel-signature occurrence ends with `)`.
     const EP_NEEDLE: &str = "EntryPointParams_0 ";
     let mut search_from = 0usize;
     let var_name = loop {
@@ -82,17 +79,14 @@ fn patch_compute_msl_entry_point_params(msl: &str) -> String {
         search_from = abs + EP_NEEDLE.len() + 1;
     };
 
-    // Step 1: fix the kernel-signature parameter.
     let old_param = format!("{}{}{}", EP_NEEDLE, var_name, ")");
     let new_param = format!("{}constant* {} [[buffer(1)]])", EP_NEEDLE, var_name);
     let mut s = msl.replacen(&old_param, &new_param, 1);
 
-    // Step 2: change member-access syntax from `.FIELD` to `->FIELD`.
     let dot = format!("{}.", var_name);
     let arrow = format!("{}->", var_name);
     s = s.replace(&dot, &arrow);
 
-    // Step 3: the struct-copy assignment must dereference the now-pointer parameter.
     let assign = format!("= {};", var_name);
     let deref = format!("= *{};", var_name);
     s = s.replace(&assign, &deref);
@@ -122,20 +116,15 @@ fn patch_msl_threadgroup_copies(msl: &str) -> String {
     if !msl.contains("= *kernelContext") {
         return msl.to_string();
     }
-    // Track variable names that have been turned into threadgroup references so
-    // that Pattern-2 copies of them can be caught in the same single pass.
     let mut tg_ref_vars: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     let mut result = String::with_capacity(msl.len() + 128);
     for line in msl.lines() {
         let trimmed = line.trim_start();
 
-        // Pattern 1a — explicit `thread array<` from KernelContext.
         let is_p1_explicit = trimmed.starts_with("thread array<") && line.contains("= *kernelContext");
-        // Pattern 1b — implicit thread (`array<` with no qualifier) from KernelContext.
         let is_p1_implicit =
             !trimmed.starts_with("thread") && trimmed.starts_with("array<") && line.contains("= *kernelContext");
-        // Pattern 2 — explicit `thread array<` copying a known threadgroup-ref variable.
         let is_p2 = trimmed.starts_with("thread array<")
             && !line.contains("= *kernelContext")
             && line.find(" = ").is_some_and(|eq| {
@@ -144,26 +133,20 @@ fn patch_msl_threadgroup_copies(msl: &str) -> String {
             });
 
         let patched = if is_p1_explicit || is_p1_implicit || is_p2 {
-            // Normalise: ensure the line starts with `thread array<` for uniform handling.
             let s = if is_p1_implicit {
                 let arr_pos = line.find("array<").unwrap();
                 format!("{}thread {}", &line[..arr_pos], &line[arr_pos..])
             } else {
                 line.to_string()
             };
-            // Change address space: `thread` → `threadgroup`.
             let s = s.replacen("thread array<", "threadgroup array<", 1);
-            // Insert `&` after the closing `>` of the array type to make it a reference.
-            // `rfind("> ")` unambiguously finds the type-closer because `->` in the RHS
-            // never has a space after `>`.
             if let (Some(gt), Some(eq)) = (s.rfind("> "), s.find(" = ")) {
                 if gt < eq {
                     let mut out = String::with_capacity(s.len() + 1);
                     out.push_str(&s[..gt + 1]);
                     out.push('&');
                     out.push_str(&s[gt + 1..]);
-                    // Record the variable so downstream Pattern-2 copies are also fixed.
-                    let after_gt = &s[gt + 2..]; // skip `> `
+                    let after_gt = &s[gt + 2..];
                     if let Some(end) = after_gt.find(|c: char| !c.is_alphanumeric() && c != '_') {
                         let var = &after_gt[..end];
                         if !var.is_empty() {
@@ -217,13 +200,10 @@ pub(super) fn patch_vertex_stage_in_pointer(msl: &str) -> String {
         return msl.to_string();
     };
 
-    // Determine the line that contains this [[stage_in]] occurrence.
     let line_start = msl[..si_pos].rfind('\n').map_or(0, |p| p + 1);
     let line_end = msl[si_pos..].find('\n').map_or(msl.len(), |p| si_pos + p);
     let line = &msl[line_start..line_end];
 
-    // Only strip when the [[stage_in]] is on a thread-pointer parameter.
-    // A legitimate entry-point [[stage_in]] is always on a value type (no `*` on that line).
     if !line.contains("thread*") {
         return msl.to_string();
     }
@@ -294,18 +274,13 @@ pub(super) fn patch_mesh_msl_user_semantics(msl: &str) -> String {
 /// Only applied when `EntryPointParams_0` appears in the source but is not yet a
 /// `[[buffer(1)]]` parameter (i.e., the Slang bug is present).
 pub(super) fn patch_vertex_msl_entry_point_params(msl: &str) -> String {
-    // Nothing to do if there are no entry-point params.
     if !msl.contains("EntryPointParams_0") {
         return msl.to_string();
     }
-    // Already correctly bound (Slang fixed the bug, or it's a compute shader).
     if msl.contains("EntryPointParams_0 constant*") && msl.contains("[[buffer(1)]]") {
         return msl.to_string();
     }
 
-    // Step 1 — inject the missing parameter into the entry-point signature.
-    // The vertex entry point ends with `[[buffer(0)]])` (the closing paren is immediately
-    // after the last attribute). We replace the first occurrence only.
     const SIG_NEEDLE: &str = "[[buffer(0)]])";
     const SIG_REPLACEMENT: &str = "[[buffer(0)]], EntryPointParams_0 constant* _goldy_ep [[buffer(1)]])";
     let patched = if let Some(pos) = msl.find(SIG_NEEDLE) {
@@ -315,20 +290,14 @@ pub(super) fn patch_vertex_msl_entry_point_params(msl: &str) -> String {
         s.push_str(&msl[pos + SIG_NEEDLE.len()..]);
         s
     } else {
-        // Pattern not found — leave unchanged (defensive).
         return msl.to_string();
     };
 
-    // Step 2 — inject the assignment inside the entry-point body.
-    // Find the ASSIGNMENT `->gGoldy_0 = ` (as opposed to member accesses `->gGoldy_0->`).
-    // Extract the kernel-context variable name from the LHS: `(&KCTX)->gGoldy_0 = `.
     const ASSIGN_NEEDLE: &str = ")->gGoldy_0 = ";
     if let Some(arrow_pos) = patched.find(ASSIGN_NEEDLE) {
-        // Walk backwards from arrow_pos to find the opening `(&`.
         let prefix = &patched[..arrow_pos];
         if let Some(amp_pos) = prefix.rfind("(&") {
-            let kctx_name = &prefix[amp_pos + 2..]; // from after `(&` to arrow_pos
-                                                    // Find the end of the assignment statement (the semicolon).
+            let kctx_name = &prefix[amp_pos + 2..];
             let after_arrow = &patched[arrow_pos + ASSIGN_NEEDLE.len()..];
             if let Some(semi_rel) = after_arrow.find(';') {
                 let semi_abs = arrow_pos + ASSIGN_NEEDLE.len() + semi_rel;
@@ -397,7 +366,6 @@ fn compile_stage_with_reflection(
             .iter()
             .any(|(name, _)| *name == crate::shader::PRECISE_MATH_DEFINE);
 
-    // Apply stage-specific MSL patches for known Slang codegen bugs.
     let msl_source = if desc.stage == SlangStage::Vertex {
         let patched = patch_vertex_msl_entry_point_params(&raw_msl);
         if patched != raw_msl {
@@ -415,7 +383,6 @@ fn compile_stage_with_reflection(
         }
         patched2
     } else if desc.stage == SlangStage::Compute {
-        // Fix cross-module [ForceInline] + groupshared bugs (slang #10641; see patch_compute_msl).
         let patched = patch_compute_msl(&raw_msl);
         if patched != raw_msl {
             tracing::debug!(
@@ -452,9 +419,6 @@ fn compile_stage_with_reflection(
 
     let options = mtl::CompileOptions::new();
     if precise_math {
-        // New Metal splits arithmetic transformations from math-function choice.
-        // Generated structured kernels need stable operation boundaries, but retain
-        // the fast transcendental implementations used by their relaxed variants.
         const MTL_MATH_MODE_SAFE: isize = 0;
         const MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST: isize = 0;
         let raw = options.as_ptr();
@@ -465,7 +429,6 @@ fn compile_stage_with_reflection(
                 let (): () = msg_send![raw, setMathMode: MTL_MATH_MODE_SAFE];
                 let (): () = msg_send![raw, setMathFloatingPointFunctions: MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST];
             } else {
-                // Older SDKs expose only the coupled switch.
                 options.set_fast_math_enabled(false);
             }
         }
@@ -700,15 +663,6 @@ pub(super) fn destroy(
     shaders.remove(&shader_handle);
 }
 
-// ============================================================================
-// Unit tests for MSL patching functions
-// ============================================================================
-//
-// All patch functions are pure `&str -> String` transforms, so tests need no
-// GPU device — just synthetic MSL strings derived from real Slang output.
-// Snippets omit struct bodies and unrelated boilerplate; the patchers only
-// inspect specific substrings and line-level patterns.
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -716,16 +670,12 @@ mod tests {
         patch_msl_threadgroup_copies, patch_vertex_msl_entry_point_params, patch_vertex_stage_in_pointer,
     };
 
-    // ── patch_vertex_stage_in_pointer ────────────────────────────────────────
-
     /// Bindless vertex shader: Slang emits [[stage_in]] on a `thread*` pointer
     /// in the internal dispatch function (vs_main_0).  That occurrence must be
     /// stripped; the legitimate [[stage_in]] on the real [[vertex]] entry point
     /// must be preserved.
     #[test]
     fn stage_in_stripped_from_internal_thread_pointer_fn() {
-        // Mirrors the real Slang output for a [goldy_vertex] shader.
-        // The first [[stage_in]] appears on the vs_main_0 line which also has thread*.
         let msl = concat!(
             "StaticVarying_0 vs_main_0(",
             "const StaticVertexIn_0 thread* _pt0_0 [[stage_in]], ",
@@ -740,7 +690,6 @@ mod tests {
 
         let out = patch_vertex_stage_in_pointer(msl);
 
-        // Internal fn: [[stage_in]] removed, pointer type kept intact.
         assert!(
             out.contains("thread* _pt0_0,"),
             "thread pointer parameter should remain without [[stage_in]]"
@@ -750,7 +699,6 @@ mod tests {
             "[[stage_in]] must be stripped from the thread* pointer parameter"
         );
 
-        // Real entry point: [[stage_in]] preserved.
         assert!(
             out.contains("_S19 [[stage_in]]"),
             "[[stage_in]] on the real vertex entry point must not be touched"
@@ -766,8 +714,6 @@ mod tests {
     /// the patch used a file-global `thread*` search instead of a line-scoped one.
     #[test]
     fn stage_in_preserved_when_thread_star_only_in_helper_fn() {
-        // The helper carries `thread*` but no [[stage_in]] on its signature line.
-        // The entry point has [[stage_in]] on a value type — must not be touched.
         let msl = concat!(
             "VertexOutput_0 _goldy_user_vs_main_0(const VertexInput_0 thread* input_0)\n",
             "{\n    return *input_0;\n}\n",
@@ -810,8 +756,6 @@ mod tests {
         assert_eq!(patch_mesh_msl_user_semantics(&out), out);
     }
 
-    // ── patch_vertex_msl_entry_point_params ──────────────────────────────────
-
     /// Slang bug present: vertex shader has EntryPointParams_0 inside
     /// KernelContext_0 but the entry point exposes only [[buffer(0)]].
     /// The patch must inject [[buffer(1)]] into the signature and wire the
@@ -844,7 +788,6 @@ mod tests {
             out.contains("(&kernelContext_5)->entryPointParams_0 = _goldy_ep;"),
             "entryPointParams_0 field must be wired to _goldy_ep in the entry-point body"
         );
-        // Original [[buffer(0)]] binding must still be present.
         assert!(
             out.contains("[[buffer(0)]]"),
             "[[buffer(0)]] binding must remain after the patch"
@@ -899,8 +842,6 @@ mod tests {
         );
     }
 
-    // ── patch_compute_msl_entry_point_params ─────────────────────────────────
-
     /// Slang Bug A: EntryPointParams_0 emitted as a bare value parameter
     /// (no `constant*`, no `[[buffer(1)]]`).  The patch must:
     ///   1. Fix the signature to `constant* VAR [[buffer(1)]])`.
@@ -908,10 +849,6 @@ mod tests {
     ///   3. Rewrite the struct-copy assignment `= VAR;` to `= *VAR;`.
     #[test]
     fn compute_ep_params_patched_when_missing_constant_ptr() {
-        // The KernelContext struct is intentionally omitted: it would contain
-        // `EntryPointParams_0 constant*` which would trip the no-op guard.
-        // Only the kernel signature (where the bug manifests) and usage sites
-        // are needed to exercise the patch.
         let msl = concat!(
             "struct EntryPointParams_0 { uint _bw0_0; };\n",
             "[[kernel]] void cs_main(\n",
@@ -926,17 +863,14 @@ mod tests {
 
         let out = patch_compute_msl_entry_point_params(msl);
 
-        // Signature: bare value param replaced with constant pointer + [[buffer(1)]].
         assert!(
             out.contains("EntryPointParams_0 constant* epVar0 [[buffer(1)]])"),
             "entry-point parameter must be fixed to `constant* epVar0 [[buffer(1)]]`"
         );
-        // Member access: `.field` → `->field`.
         assert!(
             out.contains("epVar0->_bw0_0"),
             "member access must be rewritten from . to ->"
         );
-        // Struct-copy assignment: `= epVar0;` → `= *epVar0;`.
         assert!(
             out.contains("= *epVar0;"),
             "struct-copy assignment must be rewritten to dereference the pointer"
@@ -969,8 +903,6 @@ mod tests {
         let out = patch_compute_msl_entry_point_params(msl);
         assert_eq!(out, msl, "MSL without EntryPointParams_0 must pass through unchanged");
     }
-
-    // ── patch_msl_threadgroup_copies ─────────────────────────────────────────
 
     /// Pattern 1a: explicit `thread array<...>` copy from a KernelContext field.
     /// Must become a `threadgroup array<...>&` reference.
@@ -1024,9 +956,7 @@ mod tests {
         let msl = concat!(
             "[[kernel]] void cs_main()\n",
             "{\n",
-            // Pattern 1: scratch becomes a threadgroup ref.
             "    thread array<uint, int(64)> scratch = *kernelContext_0->shared_data;\n",
-            // Pattern 2: local is a thread copy of scratch (already a tg ref).
             "    thread array<uint, int(64)> local = scratch;\n",
             "    local[0] = 1;\n",
             "}\n",
@@ -1034,7 +964,6 @@ mod tests {
 
         let out = patch_msl_threadgroup_copies(msl);
 
-        // Both scratch and local must be threadgroup references.
         assert!(
             out.contains("threadgroup array<uint, int(64)>& scratch"),
             "pattern-1 variable must become a threadgroup reference"
@@ -1064,16 +993,11 @@ mod tests {
         assert_eq!(out, msl, "MSL without kernelContext copies must pass through unchanged");
     }
 
-    // ── patch_compute_msl (orchestrator) ─────────────────────────────────────
-
     /// Both Bug A (missing EntryPointParams constant*) and Bug B (thread array
     /// copy from kernelContext) are present.  A single call to the orchestrator
     /// must fix both.
     #[test]
     fn patch_compute_msl_fixes_both_bugs() {
-        // KernelContext struct definition omitted for the same reason as
-        // `compute_ep_params_patched_when_missing_constant_ptr`: it would
-        // contain `EntryPointParams_0 constant*` and trigger the no-op guard.
         let msl = concat!(
             "struct EntryPointParams_0 { uint _bw0_0; };\n",
             "[[kernel]] void cs_main(\n",
@@ -1087,7 +1011,6 @@ mod tests {
 
         let out = patch_compute_msl(msl);
 
-        // Bug A fixed.
         assert!(
             out.contains("EntryPointParams_0 constant* epVar0 [[buffer(1)]])"),
             "Bug A: entry-point parameter must be fixed to constant*"
@@ -1097,7 +1020,6 @@ mod tests {
             "Bug A: member access must be rewritten to ->"
         );
 
-        // Bug B fixed.
         assert!(
             out.contains("threadgroup array<uint, int(32)>& scratch"),
             "Bug B: thread array copy must become a threadgroup reference"

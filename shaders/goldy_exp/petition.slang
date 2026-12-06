@@ -1,30 +1,3 @@
-// Yielding scripts: petitions, continuations, and resolved promises.
-// Included from goldy_exp when GOLDY_YIELD is defined.
-//
-// A `[goldy_compute]` entry point may suspend a lane at a *yield point*:
-//
-//   [goldy_petition(Result = BufRO<BvhNode>)]
-//   struct FetchBrick { uint brick_id; };
-//
-//   struct TraverseState { uint ray; uint node; };
-//
-//   [goldy_compute] [numthreads(64, 1, 1)]
-//   void cs_main(Scattered<Ray> rays, BufRO<BvhNode> nodes, ThreadId tid) {
-//       ...
-//       $yield(cs_resume, FetchBrick { id }, TraverseState { tid.x, node });
-//       return;
-//   }
-//
-//   [goldy_resume] [numthreads(64, 1, 1)]
-//   void cs_resume(Scattered<Ray> rays, Resolved<BvhNode> brick, TraverseState st, ThreadId tid) {
-//       if (brick.is_null()) { ... } else { ... brick[0] ... }
-//   }
-//
-// The Goldy compiler lowers `$yield` into an append onto a dispatch-private
-// mailbox, and each `[goldy_resume]` function into its own compute entry point
-// that reads one record per lane. `goldy_exp` includes this file when the
-// compile defines `GOLDY_YIELD` (set automatically for yielding scripts and
-// for shaders that call `goldy_resolve` / `goldy_reject`).
 
 implementing goldy_exp;
 

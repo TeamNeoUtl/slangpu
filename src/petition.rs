@@ -362,7 +362,6 @@ impl YieldDriver {
         } = record;
         let refl = pipelines.reflection();
 
-        // User bindings must match the prologue's program parameters.
         let prologue_resources: Vec<&crate::slang::yielding::ProgramParam> =
             refl.prologue_params.iter().filter(|p| !p.is_scalar).collect();
         let prologue_scalars = refl.prologue_params.len() - prologue_resources.len();
@@ -392,7 +391,6 @@ impl YieldDriver {
             }
         }
 
-        // Every continuation needs exactly one yield point, and vice versa.
         let mut bound: Vec<Option<YieldPoint>> = (0..refl.continuations.len()).map(|_| None).collect();
         for (name, yp) in points {
             let Some(idx) = refl.continuation_index(&name) else {
@@ -445,9 +443,6 @@ impl YieldDriver {
                 ));
             }
             let petition = refl.petition(&c.petition).expect("reflection validated petitions");
-            // Slang-side size of one `E`: a 4-byte scalar or a v0-shaped struct declared in
-            // the script; anything else is only usable with a CPU handler whose `Petition::Result`
-            // fixes the size.
             let slang_result_bytes = scalar_result_bytes(&c.result_elem).or_else(|| {
                 refl.scalar_struct_bytes(&pipelines.script.original, &c.result_elem)
                     .map(|b| b as usize)
@@ -526,9 +521,6 @@ impl YieldDriver {
                 .map(|t| refl.continuation_index(t).expect("validated"))
                 .collect();
 
-            // Slot budget of the continuation dispatch (see `continuation_entry`):
-            // program resources + st + res + arena, then pay_t+st_t per re-yield
-            // target and the shared cnt buffer when the body yields again.
             let extra_slots = if yields_to.is_empty() { 0 } else { 1 };
             let resources = program_resources.len() + 3 + 2 * yields_to.len() + extra_slots;
             if resources > MAX_DISPATCH_RESOURCES {
@@ -570,7 +562,6 @@ impl YieldDriver {
             });
         }
 
-        // Prologue slot budget.
         let prologue_yields_to: Vec<usize> = refl
             .prologue_yields_to
             .iter()
@@ -590,8 +581,6 @@ impl YieldDriver {
             ));
         }
 
-        // Chunking for Stall: the whole live-lane population never exceeds the smallest
-        // Stall capacity when each chunk launches at most that many lanes.
         let chunk_groups = match stall_cap {
             Some(cap) if cap / nx < dispatch.0 => {
                 if !refl.prologue_has_thread_id {
@@ -670,8 +659,6 @@ impl YieldDriver {
                     }
                     let pt = &self.points[i];
                     if n > pt.cap {
-                        // `Stall` never gets here (chunking bounds the live population);
-                        // `Drop` lanes past the capacity wrote nothing.
                         debug_assert_eq!(pt.backpressure, Backpressure::Drop);
                         stats.dropped += u64::from(n - pt.cap);
                         pending.push((i, pt.cap));

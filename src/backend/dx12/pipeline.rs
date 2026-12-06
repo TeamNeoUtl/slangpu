@@ -16,7 +16,6 @@ pub(super) fn create(
     let vertex_layout = desc.raster.vertex_layout;
     let topology = desc.raster.topology;
     let target_format = desc.raster.target_format;
-    // Compile shaders on-demand
     let vs_bytecode = shader::ensure_stage_compiled(state, vertex_shader, crate::slang::SlangStage::Vertex)?;
     let fs_bytecode = shader::ensure_stage_compiled(state, fragment_shader, crate::slang::SlangStage::Fragment)?;
 
@@ -26,7 +25,6 @@ pub(super) fn create(
 
     let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Use the shared bindless root signature from the device
     let root_signature = logical_device
         .bindless_root_signature
         .as_ref()
@@ -35,12 +33,6 @@ pub(super) fn create(
 
     tracing::debug!("Using shared bindless root signature for graphics pipeline");
 
-    // Build input layout
-    // We use semantic conventions based on location and format:
-    // - location 0 → POSITION (expected for all shaders)
-    // - location 1 with 3-4 components → COLOR (for colored vertex shaders)
-    // - location 1 with 1-2 components → TEXCOORD0 (for textured shaders)
-    // - location 2+ → TEXCOORDn
     let mut texcoord_index = 0u32;
     let input_elements: Vec<D3D12_INPUT_ELEMENT_DESC> = vertex_layout
         .attributes
@@ -49,9 +41,6 @@ pub(super) fn create(
             let (semantic_name, semantic_index) = if attr.location == 0 {
                 (c"POSITION".as_ptr() as *const u8, 0)
             } else {
-                // Determine semantic based on format
-                // 3-4 component formats at location 1 are likely COLOR
-                // 1-2 component formats are likely TEXCOORD
                 let is_color = match attr.format {
                     crate::types::VertexFormat::Float32x3
                     | crate::types::VertexFormat::Float32x4
@@ -312,7 +301,6 @@ pub(super) fn create_with_depth(
         })
         .collect();
 
-    // Build depth/stencil state and DSV format from the descriptor.
     let (depth_stencil_desc, dsv_format) = if let Some(ds) = depth_stencil {
         let desc = D3D12_DEPTH_STENCIL_DESC {
             DepthEnable: true.into(),

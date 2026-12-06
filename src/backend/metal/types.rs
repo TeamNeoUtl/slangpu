@@ -21,16 +21,15 @@ use super::super::{
 use crate::backend::BufferKind;
 use crate::timeline::TimelineValue;
 use crate::types::{DepthFormat, TextureFormat};
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-// Use explicit crate path to avoid collision with our module name
 use ::metal as mtl;
 use mtl::{
     ArgumentEncoder, Buffer as MTLBuffer, CommandQueue, ComputePipelineState as MTLComputePipelineState,
     DepthStencilState as MTLDepthStencilState, Device as MTLDevice, Heap, Library, MTLPrimitiveType,
     MTLResourceOptions, RenderPipelineState, SamplerState, SharedEvent, Texture as MTLTexture,
 };
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Maximum resources per access-pattern category (must match
 /// `GOLDY_MAX_RESOURCES` in `bindless_resources.slang`).
@@ -53,11 +52,7 @@ pub const RESOURCE_SLOT_BUFFER: u64 = 1;
 /// Vertex data must use higher indices to avoid collisions.
 pub const VERTEX_BUFFER_START_SLOT: u64 = 2;
 
-// PushLayout and its constants live in the shared module so all three backends
-// use one definition. Re-export them here so internal code keeps using the
-// same unqualified names as before.
 pub use super::super::shared::PushLayout;
-// TOTAL_PUSH_BYTES is available at crate::backend::shared::TOTAL_PUSH_BYTES if needed.
 
 /// Minimum primary heap size (64 MB).
 const MIN_HEAP_SIZE: u64 = 64 * 1024 * 1024;
@@ -81,7 +76,7 @@ const MAX_OVERFLOW_HEAPS: usize = 16;
 /// the symptom (hours-long hangs, crash spirals logging tens of thousands
 /// of 12 GB allocation attempts) into a single clean error the caller can
 /// handle. Raise this if a legitimate workload needs it.
-pub(super) const MAX_HEAP_SIZE: u64 = 1024 * 1024 * 1024; // 1 GB
+pub(super) const MAX_HEAP_SIZE: u64 = 1024 * 1024 * 1024;
 
 /// Multi-heap allocator for Metal buffer allocations.
 ///
@@ -119,9 +114,6 @@ impl HeapAllocator {
     /// (see rationale there — we'd rather fail this one allocation than let
     /// a corrupt size request wedge the whole process).
     pub fn allocate(&mut self, size: u64, options: MTLResourceOptions) -> Option<MTLBuffer> {
-        // A Private heap cannot satisfy a Shared allocation (and the debug
-        // validator can fault the mismatch). Callers place host-visible
-        // buffers with `device.newBuffer` on discrete GPUs.
         if resource_storage_mode(options) != self.primary.storage_mode() {
             return None;
         }
@@ -140,7 +132,6 @@ impl HeapAllocator {
             return Some(buf);
         }
 
-        // Primary is full — log the spill point so heap growth is visible.
         if tracing::enabled!(target: "goldy::diag::alloc", tracing::Level::INFO) {
             tracing::info!(
                 target: "goldy::diag::alloc",
@@ -152,8 +143,6 @@ impl HeapAllocator {
             );
         }
 
-        // Try all overflow heaps (newest first). The cap at MAX_OVERFLOW_HEAPS
-        // keeps the search bounded. Older heaps may have space from freed buffers.
         for (idx, heap) in self.overflow.iter().rev().enumerate() {
             if let Some(buf) = heap.new_buffer(size, options) {
                 if tracing::enabled!(target: "goldy::diag::alloc", tracing::Level::INFO) {
@@ -171,15 +160,10 @@ impl HeapAllocator {
             }
         }
 
-        // Cap overflow heaps to prevent runaway growth when frames queue faster
-        // than the GPU retires them (vsync off). The caller should handle None
-        // by waiting for GPU progress or reducing pipelining depth.
         if self.overflow.len() >= MAX_OVERFLOW_HEAPS {
             return None;
         }
 
-        // Clamp the overflow heap size too: `size * 2` on a ~1 GB request is
-        // already at the cap, and we do not want to chase the size in a loop.
         let overflow_size = (size * 2).clamp(MIN_OVERFLOW_HEAP_SIZE, MAX_HEAP_SIZE);
         let new_heap = self.create_heap(overflow_size);
         tracing::info!(
@@ -817,7 +801,6 @@ pub(crate) struct LogicalDevice {
     /// heaps; Intel and discrete Macs use Private heaps.
     pub memory: crate::backend::metal_storage::MetalStoragePlan,
 
-    // Bindless infrastructure (always present — Tier 2 required)
     /// Multi-heap allocator for buffer allocations (grows on demand)
     pub heap_allocator: Mutex<HeapAllocator>,
     /// Multi-heap allocator for texture allocations (grows on demand)
@@ -1724,12 +1707,6 @@ pub(crate) struct SurfaceState {
     pub last_acquired_image_index: Option<u32>,
 }
 
-// SAFETY: `SurfaceState` contains raw pointers to a `CALayer` and `CAMetalDrawable`.
-// These Metal objects are reference-counted by Objective-C and are themselves thread-safe
-// for retain/release. All mutation (acquire, present, destroy) is serialised through the
-// `MetalBackend` mutex (`backend.lock()` in every GpuBackend method), so no two threads
-// can access these pointers concurrently. Callers must uphold this invariant — do not
-// share `SurfaceState` directly across threads without the backend lock.
 unsafe impl Send for SurfaceState {}
 unsafe impl Sync for SurfaceState {}
 
@@ -1834,14 +1811,9 @@ mod tests {
         let mut reg = ResourceRegistry::new();
         let mut all_indices = Vec::new();
 
-        // Churn 4x the per-category capacity; without slot reuse this would
-        // return 0, 1, 2, ..., 4*64 - 1 and blow through into the uniform
-        // region of the argument buffer.
         for handle in 0..(MAX_RESOURCES_PER_CATEGORY as u64 * 4) {
             let idx = reg.register_storage_buffer(handle);
             all_indices.push(idx);
-            // defer=false: simulate the "GPU idle when destroy fires" case,
-            // e.g. end-of-frame deferred_free_buffers after flush.
             reg.unregister_buffer(handle, None, false);
         }
 
@@ -1937,16 +1909,13 @@ mod tests {
         let i0 = reg.register_storage_buffer(h0);
         assert_eq!(i0, 0);
 
-        // GPU is "busy" → park on pending.
         reg.unregister_buffer(h0, Some(1), false);
         assert_eq!(reg.pending_buffer_slot_count(), 1, "expected slot to land in pending");
 
-        // Until drain, register must NOT re-hand out slot 0.
         let h1: BufferHandle = 2;
         let i1 = reg.register_storage_buffer(h1);
         assert_eq!(i1, 1, "register_storage_buffer must not recycle a still-pending slot");
 
-        // After drain, pending→free, and the next register picks it up.
         reg.drain_pending_slots();
         assert_eq!(reg.pending_buffer_slot_count(), 0);
 
@@ -1995,9 +1964,6 @@ mod tests {
         reg.release_texture_slot(i1, None, false);
         let h2: TextureHandle = 102;
         let i2 = reg.register_texture(h2);
-        // Either the just-released i1 or the drained i0 is acceptable; the
-        // guarantee we need is that it's one of the freed slots (not a fresh
-        // monotonic bump).
         assert!(
             i2 == i0 || i2 == i1,
             "expected texture slot reuse after drain, got {i2}"
@@ -2078,7 +2044,6 @@ mod tests {
 
         let mut completed = HashMap::new();
         completed.insert(ctx_a, 5);
-        // ctx_b not yet at 7
         completed.insert(ctx_b, 6);
         dr.drain_ready_slot_reclamations(&completed);
         assert_eq!(dr.resource_registry.free_storage_buffer_count(), 0);

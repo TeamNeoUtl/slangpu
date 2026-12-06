@@ -12,7 +12,6 @@ import goldy
 import numpy as np
 
 
-# Simple compute shader that doubles each value
 COMPUTE_SHADER = """
 import goldy_exp;
 
@@ -28,14 +27,12 @@ def main():
     print("Goldy Compute Demo")
     print("=" * 40)
     
-    # Create device
     instance = goldy.Instance()
     device = instance.request_adapter().request_runtime()
     
     print(f"Backend: {instance.backend_type}")
     print()
     
-    # Create input data
     input_data = np.arange(256, dtype=np.float32)
     print(f"Input data (first 10): {input_data[:10]}")
     
@@ -43,11 +40,9 @@ def main():
     parcel = buffer[0]
     print(f"Created parcel: {parcel.byte_size} bytes")
     
-    # Compile compute shader
     shader = goldy.ShaderModule.from_slang(device, COMPUTE_SHADER)
     print("Compiled compute shader")
     
-    # Create compute pipeline
     pipeline = goldy.ComputePipeline(device, shader)
     print("Created compute pipeline")
     

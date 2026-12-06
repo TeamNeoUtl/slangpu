@@ -52,14 +52,12 @@ fn run_scheme_double_u32(validation: Validation) {
 
 #[test]
 fn scheme_double_u32() {
-    // SAFETY: this integration test is its own process.
     unsafe { std::env::set_var("GOLDY_BACKEND", "cpu") };
     run_scheme_double_u32(Validation::from_env());
 }
 
 #[test]
 fn scheme_double_u32_host_access() {
-    // SAFETY: this integration test is its own process.
     unsafe { std::env::set_var("GOLDY_BACKEND", "cpu") };
     run_scheme_double_u32(Validation {
         host_access: true,

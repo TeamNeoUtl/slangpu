@@ -162,13 +162,11 @@ impl ShaderLibrary {
     pub fn from_directory(name: &str, path: &Path) -> Result<Self> {
         let mut modules = HashMap::new();
 
-        // Read primary module
         let primary_path = path.join(format!("{}.slang", name));
         let primary_source = std::fs::read_to_string(&primary_path)
             .with_context(|| format!("Failed to read primary module: {}", primary_path.display()))?;
         modules.insert(name.to_string(), primary_source);
 
-        // Read sub-modules from subdirectory
         let subdir = path.join(name);
         if subdir.is_dir() {
             Self::read_submodules(&mut modules, name, &subdir)?;
@@ -192,7 +190,6 @@ impl ShaderLibrary {
                     .with_context(|| format!("Failed to read module: {}", path.display()))?;
                 modules.insert(module_name, source);
             } else if path.is_dir() {
-                // Recursively read nested directories
                 let dir_name = path.file_name().unwrap().to_string_lossy();
                 let new_prefix = format!("{}/{}", prefix, dir_name);
                 Self::read_submodules(modules, &new_prefix, &path)?;
@@ -357,11 +354,9 @@ mod tests {
     fn test_goldy_library_modules_are_valid() {
         let lib = ShaderLibrary::goldy_experimental();
 
-        // Primary module should have module declaration
         let primary = lib.get_module("goldy_exp").unwrap();
         assert!(primary.contains("module goldy_exp;"));
 
-        // Sub-modules should have implementing declaration
         let math = lib.get_module("goldy_exp/math").unwrap();
         assert!(math.contains("implementing goldy_exp;"));
 

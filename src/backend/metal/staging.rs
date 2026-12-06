@@ -16,8 +16,6 @@ use anyhow::Result;
 
 pub(super) use super::super::shared::DEFAULT_STAGING_CHUNK_SIZE;
 
-// ── StagingBelt ──────────────────────────────────────────────────────────────
-
 struct MetalBeltChunk {
     buffer: mtl::Buffer,
     capacity: u64,
@@ -26,8 +24,6 @@ struct MetalBeltChunk {
     mapped: *mut u8,
 }
 
-// SAFETY: `mapped` is owned by this chunk and only accessed by the CPU staging path,
-// which runs single-threaded under the Metal backend mutex.
 unsafe impl Send for MetalBeltChunk {}
 unsafe impl Sync for MetalBeltChunk {}
 
@@ -121,8 +117,6 @@ impl StagingBelt {
     }
 }
 
-// ── TextureStagingPool ────────────────────────────────────────────────────────
-
 /// A permanently-mapped staging buffer for a single texture upload.
 ///
 /// Unlike belt chunks (bump-allocated sub-regions), each entry corresponds to
@@ -134,7 +128,6 @@ pub(super) struct TextureStagingEntry {
     mapped: *mut u8,
 }
 
-// SAFETY: see MetalBeltChunk.
 unsafe impl Send for TextureStagingEntry {}
 unsafe impl Sync for TextureStagingEntry {}
 

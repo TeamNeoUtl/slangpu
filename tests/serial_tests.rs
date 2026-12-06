@@ -61,9 +61,6 @@ mod imp {
         let shader = ShaderModule::from_slang(device, MINIMAL_SHADER).expect("compile");
         let pipeline = ComputePipeline::new(device, &shader).expect("pipeline");
 
-        // Buffer must be referenced at submit time so bindless retirement requirements
-        // include this context's timeline value; an unreferenced buffer has empty
-        // requirements and is drainable immediately by any sibling trial's wait_until.
         let buf = test_alloc_buffer(device, 256, BufferKind::Scattered, None, BufferFlags::empty());
 
         let mut scheme = Scheme::new(&ctx);
@@ -79,8 +76,6 @@ mod imp {
             "bindless buffer destroys are queued on the device-level deletion queue, not per-context"
         );
 
-        // Dropping the retained buffer must not require dropping the scheme first:
-        // destroy evicts retained CBs that pin its slots, and marks the scheme stamp dead.
         drop(buf);
 
         submission.wait_until_settled().expect("wait_until_settled");

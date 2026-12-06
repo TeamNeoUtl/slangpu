@@ -233,7 +233,7 @@ impl RenderPassRecord {
         self.draw(0, 6, 0, count)
     }
 
-    #[allow(dead_code)] // legacy bind-resources render path
+    #[allow(dead_code)]
     pub(crate) fn with_resources(&mut self, buffers: &[&Allocation]) -> &mut Self {
         self.commands.push(RenderCommand::BindResources {
             buffers: buffers.iter().map(|b| b.handle).collect(),

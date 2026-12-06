@@ -47,9 +47,6 @@ features = ["pyo3/extension-module"]
 python-source = "python"
 module-name = "goldy._goldy"
 
-# Include Slang libraries in release wheels (platform-specific).
-# CI/maintainers run build-slang.py before `maturin build`; not needed for `pip install -e`.
-# Note: paths are relative to python-source directory (python/), not project root
 include = [
     { path = "goldy/*.dll", format = "wheel" },
     { path = "goldy/*.so", format = "wheel" },

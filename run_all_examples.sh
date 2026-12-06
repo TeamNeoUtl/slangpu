@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Run all goldy examples one at a time. Each example blocks until the user
-# dismisses it (e.g. Esc or close window), then the next one starts.
-#
-# Prints wall-clock duration for each example, and average FPS when the
-# example outputs a GOLDY_PERF line (format: GOLDY_PERF: frames=N elapsed=Ts avg_fps=F).
-#
-# Usage:
-#   GOLDY_BACKEND=vk ./run_all_examples.sh          # normal
-#   GOLDY_BACKEND=cuda ./run_all_examples.sh         # enables cuda feature + CUDA backend
-#   GOLDY_BACKEND=webgpu ./run_all_examples.sh       # enables webgpu feature + WebGPU backend
-#   SLEEP_BETWEEN=3 ./run_all_examples.sh            # 3s sleep between examples
-#   EXAMPLE_TIMEOUT=10 ./run_all_examples.sh         # auto-exit each example after 10s
-#   VULKAN_VALIDATE=1 ./run_all_examples.sh          # with validation layers
 
 set -e
 
@@ -30,7 +17,6 @@ case "$backend_lc" in
         echo "GOLDY_BACKEND=cuda: building with --features $CARGO_FEATURES"
         ;;
     webgpu|wgpu)
-        # webgpu is not in the default feature set; compile it in or GOLDY_BACKEND=webgpu fails.
         CARGO_FEATURES="webgpu,examples"
         CARGO_BUILD_EXTRA=(--no-default-features)
         echo "GOLDY_BACKEND=webgpu: building with --no-default-features --features $CARGO_FEATURES"
@@ -46,13 +32,12 @@ if [[ "$EXAMPLE_TIMEOUT" -gt 0 ]]; then
     export GOLDY_EXAMPLE_TIMEOUT="$EXAMPLE_TIMEOUT"
 fi
 
-# Extract example names from Cargo.toml
 EXAMPLES=()
 while IFS= read -r name; do
     [[ -n "$name" ]] && EXAMPLES+=("$name")
 done < <(grep -A1 '\[\[example\]\]' Cargo.toml | grep 'name = ' | sed 's/.*name = "\([^"]*\)".*/\1/')
 
-if [[ ${#EXAMPLES[@]} -eq 0 ]]; then
+if [[ ${
     echo "ERROR: No examples found in Cargo.toml"
     exit 1
 fi
@@ -63,17 +48,15 @@ echo "Building all examples (${CARGO_BUILD_EXTRA[*]} --features $CARGO_FEATURES)
 echo "========================================"
 cargo build --examples "${CARGO_BUILD_EXTRA[@]}" --features "$CARGO_FEATURES"
 
-# On Windows cargo puts binaries in target/debug/examples/*.exe
 EXAMPLE_BIN_DIR="target/debug/examples"
 if [[ ! -d "$EXAMPLE_BIN_DIR" ]]; then
     echo "ERROR: Example binaries not found in $EXAMPLE_BIN_DIR"
     exit 1
 fi
 
-# Collect results for the summary table
 declare -a RESULTS
 
-total=${#EXAMPLES[@]}
+total=${
 for i in "${!EXAMPLES[@]}"; do
     name="${EXAMPLES[$i]}"
     [[ -z "$name" ]] && continue
@@ -105,7 +88,6 @@ for i in "${!EXAMPLES[@]}"; do
     wall_ms=$(( (end_ns - start_ns) / 1000000 ))
     wall_s=$(awk "BEGIN {printf \"%.2f\", $wall_ms / 1000}")
 
-    # Look for GOLDY_PERF line from the example
     perf_line=$(echo "$output" | grep '^GOLDY_PERF:' | tail -1)
     if [[ -n "$perf_line" ]]; then
         fps=$(echo "$perf_line" | sed 's/.*avg_fps=\([0-9.]*\).*/\1/')

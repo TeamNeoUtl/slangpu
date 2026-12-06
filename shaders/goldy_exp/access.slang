@@ -1,84 +1,13 @@
-// Unified access pattern functions for Goldy
-// Auto-included when you import goldy_exp.
-//
-// Resources are passed as `uniform` entry-point parameters — plain `uint` slot
-// indices for descriptors, or any scalar type for immediate values. Slang maps
-// these to push constants (SPIR-V / DX12) or buffer-arg 1 (Metal) automatically.
-//
-// =========================================================================
-// == Preferred: [goldy_*] typed entry points (virtual main) ==
-// =========================================================================
-//
-//   [goldy_compute]  / [goldy_vertex]  / [goldy_fragment]
-//
-//   Use the resource type aliases below as entry-point parameters. The Goldy
-//   compiler resolves the slot index to a buffer/texture handle and passes it
-//   directly — the parameter has the full native Slang type, so all built-in
-//   methods (indexing, field writes, GetDimensions, Sample, etc.) work directly.
-//
-//   Resource type aliases (= their underlying Slang type):
-//     Scattered<T>      = StorageBuffer<T>    data[i], data[i].field = v
-//     BufRO<T>          = ReadOnlyBuffer<T>   data[i]
-//     Interpolated<T>   = Texture2D<T>        tex.Sample(samp, uv)
-//     DirectSpatial<T>  = DirectSpatial wrapper over RWTexture2D (defaults S=T)
-//                         img[int2(x,y)], img.GetDimensions(w,h)
-//     ByteAddress       = ByteAddressView     .Load/.Store/.Interlocked*
-//     Filter            = SamplerState        tex.Sample(samp, uv)
-//     Accel             = RaytracingAccelerationStructure  (GOLDY_RAY_QUERY)
-//
-//   Broadcast (constant buffer): declare the struct type directly as a parameter.
-//   The codegen recognises any non-resource, non-SV struct as a constant-buffer
-//   fetch and resolves it via goldy_broadcast<T>(slot) automatically.
-//
-//   System-value types (codegen maps these to SV_* semantics):
-//     ThreadId          - SV_DispatchThreadID  (.x .y .z)
-//     GroupThreadId     - SV_GroupThreadID     (.x .y .z)
-//     GroupId           - SV_GroupID           (.x .y .z)
-//     VertexId          - SV_VertexID          (.value)
-//     InstanceId        - SV_InstanceID        (.value)
-//     IsFrontFace       - SV_IsFrontFace       (.value)
-//
-//   Example:
-//
-//   [goldy_compute]
-//   [numthreads(64, 1, 1)]
-//   void cs_main(MyUniforms cfg, Scattered<uint> data, ThreadId id) {
-//       data[id.x] = data[id.x] + cfg.base;
-//   }
-//
-// == Platform Support ==
-//
-// - SPIRV:  Routes to Goldy's custom binding layout (bindings 0-4)
-// - DX12:   Uses DescriptorHandle which maps to ResourceDescriptorHeap
-// - Metal:  Uses gGoldy ParameterBlock arrays (Argument Buffers Tier 2 required)
 
 implementing goldy_exp;
 
-// =============================================================================
-// Cross-platform buffer type aliases
-//
-// StorageBuffer<T>  - Read/write scattered access (any thread, any address)
-// ReadOnlyBuffer<T> - Read-only scattered access (hardware read cache path)
-//
-// On SPIRV/DX12, these map to RWStructuredBuffer<T> and StructuredBuffer<T>.
-// On Metal, these map to device T* and const device T* respectively.
-// Metal cannot construct RWStructuredBuffer<T> from device pointers, so these
-// aliases normalize the types across platforms.
-//
-// The virtual-main resource type aliases below build on these:
-//   Scattered<T>  = StorageBuffer<T>   (read/write, field-level writes supported)
-//   BufRO<T>      = ReadOnlyBuffer<T>  (read-only, hardware read-cache hint)
-// =============================================================================
 
 #if defined(__METAL__)
 public typealias StorageBuffer<T> = Ptr<T, Access.ReadWrite, AddressSpace.Device>;
 public typealias ReadOnlyBuffer<T> = Ptr<T, Access.Read, AddressSpace.Device>;
-// ByteAddressView is defined as a struct below (shared with CUDA).
 #elif defined(__CUDA__)
 public typealias StorageBuffer<T> = RWStructuredBuffer<T>;
 public typealias ReadOnlyBuffer<T> = StructuredBuffer<T>;
-// ByteAddressView is defined as a struct below: CUDA/NVRTC lowers
-// RWByteAddressBuffer to RWStructuredBuffer<uint> without Load/Store.
 #else
 public typealias StorageBuffer<T> = RWStructuredBuffer<T>;
 public typealias ReadOnlyBuffer<T> = StructuredBuffer<T>;
@@ -86,8 +15,6 @@ public typealias ByteAddressView = RWByteAddressBuffer;
 #endif
 
 #if defined(__METAL__) || defined(__CUDA__)
-// Free-function wrappers for atomic intrinsics (avoids name shadowing inside
-// ByteAddressView methods where InterlockedMin would resolve to `this.InterlockedMin`).
 void __goldy_atomic_min(StorageBuffer<uint> buf, uint word_idx, uint value, out uint original) {
     InterlockedMin(buf[word_idx], value, original);
 }
@@ -213,18 +140,6 @@ public extension DirectSpatial<float4, uint8_t4>
 public typealias DirectSpatialFloat4Rgba8View = DirectSpatial<float4, uint8_t4>;
 #endif
 
-// =============================================================================
-// Frame-table protocol (record/execute index routing)
-//
-// Each submission context owns a selector cell + device-local index table at
-// per-context bindless slots.  The slots are carried in push constants:
-//   `_rs1` / PushLayout._reserved[1] — selector slot (u32 row index cell)
-//   `_rs2` / PushLayout._reserved[2] — table slot (row * STRIDE + slot)
-//
-// Push constant `_rs0` / PushLayout._reserved[0] carries the dispatch base
-// offset within the row.  Virtual-main preambles call goldy_frame_table_index.
-//
-// =============================================================================
 
 static const uint GOLDY_FRAME_TABLE_ROW_STRIDE = 32768;
 
@@ -243,8 +158,6 @@ static const uint GOLDY_FRAME_TABLE_ROW_STRIDE = 32768;
 public uint goldy_frame_table_index(uint dispatch_base, uint slot_k, uint selector_slot, uint table_slot)
 {
 #if defined(__WGSL__) || defined(__CUDA__) || defined(__CPU__)
-    // WebGPU / CUDA PoC / CPU host-callable use direct parameter bindings
-    // and do not call this function.
     return 0;
 #elif defined(__METAL__)
     return goldy_scattered<uint>(table_slot)[dispatch_base + slot_k];
@@ -255,10 +168,6 @@ public uint goldy_frame_table_index(uint dispatch_base, uint slot_k, uint select
 #endif
 }
 
-// =============================================================================
-// SPIRV Implementation
-// Uses Goldy's custom binding layout via getDescriptorFromHandle override
-// =============================================================================
 #ifdef __SPIRV__
 
 public T goldy_broadcast<T>(uint slot)
@@ -303,10 +212,6 @@ public RaytracingAccelerationStructure goldy_accel(uint slot)
 }
 #endif
 
-// =============================================================================
-// DX12 Implementation
-// Uses DescriptorHandle<T> which Slang maps to ResourceDescriptorHeap
-// =============================================================================
 #elif defined(__DX12__)
 
 public T goldy_broadcast<T>(uint slot)
@@ -367,18 +272,8 @@ public RaytracingAccelerationStructure goldy_accel(uint slot)
 }
 #endif
 
-// =============================================================================
-// Metal Implementation (Bindless via Argument Buffers Tier 2)
-// Uses ParameterBlock with device pointers
-// =============================================================================
 #elif defined(__METAL__)
 
-// -----------------------------------------------------------------------------
-// Public access functions
-// Return RWStructuredBuffer<T> on all platforms for a unified API.
-// On Metal, reinterpret device pointers as RWStructuredBuffer<T> so that
-// callers can assign the result to an RWStructuredBuffer<T> local variable.
-// -----------------------------------------------------------------------------
 
 public T goldy_broadcast<T>(uint slot)
 {
@@ -423,33 +318,11 @@ public RaytracingAccelerationStructure goldy_accel(uint slot)
     return gGoldy.accelerationStructures[slot];
 }
 
-// =============================================================================
-// CUDA Implementation (compute PoC)
-//
-// The CUDA virtual-main transform passes StructuredBuffer / RWStructuredBuffer
-// descriptors (device pointer + element count) as kernel entry parameters.
-// Bindless heap indexing is not used; these helpers are intentionally absent
-// so accidental native lowering fails loudly under `__CUDA__`.
-// =============================================================================
 #elif defined(__CUDA__)
 
-// No goldy_* bindless helpers: CUDA PoC binds buffers at launch time.
 
 #endif
 
-// =============================================================================
-// Resource type aliases — for use with [goldy_*] virtual entry points.
-//
-// These are plain typealiases for the underlying Slang buffer/texture types.
-// The Goldy codegen resolves the push-constant slot index to a live handle
-// (via goldy_scattered<T>(), goldy_buf_ro<T>(), etc.) and binds it to a local
-// of the alias type before calling the user function. The user function receives
-// the handle directly — no wrapper struct, no .buf()/.raw()/.tex() needed.
-//
-// For uniform/constant data: declare the struct type directly as a parameter in
-// the virtual main signature. The codegen recognises any non-resource, non-SV
-// struct as a broadcast and calls goldy_broadcast<T>(slot) automatically.
-// =============================================================================
 
 /// Read/write storage buffer (= StorageBuffer<T> = RWStructuredBuffer<T> on SPIRV/DX12).
 /// All native indexing and field-level writes work directly: `data[i].field = v`.
@@ -463,7 +336,6 @@ public typealias BufRO<T> = ReadOnlyBuffer<T>;
 /// Use all native Texture2D methods: `.Sample(samp, uv)`, `.Load(loc)`, etc.
 public typealias Interpolated<T : ITexelElement> = Texture2D<T>;
 
-// DirectSpatial<T[, S]> is defined above (before bindless helpers).
 
 /// Byte-address buffer (= ByteAddressView).
 /// SPIRV/DX12: native `RWByteAddressBuffer`. Metal/CUDA: uint-storage wrapper.
@@ -508,12 +380,6 @@ public uint goldy_buf_len<T>(BufRO<T> buf)
 #endif
 }
 
-// =============================================================================
-// System-value wrapper types — for use with [goldy_*] virtual entry points.
-//
-// Declare these as parameters in a [goldy_*] function to receive GPU-provided
-// system values. The codegen maps each type to its SV_* semantic automatically.
-// =============================================================================
 
 /// SV_DispatchThreadID: global thread index in a compute dispatch.
 /// Access individual components as `.x`, `.y`, `.z`, or swizzles `.xy`, `.xz`, `.yz`, `.xyz`.

@@ -26,8 +26,8 @@ impl VertexUv {
     /// Get the vertex buffer layout for this vertex type.
     pub fn layout() -> VertexBufferLayout {
         VertexBufferLayout::from_formats::<Self>(&[
-            VertexFormat::Float32x2, // position
-            VertexFormat::Float32x2, // uv
+            VertexFormat::Float32x2,
+            VertexFormat::Float32x2,
         ])
     }
 }
@@ -54,9 +54,9 @@ impl VertexUvTime {
     /// Get the vertex buffer layout for this vertex type.
     pub fn layout() -> VertexBufferLayout {
         VertexBufferLayout::from_formats::<Self>(&[
-            VertexFormat::Float32x2, // position
-            VertexFormat::Float32x2, // uv
-            VertexFormat::Float32,   // time
+            VertexFormat::Float32x2,
+            VertexFormat::Float32x2,
+            VertexFormat::Float32,
         ])
     }
 }
@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn test_vertex_uv_layout() {
         let layout = VertexUv::layout();
-        assert_eq!(layout.stride, 16); // 2 floats + 2 floats
+        assert_eq!(layout.stride, 16);
         assert_eq!(layout.attributes.len(), 2);
         assert_eq!(layout.attributes[0].offset, 0);
         assert_eq!(layout.attributes[1].offset, 8);
@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn test_vertex_uv_time_layout() {
         let layout = VertexUvTime::layout();
-        assert_eq!(layout.stride, 20); // 2 floats + 2 floats + 1 float
+        assert_eq!(layout.stride, 20);
         assert_eq!(layout.attributes.len(), 3);
         assert_eq!(layout.attributes[0].offset, 0);
         assert_eq!(layout.attributes[1].offset, 8);
@@ -106,7 +106,6 @@ mod tests {
 
         assert_eq!(quad.len(), 6);
 
-        // All vertices should have the same time
         for v in &quad {
             assert_eq!(v.time, time);
         }

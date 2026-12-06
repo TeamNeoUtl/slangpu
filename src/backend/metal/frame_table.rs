@@ -420,7 +420,6 @@ pub(super) fn sync_table_row_to_device(ld: &LogicalDevice, data: &[u32], row: u3
     let copy_u32s = data.len().min(row_u32s).min(FRAME_TABLE_TABLE_U32S);
     let src = &data[0..copy_u32s];
 
-    // Resolve destination pointer under a short lock, then memcpy without holding it.
     let dest_ptr = {
         let ft = ld.frame_table.lock().unwrap();
         let writable = ft.staging.as_ref().unwrap_or(&ft.table);
@@ -509,8 +508,6 @@ mod tests {
         }
     }
 
-    // ----- record_submission / ring-guard integration tests -----------------
-
     /// A ring with `record_submission` called after each prologue should never
     /// force a wait as long as `completed` keeps advancing monotonically.
     ///
@@ -524,28 +521,22 @@ mod tests {
     fn record_submission_prevents_premature_row_reuse() {
         let mut ring = FrameTableRing::new(2);
 
-        // Frame 0: pick row 0, GPU timeline will reach 1.
         let r0 = ring.next_row();
         assert_eq!(r0, 0);
         ring.record(r0, 1);
 
-        // Frame 1: pick row 1, GPU timeline will reach 2.
         let r1 = ring.next_row();
         assert_eq!(r1, 1);
         ring.record(r1, 2);
 
-        // Frame 2: ring wraps to row 0.  Completed = 0 (GPU still at timeline 0)
-        // → ring guard must fire.
         assert_eq!(
             ring.wait_required(0, 0),
             Some(1),
             "row 0 should be guarded until timeline 1 is reached"
         );
 
-        // Once completed advances to 1, guard lifts.
         assert_eq!(ring.wait_required(0, 1), None, "guard should lift at completed == tok");
 
-        // Frame 3: row 1 still guarded at completed = 1.
         assert_eq!(ring.wait_required(1, 1), Some(2), "row 1 still guarded");
         assert_eq!(ring.wait_required(1, 2), None, "row 1 guard lifts at completed == 2");
     }
@@ -559,12 +550,8 @@ mod tests {
         let completed: u64 = 42;
 
         let row = ring.next_row();
-        // Simulate: GPU finished (wait_until_completed), record with the
-        // current completed value.
         ring.record(row, completed);
 
-        // Next time this row is visited the completed value will be >= 42, so
-        // wait_required must return None.
         assert_eq!(
             ring.wait_required(row, completed),
             None,
@@ -586,8 +573,6 @@ mod tests {
         let mut ring = FrameTableRing::new(8);
         for _ in 0..24 {
             let row = ring.next_row();
-            // never call ring.record(...)
-            // completed = 0 — guard would fire if a token had been recorded
             assert_eq!(
                 ring.wait_required(row, 0),
                 None,
@@ -603,19 +588,16 @@ mod tests {
     /// that can run without a real GPU by using a heap-backed mock.
     #[test]
     fn run_prologue_writes_to_correct_ring_row() {
-        // Build a fake "table buffer" backed by a heap vec so we can inspect contents.
         let table_u32s = (FRAME_TABLE_MAX_ROWS * FRAME_TABLE_ROW_STRIDE) as usize;
         let mut table_data: Vec<u32> = vec![0u32; table_u32s];
 
         let staging: Vec<u32> = (1u32..=FRAME_TABLE_ROW_STRIDE).collect();
 
-        // Simulate run_prologue logic for rows 0, 1, and 2.
         for target_row in 0u32..3 {
             let copy_u32s = staging.len().min(FRAME_TABLE_ROW_STRIDE as usize);
             let dest_base = (row_byte_offset(target_row) / 4) as usize;
             table_data[dest_base..dest_base + copy_u32s].copy_from_slice(&staging[..copy_u32s]);
 
-            // Verify data was written at the right offset.
             for (i, &v) in staging[..copy_u32s].iter().enumerate() {
                 assert_eq!(
                     table_data[dest_base + i],
@@ -624,7 +606,6 @@ mod tests {
                     table_data[dest_base + i]
                 );
             }
-            // No prior rows were corrupted.
             if target_row > 0 {
                 for prev_row in 0..target_row {
                     let prev_base = (row_byte_offset(prev_row) / 4) as usize;
@@ -640,16 +621,13 @@ mod tests {
         }
     }
 
-    // ----- DispatchBatch row-offset patch tests -----------------------------
-
     /// For ring row 0, `row_offset == 0`.  Always-patching (adding 0) must
     /// produce the same result as the unpatched layout.
     #[test]
     fn dispatch_batch_patch_row_zero_is_noop() {
         let mut layout = crate::backend::shared::PushLayout::default();
-        layout._reserved[0] = 7; // some within-row base
+        layout._reserved[0] = 7;
         let before = layout._reserved[0];
-        // row 0 → row_offset = 0
         let row_offset: u32 = 0 * FRAME_TABLE_ROW_STRIDE;
         layout._reserved[0] = layout._reserved[0].wrapping_add(row_offset);
         assert_eq!(layout._reserved[0], before, "patching row 0 (offset 0) must be a no-op");
@@ -662,7 +640,7 @@ mod tests {
     fn dispatch_batch_patch_adds_correct_row_stride() {
         for row in 1u32..FRAME_TABLE_MAX_ROWS {
             let mut layout = crate::backend::shared::PushLayout::default();
-            let within_row_base: u32 = 3; // some slot offset inside the row
+            let within_row_base: u32 = 3;
             layout._reserved[0] = within_row_base;
 
             let row_offset = row * FRAME_TABLE_ROW_STRIDE;
@@ -686,7 +664,6 @@ mod tests {
         tokens[(r0 - FRAME_TABLE_TRANSIENT_ROWS) as usize].store(10, Ordering::Release);
         pool.free(r0);
 
-        // r0 is freed, but its GPU token (10) has not retired at completed=5.
         let r1 = pool.try_alloc(5).expect("rotates to row 9 without waiting");
         assert_eq!(r1, FRAME_TABLE_TRANSIENT_ROWS + 1);
         let r2 = pool.try_alloc(5).expect("row 10");
@@ -694,10 +671,8 @@ mod tests {
         assert_eq!(r2, FRAME_TABLE_TRANSIENT_ROWS + 2);
         assert_eq!(r3, FRAME_TABLE_TRANSIENT_ROWS + 3);
 
-        // All other rows are in_use and r0 is still in flight -> returns None cleanly.
         assert_eq!(pool.try_alloc(9), None);
 
-        // Once completed reaches 10, r0 is immediately reusable.
         assert_eq!(pool.try_alloc(10), Some(r0));
     }
 }

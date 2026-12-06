@@ -1,5 +1,3 @@
-// Rain/Snow particle rendering shader
-// Visualizes particles as elongated quads using instancing
 
 import goldy_exp;
 

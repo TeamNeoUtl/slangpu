@@ -39,7 +39,6 @@ pub(super) fn create_with_depth(
     color_format: TextureFormat,
     depth_format: Option<crate::types::DepthFormat>,
 ) -> Result<RenderTargetHandle> {
-    // Get physical device for memory type lookup
     let physical_device = {
         let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
         logical_device.physical_device
@@ -49,7 +48,6 @@ pub(super) fn create_with_depth(
 
     let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Create color render target image
     let qf = logical_device.concurrent_queue_families();
     let image_info = with_image_sharing(
         vk::ImageCreateInfo::default()
@@ -90,7 +88,6 @@ pub(super) fn create_with_depth(
     unsafe { logical_device.device.bind_image_memory(image, image_memory, 0) }
         .context("Failed to bind render target memory")?;
 
-    // Create color image view
     let view_info = vk::ImageViewCreateInfo::default()
         .image(image)
         .view_type(vk::ImageViewType::TYPE_2D)
@@ -106,7 +103,6 @@ pub(super) fn create_with_depth(
     let image_view = unsafe { logical_device.device.create_image_view(&view_info, None) }
         .context("Failed to create render target view")?;
 
-    // Create depth buffer if requested
     let (depth_image, depth_memory, depth_view) = if let Some(df) = depth_format {
         let vk_depth_format = depth_format_to_vk(df);
 
@@ -169,7 +165,6 @@ pub(super) fn create_with_depth(
         (None, None, None)
     };
 
-    // Allocate command buffer
     let command_buffer = logical_device.acquire_device_cmd_buffer()?;
 
     let handle = render_targets.write().unwrap().alloc_handle();
@@ -226,8 +221,6 @@ pub(super) fn destroy(
         if let Some(depth_memory) = rt.depth_memory {
             logical_device.device.free_memory(depth_memory, None);
         }
-        // Command buffers acquired from the device pool are recycled with the device;
-        // do not free individually here (matches device-teardown behavior).
     }
 }
 
@@ -289,7 +282,6 @@ where
         ),
     };
 
-    // Transition image to color attachment
     let color_barrier = vk::ImageMemoryBarrier2::default()
         .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
         .src_access_mask(vk::AccessFlags2::NONE)
@@ -334,7 +326,6 @@ where
     let dep_info = vk::DependencyInfo::default().image_memory_barriers(&barriers);
     unsafe { logical_device.device.cmd_pipeline_barrier2(cmd, &dep_info) };
 
-    // Begin dynamic rendering
     let color_attachment = vk::RenderingAttachmentInfo::default()
         .image_view(image_view)
         .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
@@ -403,7 +394,6 @@ where
 
     unsafe { logical_device.device.cmd_end_rendering(cmd) };
 
-    // Transition image to transfer src (ready for potential readback)
     let barrier = vk::ImageMemoryBarrier2::default()
         .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
         .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
@@ -502,7 +492,6 @@ where
     logical_device
         .synchronized_queue_wait_idle()
         .context("Failed to wait for queue")?;
-    // Legacy path waits idle — clear the reservation (no timeline token).
     row_guard.commit(0);
 
     Ok(())

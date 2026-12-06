@@ -53,9 +53,6 @@ fn composition_matches_sequential_evaluation() {
         (region(), region(), data()),
         |(a, mut b, data)| {
             let a = build(&a);
-            // An encoded read of what `a` stores never forwards, which
-            // `an_encoded_read_of_written_storage_is_not_forwarded` covers; `b` reads
-            // those parcels as f32 so the floor below measures forwarding.
             let written: Vec<ParcelId> = a
                 .region
                 .values()

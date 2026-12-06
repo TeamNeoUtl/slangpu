@@ -1,4 +1,3 @@
-// Instancing render shader - renders quads from instance buffer
 
 import goldy_exp;
 

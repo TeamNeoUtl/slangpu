@@ -13,8 +13,6 @@ pub(super) struct CublasHandle {
     handle: cublas_sys::cublasHandle_t,
 }
 
-// SAFETY: cuBLAS handles are documented as usable from one stream at a time; Goldy
-// serializes submits per context onto the submission worker.
 unsafe impl Send for CublasHandle {}
 unsafe impl Sync for CublasHandle {}
 
@@ -150,8 +148,6 @@ fn run_f32(
     let n_op = cublas_sys::cublasOperation_t::CUBLAS_OP_N;
     let t_op = cublas_sys::cublasOperation_t::CUBLAS_OP_T;
 
-    // Row-major C = op(A) @ op(B) via column-major BLAS on the transposes:
-    // Cᵀ = op(B)ᵀ @ op(A)ᵀ.
     if n == 1 && !desc.transpose_b {
         let trans = if desc.transpose_a { n_op } else { t_op };
         let (cm, cn) = if desc.transpose_a { (m, k) } else { (k, m) };

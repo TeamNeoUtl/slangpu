@@ -34,7 +34,6 @@ pub(super) fn create(bundle: VulkanGraphicsPipelineCreateBundle<'_>) -> Result<P
 
     let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Shader stages - Slang outputs "main" as the entry point name in SPIR-V
     let vs_stage = vk::PipelineShaderStageCreateInfo::default()
         .stage(vk::ShaderStageFlags::VERTEX)
         .module(vs_module)
@@ -47,7 +46,6 @@ pub(super) fn create(bundle: VulkanGraphicsPipelineCreateBundle<'_>) -> Result<P
 
     let shader_stages = [vs_stage, fs_stage];
 
-    // Vertex input — only declare binding 0 when there are actual attributes
     let binding_descs: Vec<vk::VertexInputBindingDescription> = if raster_desc.vertex_layout.attributes.is_empty() {
         Vec::new()
     } else {
@@ -74,17 +72,14 @@ pub(super) fn create(bundle: VulkanGraphicsPipelineCreateBundle<'_>) -> Result<P
         .vertex_binding_descriptions(&binding_descs)
         .vertex_attribute_descriptions(&attribute_descs);
 
-    // Input assembly
     let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
         .topology(topology_to_vk(raster_desc.topology))
         .primitive_restart_enable(false);
 
-    // Viewport/scissor (dynamic)
     let viewport_state = vk::PipelineViewportStateCreateInfo::default()
         .viewport_count(1)
         .scissor_count(1);
 
-    // Rasterization
     let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
         .depth_clamp_enable(false)
         .rasterizer_discard_enable(false)
@@ -94,12 +89,10 @@ pub(super) fn create(bundle: VulkanGraphicsPipelineCreateBundle<'_>) -> Result<P
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .depth_bias_enable(false);
 
-    // Multisampling
     let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
         .sample_shading_enable(false)
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
 
-    // Color blending
     let color_blend_attachment = vk::PipelineColorBlendAttachmentState::default()
         .color_write_mask(vk::ColorComponentFlags::RGBA)
         .blend_enable(false);
@@ -108,25 +101,18 @@ pub(super) fn create(bundle: VulkanGraphicsPipelineCreateBundle<'_>) -> Result<P
         .logic_op_enable(false)
         .attachments(std::slice::from_ref(&color_blend_attachment));
 
-    // Dynamic state
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dynamic_state = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
 
-    // Reuse the device's shared bindless pipeline layout
     let layout = logical_device
         .bindless_pipeline_layout
         .context("Bindless pipeline layout required")?;
     let owns_layout = false;
 
-    // Dynamic rendering (core since Vulkan 1.3, mandatory in 1.4)
     let color_format = format_to_vk(raster_desc.target_format);
     let mut rendering_info =
         vk::PipelineRenderingCreateInfo::default().color_attachment_formats(std::slice::from_ref(&color_format));
 
-    // Pipeline robustness (core in Vulkan 1.4): OOB descriptor access returns zero.
-    // vertex_inputs must be covered too; without it the spec requires every vertex
-    // attribute fetch to be strictly in-bounds, which the validation layer enforces
-    // via VUID-vkCmdDraw-None-02721.
     let mut robustness = vk::PipelineRobustnessCreateInfoEXT::default()
         .storage_buffers(vk::PipelineRobustnessBufferBehaviorEXT::ROBUST_BUFFER_ACCESS_2)
         .uniform_buffers(vk::PipelineRobustnessBufferBehaviorEXT::ROBUST_BUFFER_ACCESS_2)
@@ -190,7 +176,6 @@ pub(super) fn create_with_depth(bundle: VulkanGraphicsPipelineCreateBundle<'_>) 
 
     let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Shader stages
     let vs_stage = vk::PipelineShaderStageCreateInfo::default()
         .stage(vk::ShaderStageFlags::VERTEX)
         .module(vs_module)
@@ -203,7 +188,6 @@ pub(super) fn create_with_depth(bundle: VulkanGraphicsPipelineCreateBundle<'_>) 
 
     let shader_stages = [vs_stage, fs_stage];
 
-    // Vertex input — only declare binding 0 when there are actual attributes
     let binding_descs: Vec<vk::VertexInputBindingDescription> = if raster_desc.vertex_layout.attributes.is_empty() {
         Vec::new()
     } else {
@@ -230,17 +214,14 @@ pub(super) fn create_with_depth(bundle: VulkanGraphicsPipelineCreateBundle<'_>) 
         .vertex_binding_descriptions(&binding_descs)
         .vertex_attribute_descriptions(&attribute_descs);
 
-    // Input assembly
     let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
         .topology(topology_to_vk(raster_desc.topology))
         .primitive_restart_enable(false);
 
-    // Viewport/scissor (dynamic)
     let viewport_state = vk::PipelineViewportStateCreateInfo::default()
         .viewport_count(1)
         .scissor_count(1);
 
-    // Rasterization
     let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
         .depth_clamp_enable(false)
         .rasterizer_discard_enable(false)
@@ -250,12 +231,10 @@ pub(super) fn create_with_depth(bundle: VulkanGraphicsPipelineCreateBundle<'_>) 
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .depth_bias_enable(false);
 
-    // Multisampling
     let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
         .sample_shading_enable(false)
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
 
-    // Depth stencil state
     let depth_stencil_state = if let Some(ds) = raster_desc.depth_stencil {
         vk::PipelineDepthStencilStateCreateInfo::default()
             .depth_test_enable(ds.depth_write_enabled || ds.depth_compare != CompareFunction::Always)
@@ -270,7 +249,6 @@ pub(super) fn create_with_depth(bundle: VulkanGraphicsPipelineCreateBundle<'_>) 
             .depth_compare_op(vk::CompareOp::ALWAYS)
     };
 
-    // Color blending
     let color_blend_attachment = vk::PipelineColorBlendAttachmentState::default()
         .color_write_mask(vk::ColorComponentFlags::RGBA)
         .blend_enable(false);
@@ -279,18 +257,15 @@ pub(super) fn create_with_depth(bundle: VulkanGraphicsPipelineCreateBundle<'_>) 
         .logic_op_enable(false)
         .attachments(std::slice::from_ref(&color_blend_attachment));
 
-    // Dynamic state
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dynamic_state = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
 
-    // Pipeline layout - always use bindless with resource slots
     let bindless_set_layout = logical_device
         .bindless_descriptor_set_layout
         .context("Bindless descriptor set layout required")?;
 
     let all_layouts = vec![bindless_set_layout];
 
-    // Vulkan push constant range for the packed PushLayout.
     let slot_range = vk::PushConstantRange {
         stage_flags: vk::ShaderStageFlags::ALL,
         offset: 0,
@@ -305,7 +280,6 @@ pub(super) fn create_with_depth(bundle: VulkanGraphicsPipelineCreateBundle<'_>) 
         .context("Failed to create bindless pipeline layout")?;
     let owns_layout = true;
 
-    // Dynamic rendering (core since Vulkan 1.3, mandatory in 1.4)
     let color_format = format_to_vk(raster_desc.target_format);
     let depth_format_vk = raster_desc
         .depth_stencil
@@ -316,10 +290,6 @@ pub(super) fn create_with_depth(bundle: VulkanGraphicsPipelineCreateBundle<'_>) 
         .color_attachment_formats(std::slice::from_ref(&color_format))
         .depth_attachment_format(depth_format_vk);
 
-    // Pipeline robustness (core in Vulkan 1.4): OOB descriptor access returns zero.
-    // vertex_inputs must be covered too; without it the spec requires every vertex
-    // attribute fetch to be strictly in-bounds, which the validation layer enforces
-    // via VUID-vkCmdDraw-None-02721.
     let mut robustness = vk::PipelineRobustnessCreateInfoEXT::default()
         .storage_buffers(vk::PipelineRobustnessBufferBehaviorEXT::ROBUST_BUFFER_ACCESS_2)
         .uniform_buffers(vk::PipelineRobustnessBufferBehaviorEXT::ROBUST_BUFFER_ACCESS_2)
@@ -507,13 +477,10 @@ pub(super) fn destroy(
     if let Some(pipeline) = pipelines.write().unwrap().entries.remove(&pipeline_handle) {
         if let Some(device) = devices.get(&pipeline.device_handle) {
             unsafe {
-                // Wait for all in-flight work to finish before freeing a pipeline
-                // that may still be referenced by an in-flight command buffer.
                 let _ = device.synchronized_device_wait_idle();
                 if pipeline.pipeline != vk::Pipeline::null() {
                     device.device.destroy_pipeline(pipeline.pipeline, None);
                 }
-                // Only destroy layout if we own it (not the global bindless layout)
                 if pipeline.owns_layout && pipeline.layout != vk::PipelineLayout::null() {
                     device.device.destroy_pipeline_layout(pipeline.layout, None);
                 }

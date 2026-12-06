@@ -1,5 +1,3 @@
-// Bouncing lines rendering shader
-// Visualizes lines using instancing with LineList topology
 
 import goldy_exp;
 
@@ -10,12 +8,12 @@ struct VSOutput {
 };
 
 static const float4 colors[6] = {
-    float4(1.0, 0.0, 0.0, 1.0),  // Red
-    float4(0.0, 1.0, 0.0, 1.0),  // Green
-    float4(0.0, 0.0, 1.0, 1.0),  // Blue
-    float4(1.0, 1.0, 0.0, 1.0),  // Yellow
-    float4(1.0, 0.0, 1.0, 1.0),  // Magenta
-    float4(0.0, 1.0, 1.0, 1.0),  // Cyan
+    float4(1.0, 0.0, 0.0, 1.0),
+    float4(0.0, 1.0, 0.0, 1.0),
+    float4(0.0, 0.0, 1.0, 1.0),
+    float4(1.0, 1.0, 0.0, 1.0),
+    float4(1.0, 0.0, 1.0, 1.0),
+    float4(0.0, 1.0, 1.0, 1.0),
 };
 
 [goldy_vertex]

@@ -1,5 +1,3 @@
-// Animated metaballs effect
-// Uses goldy_exp module for vertex format utilities
 
 import goldy_exp;
 
@@ -19,14 +17,12 @@ float4 fs_main(TimeUniforms uniforms, FullscreenVarying input) : SV_Target {
     float2 uv = (input.uv - 0.5) * 2.0;
     float t = uniforms.time;
     
-    // Moving metaball centers
     float2 c1 = float2(sin(t * 1.1) * 0.5, cos(t * 0.9) * 0.5);
     float2 c2 = float2(sin(t * 0.8 + 1.0) * 0.6, cos(t * 1.2 + 2.0) * 0.4);
     float2 c3 = float2(sin(t * 1.3 + 2.0) * 0.4, cos(t * 0.7 + 1.0) * 0.6);
     float2 c4 = float2(cos(t * 0.9) * 0.5, sin(t * 1.1 + 3.0) * 0.5);
     float2 c5 = float2(cos(t * 1.0 + 1.5) * 0.3, sin(t * 0.8 + 0.5) * 0.7);
     
-    // Sum metaball influences
     float v = 0.0;
     v += metaball(uv, c1, 0.15);
     v += metaball(uv, c2, 0.12);
@@ -34,7 +30,6 @@ float4 fs_main(TimeUniforms uniforms, FullscreenVarying input) : SV_Target {
     v += metaball(uv, c4, 0.10);
     v += metaball(uv, c5, 0.14);
     
-    // Threshold and color
     float threshold = 1.0;
     if (v > threshold) {
         float intensity = (v - threshold) / 2.0;

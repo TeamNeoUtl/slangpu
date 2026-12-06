@@ -16,8 +16,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Lavapipe CI image (ghcr.io/koubaa/goldy/lavapipe-ci:latest) is inlined in
-  # build-dotnet.container.image below — workflow env cannot be referenced there.
 
 jobs:
   build-native:
@@ -55,9 +53,6 @@ jobs:
       if: runner.os == 'Linux'
       run: |
         set -euo pipefail
-        # LunarG publishes apt repos through noble only. ubuntu-latest is now
-        # newer than that, and its libvulkan-dev Breaks the noble vulkan-sdk
-        # meta-package. The upstream tarball does not go through apt.
         SDK_VERSION=1.4.313.0
         SDK_SHA256=4e957b66ade85eeaee95932aa7e3b45aea64db373c58a5eaefc8228cc71445c2
         curl -fsSL -o /tmp/vulkan-sdk.tar.xz \
@@ -65,7 +60,6 @@ jobs:
         echo "${SDK_SHA256}  /tmp/vulkan-sdk.tar.xz" | sha256sum -c -
         sudo mkdir -p /opt/vulkan
         sudo tar -xJf /tmp/vulkan-sdk.tar.xz -C /opt/vulkan
-        # shellcheck disable=SC1091
         source "/opt/vulkan/${SDK_VERSION}/setup-env.sh"
         {
           echo "VULKAN_SDK=${VULKAN_SDK}"
@@ -83,13 +77,10 @@ jobs:
     - name: Build and bundle native libraries
       shell: bash
       run: |
-        # Build goldy-ffi
         cargo build --release -p goldy-ffi --target ${{ matrix.target }}
-        # Bundle with slang into runtime folder
         RUNTIME_DIR="dotnet/Goldy/runtimes/${{ matrix.runtime }}/native"
         mkdir -p "$RUNTIME_DIR"
         cp target/${{ matrix.target }}/release/${{ matrix.artifact }} "$RUNTIME_DIR/"
-        # Copy slang libraries
         case "${{ matrix.runtime }}" in
           win-x64)   cp slang/bin/windows-x86_64/*.dll "$RUNTIME_DIR/" ;;
           linux-x64) cp slang/bin/linux-x86_64/*.so "$RUNTIME_DIR/" ;;

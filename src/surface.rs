@@ -128,20 +128,12 @@ impl Surface {
         if width == 0 || height == 0 {
             return Ok(());
         }
-        // Skip the backend call when the caller repeats the current size (common during
-        // interactive resize / DPI churn). Backends may still clamp; we re-read below.
         if width == self.width && height == self.height {
             return Ok(());
         }
         tracing::debug!(width, height, "Resizing surface");
         let mut backend = self.backend.lock().unwrap();
         backend.surface_resize(self.handle, width, height)?;
-        // Read back the dimensions actually used by the backend. surface_resize may clamp
-        // the requested extents to the surface's Vulkan/DX12/Metal capability limits, or
-        // bail out early when the clamped extent matches the current swapchain. Storing the
-        // actual backend dimensions here keeps Surface.width/height consistent with the
-        // underlying swapchain — preventing render targets from being sized at a different
-        // resolution than the swapchain scratch texture.
         let (actual_w, actual_h) = backend.surface_size(self.handle);
         self.width = actual_w;
         self.height = actual_h;
@@ -271,7 +263,6 @@ impl Frame {
     /// fails after the swapchain image was acquired but before work was submitted.
     pub(crate) fn cancel(mut self) {
         self.presented = true;
-        // Drop self — with `presented = true` the Drop impl is a no-op.
     }
 }
 

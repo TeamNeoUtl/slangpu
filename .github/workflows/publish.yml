@@ -1,6 +1,3 @@
-# Publish goldy Python package to PyPI
-# Triggered on GitHub releases
-# Uses Trusted Publishers for authentication (no API token needed)
 
 name: Publish to PyPI
 
@@ -19,7 +16,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Build source distribution
   build-sdist:
     name: Build sdist
     runs-on: ubuntu-latest
@@ -39,7 +35,6 @@ jobs:
           path: python/dist
           retention-days: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 90 || 7 }}
 
-  # Build wheels for Linux x86_64
   build-linux-x86_64:
     name: Build Linux x86_64
     runs-on: ubuntu-24.04
@@ -69,7 +64,6 @@ jobs:
           path: python/dist
           retention-days: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 90 || 7 }}
 
-  # Build wheels for Linux aarch64 (native ARM runner)
   build-linux-aarch64:
     name: Build Linux aarch64
     runs-on: ubuntu-24.04-arm
@@ -99,7 +93,6 @@ jobs:
           path: python/dist
           retention-days: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 90 || 7 }}
 
-  # Build wheels for Windows x64
   build-windows:
     name: Build Windows x64
     runs-on: windows-latest
@@ -130,7 +123,6 @@ jobs:
           path: python/dist
           retention-days: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 90 || 7 }}
 
-  # Build wheels for macOS x86_64
   build-macos-x86_64:
     name: Build macOS x86_64
     runs-on: macos-15-intel
@@ -159,7 +151,6 @@ jobs:
           path: python/dist
           retention-days: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 90 || 7 }}
 
-  # Build wheels for macOS aarch64 (Apple Silicon)
   build-macos-aarch64:
     name: Build macOS aarch64
     runs-on: macos-latest
@@ -188,7 +179,6 @@ jobs:
           path: python/dist
           retention-days: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 90 || 7 }}
 
-  # Publish all wheels + sdist to PyPI
   publish:
     name: Publish to PyPI
     if: github.event_name == 'release' || inputs.publish == true
@@ -204,7 +194,7 @@ jobs:
       name: pypi
       url: https://pypi.org/project/goldy/
     permissions:
-      id-token: write  # Required for Trusted Publishers
+      id-token: write
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v8

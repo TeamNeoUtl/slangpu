@@ -23,7 +23,6 @@ pub(super) fn create(
     access: TextureKind,
     flags: TextureFlags,
 ) -> Result<TextureHandle> {
-    // Get physical device for memory type lookup
     let physical_device = {
         let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
         logical_device.physical_device
@@ -44,10 +43,8 @@ pub(super) fn create(
 
     let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Map access pattern and flags to Vulkan image usage
     let mut vk_usage = vk::ImageUsageFlags::TRANSFER_DST;
 
-    // Interpolated access -> sampled image, Direct access -> storage image
     match access {
         TextureKind::Interpolated => {
             vk_usage |= vk::ImageUsageFlags::SAMPLED;
@@ -60,7 +57,6 @@ pub(super) fn create(
         }
     }
 
-    // Apply additional flags
     if flags.contains(TextureFlags::RENDER_TARGET) {
         vk_usage |= vk::ImageUsageFlags::COLOR_ATTACHMENT;
     }
@@ -68,7 +64,6 @@ pub(super) fn create(
         vk_usage |= vk::ImageUsageFlags::TRANSFER_SRC;
     }
 
-    // Create texture image
     let qf = logical_device.concurrent_queue_families();
     let image_info = with_image_sharing(
         vk::ImageCreateInfo::default()
@@ -110,7 +105,6 @@ pub(super) fn create(
 
     unsafe { logical_device.device.bind_image_memory(image, memory, 0) }.context("Failed to bind texture memory")?;
 
-    // Create image view
     let view_info = vk::ImageViewCreateInfo::default()
         .image(image)
         .view_type(vk::ImageViewType::TYPE_2D)
@@ -142,7 +136,6 @@ pub(super) fn create(
             .resource_registry
             .register_texture(handle, is_storage_image);
 
-        // Update the global descriptor set with this texture
         if let Some(descriptor_set) = bindless_descriptor_set {
             let (binding, descriptor_type, image_layout) = if is_storage_image {
                 (
@@ -190,10 +183,8 @@ pub(super) fn create(
         Some(index)
     };
 
-    // For DirectInterpolated, also register a sampled-texture (SRV) slot.
     let sampled_bindless_index = if is_dual_access {
         let logical_device = devices.get(&device_handle).unwrap();
-        // Register in the sampled pool (is_storage_image = false).
         let index = logical_device
             .descriptors
             .lock()
@@ -284,11 +275,8 @@ pub(super) fn write(
     let image = texture.image;
     let tex_width = texture.width;
     let tex_height = texture.height;
-    // Storage images (no SAMPLED usage) must settle to GENERAL, not
-    // SHADER_READ_ONLY_OPTIMAL (VUID-VkImageMemoryBarrier2-oldLayout-01211).
     let settled_layout = texture.settled_shader_read_layout();
 
-    // Validate dimensions
     if width != tex_width || height != tex_height {
         anyhow::bail!(
             "Texture dimensions mismatch: expected {}x{}, got {}x{}",
@@ -299,7 +287,6 @@ pub(super) fn write(
         );
     }
 
-    // Get physical device for memory type lookup
     let physical_device = {
         let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
         logical_device.physical_device
@@ -320,7 +307,6 @@ pub(super) fn write(
 
     let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Create staging buffer
     let buffer_size = data.len() as u64;
     let qf = logical_device.concurrent_queue_families();
     let staging_buffer_info = with_buffer_sharing(
@@ -354,7 +340,6 @@ pub(super) fn write(
     }
     .context("Failed to bind staging memory")?;
 
-    // Copy data to staging buffer
     unsafe {
         let ptr = logical_device
             .map_memory2(staging_memory, 0, buffer_size)
@@ -365,10 +350,8 @@ pub(super) fn write(
             .context("Failed to unmap staging memory")?;
     }
 
-    // Allocate command buffer
     let cmd_buffer = logical_device.acquire_device_cmd_buffer()?;
 
-    // Record commands
     let begin_info = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
 
     unsafe {
@@ -377,7 +360,6 @@ pub(super) fn write(
             .begin_command_buffer(cmd_buffer, &begin_info)
             .context("Failed to begin command buffer")?;
 
-        // Transition image to transfer dst
         let (src_stage, src_access) = match old_layout {
             vk::ImageLayout::UNDEFINED => (vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty()),
             vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL => (
@@ -408,7 +390,6 @@ pub(super) fn write(
         let dep_info = vk::DependencyInfo::default().image_memory_barriers(std::slice::from_ref(&barrier));
         logical_device.device.cmd_pipeline_barrier2(cmd_buffer, &dep_info);
 
-        // Copy buffer to image
         let region = vk::BufferImageCopy::default()
             .buffer_offset(0)
             .buffer_row_length(0)
@@ -434,8 +415,6 @@ pub(super) fn write(
             &[region],
         );
 
-        // Transition image to its settled shader-read layout. Storage images go to
-        // GENERAL (compute-readable); sampled-only images to SHADER_READ_ONLY_OPTIMAL.
         let barrier = vk::ImageMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
@@ -460,7 +439,6 @@ pub(super) fn write(
             .end_command_buffer(cmd_buffer)
             .context("Failed to end command buffer")?;
 
-        // Submit and wait (`synchronized_*` acquires `queue_lock` internally).
         let cmd_buffers = [cmd_buffer];
         let submit_info = vk::SubmitInfo::default().command_buffers(&cmd_buffers);
 
@@ -471,7 +449,6 @@ pub(super) fn write(
             .synchronized_queue_wait_idle()
             .context("Failed to wait for queue")?;
 
-        // Cleanup
         logical_device.recycle_device_cmd_buffer(cmd_buffer);
         logical_device.device.destroy_buffer(staging_buffer, None);
         logical_device.device.free_memory(staging_memory, None);
@@ -510,8 +487,6 @@ pub(super) fn write_region(
     let tex_width = texture.width;
     let tex_height = texture.height;
     let old_layout = texture.image_layout();
-    // Storage images must settle to GENERAL, not SHADER_READ_ONLY_OPTIMAL
-    // (VUID-VkImageMemoryBarrier2-oldLayout-01211).
     let settled_layout = texture.settled_shader_read_layout();
 
     if x + width > tex_width || y + height > tex_height {
@@ -680,7 +655,6 @@ pub(super) fn write_region(
             .end_command_buffer(cmd_buffer)
             .context("Failed to end command buffer")?;
 
-        // Submit and wait (`synchronized_*` acquires `queue_lock` internally).
         let cmd_buffers = [cmd_buffer];
         let submit_info = vk::SubmitInfo::default().command_buffers(&cmd_buffers);
 
@@ -691,7 +665,6 @@ pub(super) fn write_region(
             .synchronized_queue_wait_idle()
             .context("Failed to wait for queue")?;
 
-        // Cleanup
         logical_device.recycle_device_cmd_buffer(cmd_buffer);
         logical_device.device.destroy_buffer(staging_buffer, None);
         logical_device.device.free_memory(staging_memory, None);
@@ -787,7 +760,6 @@ pub(super) fn record_copy_texture_to_readback(
             std::slice::from_ref(&region),
         );
 
-        // Restore layout so retained resubmits can reuse the texture as a compute UAV.
         let restore_barrier = vk::ImageMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
             .src_access_mask(vk::AccessFlags2::TRANSFER_READ)
@@ -1018,7 +990,6 @@ pub(super) fn allocate_compute_texture_staging(
         .acquire(instance, logical_device, buffer_size)
         .context("compute texture staging: pool acquire")?;
 
-    // Copy data into the permanently-mapped entry.
     unsafe {
         std::ptr::copy_nonoverlapping(data.as_ptr(), entry.mapped_ptr(), data.len());
     }
@@ -1082,8 +1053,6 @@ pub(super) fn record_compute_texture_upload(
             texture.format,
             texture.image,
             texture.image_layout(),
-            // Storage images settle to GENERAL, not SHADER_READ_ONLY_OPTIMAL
-            // (VUID-VkImageMemoryBarrier2-oldLayout-01211).
             texture.settled_shader_read_layout(),
         )
     };
@@ -1229,7 +1198,6 @@ pub(super) fn set_debug_name(
     let Ok(name_cstr) = std::ffi::CString::new(name) else {
         return;
     };
-    // `object_handle` sets both the raw handle and `object_type` from the vk::Image type.
     let name_info = vk::DebugUtilsObjectNameInfoEXT::default()
         .object_handle(image)
         .object_name(&name_cstr);

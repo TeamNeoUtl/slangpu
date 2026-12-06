@@ -58,9 +58,7 @@ impl SwapchainPoolInner {
             return Ok(());
         };
         let mut surface = self.surface.write().unwrap();
-        // Generation already advanced when the pending request was recorded.
         if let Err(err) = surface.resize(width, height) {
-            // Restore so a later acquire / present-mode change can retry.
             *self.pending_resize.lock().unwrap() = Some((width, height));
             return Err(err);
         }
@@ -242,7 +240,6 @@ impl SwapchainPool {
     }
 
     pub fn set_present_mode(&self, mode: crate::types::PresentMode) -> Result<()> {
-        // Present mode touches the live swapchain; apply any pending extent first.
         self.inner.apply_pending_resize()?;
         let mut surface = self.inner.surface.write().unwrap();
         surface.set_present_mode(mode)?;
@@ -263,7 +260,6 @@ impl SwapchainPool {
                 anyhow::bail!("test-injected acquire failure");
             }
         }
-        // Coalesce window-size storms: apply the latest pending extent once per frame.
         pool.apply_pending_resize()?;
         let generation = pool.generation();
         let frame = {

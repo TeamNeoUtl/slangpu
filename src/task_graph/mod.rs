@@ -18,7 +18,6 @@ pub(crate) use graph::{IrSubmitState, PartitionSubmitResult};
 pub use ir::GroupId;
 pub use ir::NodeAccess;
 pub(crate) use ir::{BarrierSet, BarrierUsage, GraphIR};
-// Re-exported for backend barrier lowering (vulkan/dx12); unused with --no-default-features.
 pub(crate) use ir::{DispatchDim, GroupInfo, NodeKind, ResourceBinding, TaskNode};
 #[allow(unused_imports)]
 pub(crate) use ir::{NodeAccessUnion, SlotUsageSet, UsageKindFlags};
@@ -285,8 +284,6 @@ impl SlotResolver {
     pub fn resolve_slots(&self, resource_slots: &[u32], bindings: &[ir::ResourceBinding]) -> Vec<u32> {
         let mut out = resource_slots.to_vec();
 
-        // Transient buffers are always emitted as a paired slot+binding by the
-        // scheme builders, so binding index still identifies the slot.
         for (i, b) in bindings.iter().enumerate() {
             if i >= out.len() {
                 break;
@@ -368,8 +365,6 @@ mod resolve_slots_tests {
 
     #[test]
     fn present_placeholder_resolves_when_sampler_slot_precedes_it() {
-        // Shader slots: [sampler, present]. Barrier bindings: [PresentLease(0)] only —
-        // samplers do not contribute hazard bindings, so binding index 0 ≠ slot index 1.
         let mut resolver = SlotResolver::new();
         resolver.present_leases.insert(
             0,
@@ -387,8 +382,6 @@ mod resolve_slots_tests {
 
     #[test]
     fn present_placeholder_resolves_when_dependency_binding_precedes_it() {
-        // Shader slots: [present]. Barrier bindings: [Buffer, PresentLease(0)] —
-        // dependency-only bindings omit slots, so binding index 1 ≥ slots.len().
         let mut resolver = SlotResolver::new();
         resolver.present_leases.insert(
             0,
@@ -428,7 +421,6 @@ mod resolve_slots_tests {
             12u32,
             PRESENT_LEASE_SLOT_PLACEHOLDER,
         ];
-        // Sampler-like gap: only present bindings, so indices diverge from slots.
         let bindings = [present_binding(0), present_binding(1)];
         let resolved = resolver.resolve_slots(&slots, &bindings);
         assert_eq!(resolved, vec![10, 3, 12, 5]);

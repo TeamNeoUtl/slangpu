@@ -8,11 +8,7 @@ mod yielding;
 fn cpu_device() -> (goldy::Runtime, std::sync::MutexGuard<'static, ()>) {
     static SELECT_CPU: std::sync::Once = std::sync::Once::new();
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    // Host-callable JIT is not safe to compile from several tests at once on
-    // every CI image (WebGPU Linux SIGILL'd under parallel slang CPU compiles).
     let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: this integration test is its own process, and the override is written once
-    // before any thread reads it (every test goes through this `Once`).
     SELECT_CPU.call_once(|| unsafe { std::env::set_var("GOLDY_BACKEND", "cpu") });
     let device = yielding::make_device();
     assert_eq!(device.backend_type(), goldy::BackendType::Cpu);

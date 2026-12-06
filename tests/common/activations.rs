@@ -116,13 +116,10 @@ fn close(got: f32, expected: f64) -> bool {
     if expected == 0.0 {
         return diff == 0.0;
     }
-    // Below the smallest positive f32 normal, the device result is 0.
     const F32_MIN_POS: f64 = 1.175_494_4e-38;
     if expected.abs() < F32_MIN_POS {
         return got == 0.0 || diff <= F32_MIN_POS;
     }
-    // Absolute slack covers saturation at ±1. Relative error catches the
-    // cancellation of the exp form of tanh near zero, which atol 1e-5 hides.
     let abs_ok = diff <= 1e-5 + 1e-4 * expected.abs();
     let rel_ok = diff / expected.abs() <= 1e-4;
     abs_ok && rel_ok
@@ -253,7 +250,6 @@ pub fn assert_activations(device: &Runtime) {
         sigmoid_f64,
     );
 
-    // Relative error on (0, 0.25), where an absolute tolerance hides cancellation.
     let small = small_magnitudes();
     let n = small.len() as u32;
     let shape = TensorShape::vector(n);
@@ -299,7 +295,6 @@ pub fn assert_activations(device: &Runtime) {
         1e-6,
     );
 
-    // Absolute error against libm, on the intrinsic and on the tensor ops.
     let fine = fine_grid();
     assert_eq!(fine.len(), 1001, "the small-magnitude sweep is 1001 points");
     for (label, inputs) in [("fine", fine), ("wide", wide_grid())] {

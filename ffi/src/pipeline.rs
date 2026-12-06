@@ -43,7 +43,7 @@ impl Default for GoldyRenderPipelineDesc {
         GoldyRenderPipelineDesc {
             vertex_attributes: ptr::null(),
             vertex_attribute_count: 0,
-            vertex_stride: 24, // Default Vertex2D stride
+            vertex_stride: 24,
             topology: GoldyPrimitiveTopology::TriangleList,
             target_format: GoldyTextureFormat::Rgba8Unorm,
             depth_enabled: false,
@@ -74,9 +74,7 @@ pub unsafe extern "C" fn goldy_render_pipeline_create(
 
     let desc = &*desc;
 
-    // Build vertex layout
     let attributes: Vec<goldy::VertexAttribute> = if desc.vertex_stride == 0 {
-        // Vertex-less rendering (procedural geometry from SV_VertexID)
         vec![]
     } else if desc.vertex_attribute_count > 0 && !desc.vertex_attributes.is_null() {
         slice::from_raw_parts(desc.vertex_attributes, desc.vertex_attribute_count as usize)
@@ -84,17 +82,15 @@ pub unsafe extern "C" fn goldy_render_pipeline_create(
             .map(|a| (*a).into())
             .collect()
     } else {
-        // Default Vertex2DUv layout (position + uv)
-        // This matches goldy::types::Vertex2DUv and FullscreenVertex shader input
         vec![
             goldy::VertexAttribute {
                 location: 0,
-                format: goldy::VertexFormat::Float32x2, // POSITION
+                format: goldy::VertexFormat::Float32x2,
                 offset: 0,
             },
             goldy::VertexAttribute {
                 location: 1,
-                format: goldy::VertexFormat::Float32x2, // TEXCOORD0 (UV)
+                format: goldy::VertexFormat::Float32x2,
                 offset: 8,
             },
         ]
@@ -105,7 +101,6 @@ pub unsafe extern "C" fn goldy_render_pipeline_create(
         attributes,
     };
 
-    // Build depth stencil state
     let depth_stencil = if desc.depth_enabled {
         Some(goldy::DepthStencilState {
             format: desc.depth_format.into(),

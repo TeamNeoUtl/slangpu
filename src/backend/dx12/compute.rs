@@ -40,8 +40,6 @@ fn buffer_stride_for_bindless_index(
     index: u32,
     cat: ResourceCategory,
 ) -> Option<u32> {
-    // DX12 uses a process-wide backend singleton; bindless indices are per-device heap
-    // offsets, so parallel tests must not resolve strides from another device's buffers.
     for b in buffers.values() {
         if b.device_handle != device_handle {
             continue;
@@ -144,23 +142,15 @@ fn slot_usage_to_dx12_sync(usage: &SlotUsageSet, is_storage: bool, on_direct_que
     if usage.kinds.contains(UsageKindFlags::COMPUTE) {
         sync.0 |= D3D12_BARRIER_SYNC_COMPUTE_SHADING.0;
         if on_direct_queue {
-            // `DispatchRays` is recorded on the DIRECT queue; TLAS / hit UAVs need RT sync.
             sync.0 |= D3D12_BARRIER_SYNC_RAYTRACING.0;
         }
     }
     if usage.kinds.contains(UsageKindFlags::TRANSFER) {
-        // A non-storage upload buffer can only ever be a copy *source*, but the
-        // sync stage (COPY) is identical either way.
-        // Do not OR BUILD_RAYTRACING here: GraphIR classifies both copies and
-        // AS builds as TRANSFER, and BUILD_RAYTRACING is incompatible with
-        // COPY_DEST (debug layer ID 1331). AS visibility is a global barrier
-        // in `accel::record_build_list`.
         let _ = is_storage;
         sync.0 |= D3D12_BARRIER_SYNC_COPY.0;
     }
     if usage.kinds.contains(UsageKindFlags::RENDER) {
         if on_direct_queue {
-            // Buffer reads inside a render pass happen in vertex/pixel shader stages.
             sync.0 |= D3D12_BARRIER_SYNC_VERTEX_SHADING.0 | D3D12_BARRIER_SYNC_PIXEL_SHADING.0;
         } else {
             sync.0 |= D3D12_BARRIER_SYNC_COMPUTE_SHADING.0;
@@ -196,8 +186,6 @@ fn slot_usage_to_dx12_access_for_buffer(usage: &SlotUsageSet, is_storage: bool) 
         if is_storage && usage.access == NodeAccessUnion::Write {
             access.0 |= D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 | D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0;
         } else {
-            // Read-only compute binding, or a non-storage buffer that can only
-            // ever be bound as an SRV.
             access.0 |= D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0;
         }
     }
@@ -205,13 +193,10 @@ fn slot_usage_to_dx12_access_for_buffer(usage: &SlotUsageSet, is_storage: bool) 
         if usage.access == NodeAccessUnion::Write && is_storage {
             access.0 |= D3D12_BARRIER_ACCESS_COPY_DEST.0;
         } else {
-            // Copy source — including ACCEL_INPUT geometry after a GPU upload.
-            // SHADER_RESOURCE is not valid with SYNC_COPY (ID 1331).
             access.0 |= D3D12_BARRIER_ACCESS_COPY_SOURCE.0;
         }
     }
     if usage.kinds.contains(UsageKindFlags::RENDER) {
-        // Buffer read by vertex/pixel shader inside a render pass → SHADER_RESOURCE.
         access.0 |= D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0;
     }
     if access.0 == 0 {
@@ -295,7 +280,6 @@ fn texture_barrier_state_for_usage(
                 D3D12_BARRIER_LAYOUT_RENDER_TARGET,
             )
         } else {
-            // COMPUTE lists cannot name RENDER_TARGET sync/layout (ID 1333).
             (
                 D3D12_BARRIER_SYNC_COMPUTE_SHADING,
                 D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
@@ -519,7 +503,6 @@ pub(super) fn create(
     compute_shader: ShaderHandle,
     debug_name: Option<&str>,
 ) -> Result<ComputePipelineHandle> {
-    // Compile shader on-demand
     let cs_bytecode = shader::ensure_stage_compiled(state, compute_shader, crate::slang::SlangStage::Compute)?;
 
     let shader_debug_name = debug_name
@@ -530,7 +513,6 @@ pub(super) fn create(
 
     let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Use the shared bindless root signature from the device
     let root_signature = logical_device
         .bindless_root_signature
         .as_ref()
@@ -547,7 +529,6 @@ pub(super) fn create(
         .map(|b| pso_cache::d3d12_cached_pso(b.as_slice()))
         .unwrap_or_default();
 
-    // Create compute PSO
     let mut pso_desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
         pRootSignature: unsafe { std::mem::transmute_copy(&root_signature) },
         CS: D3D12_SHADER_BYTECODE {
@@ -653,10 +634,6 @@ pub(super) fn destroy(state: &mut Dx12State, pipeline_handle: ComputePipelineHan
         .remove(&pipeline_handle);
 }
 
-// ---------------------------------------------------------------------------
-// Shared submit helpers
-// ---------------------------------------------------------------------------
-
 /// Resolve producer-context fences for a submission's cross-submit waits.
 ///
 /// Returns `(producer_fence, value)` pairs so the caller can enqueue the GPU `Wait`s inside
@@ -670,11 +647,6 @@ fn apply_cpu_epoch_waits(scope: &Dx12SubmitScope<'_>, sync: Option<&SubmitSync>)
     if s.cpu_waits.is_empty() {
         return Ok(());
     }
-    // Clone producer fences then drop the map lock before blocking. Holding
-    // `context_fences` across `wait_for_fence` stalls create/destroy (write lock).
-    // Used only by sync device first-record / device-retained submits. Fresh compute
-    // enqueue deliberately omits `cpu_waits` — folding them into the worker HostWait
-    // is a measured FPS pessimization (see `enqueue_compute_submit`).
     let pending: Vec<(ID3D12Fence, u64, ContextHandle)> = {
         let fences = scope.context_fences.read().unwrap();
         let mut out = Vec::with_capacity(s.cpu_waits.len());
@@ -864,7 +836,6 @@ fn acquire_allocator_slot(scope: &Dx12SubmitScope<'_>) -> Result<(ID3D12Graphics
         }
     };
     let pool = &mut sc.compute_allocator_pool;
-    // Skip retained slots — their allocator must not be reset until evict_retained is called.
     let slot_idx = {
         let _tz = tracy_zone!("dx12.submit.acquire_allocator.find");
         find_recyclable_allocator_slot(pool, start, completed)
@@ -1048,24 +1019,7 @@ fn record_gpu_command(
 
             ctx.current_compute_pipeline = Some(*handle);
             ctx.current_rt = None;
-            // This optimization was attempted but led to a slight performance regression
-            // It seems to be related to latency hiding - changing the root signatures
-            // caused the driver to warm up the GPU while the barrier drained.
-            // This may be driver-specific, but kernel fusion (a future goldy optimization)
-            // will render this kind of optimization moot - so we can do the conservative
-            // thing for now.
 
-            /*let pipeline_changed = ctx.current_compute_pipeline != Some(*handle);
-            if pipeline_changed {
-                {
-                    let compute_pipelines_read = scope.compute_pipelines().read().unwrap();
-                    if let Some(pipeline_state) = compute_pipelines_read.entries.get(handle) {
-                    unsafe {
-                        cl.SetComputeRootSignature(&pipeline_state.root_signature);
-                        cl.SetPipelineState(&pipeline_state.pipeline_state);
-                    }
-                }
-            }*/
             {
                 let compute_pipelines_read = scope.compute_pipelines().read().unwrap();
                 if let Some(pipeline_state) = compute_pipelines_read.entries.get(handle) {
@@ -1242,8 +1196,6 @@ fn record_gpu_command(
                 .get(&device_handle)
                 .context("DispatchBatch: invalid device")?;
 
-            // Arg data is built during context-agnostic lowering; patch in this
-            // context's frame-table slots (`_rs1`/`_rs2`) at record time.
             let arg_data = {
                 let ft = scope.frame_table();
                 let mut patched = arg_data.to_vec();
@@ -1261,7 +1213,6 @@ fn record_gpu_command(
                 unsafe { cl.EndQuery(&prof.heap, D3D12_QUERY_TYPE_TIMESTAMP, base) };
             }
 
-            // The argument buffer is a pending deletion, which a retained list outlives.
             let batch_sig = logical_device
                 .compute_batch_dispatch_signature
                 .clone()
@@ -1467,9 +1418,6 @@ fn record_gpu_command(
             data,
         } => {
             let _tz = tracy_zone!("dx12.write_buffer");
-            // Snapshot under one BufferTable read. Nested re-reads deadlock when a
-            // writer is queued: Rust's RwLock blocks new readers while writers wait,
-            // so the second read never arrives and the held first guard never drops.
             let (is_storage, resource) = {
                 let buffers_read = scope.buffers().read().unwrap();
                 let buf_state = buffers_read
@@ -1918,10 +1866,6 @@ fn record_gpu_command(
                     texture_post_copy_layout(false, ctx.on_direct_queue),
                 )
             };
-            // Restore the RT to RENDER_TARGET only on a DIRECT list. CopyRenderTarget is
-            // often emitted in a compute-only partition after the render pass; COMPUTE
-            // lists reject RENDER_TARGET access/layout (debug layer ID 1332). Leaving the
-            // RT in COPY_SOURCE is fine — the next DIRECT render pass transitions it.
             let mut post_barriers = Vec::with_capacity(2);
             if ctx.on_direct_queue {
                 post_barriers.push(barriers::texture_barrier_full(
@@ -2065,8 +2009,6 @@ fn execute_signal_and_finish(
     if let Err(e) = unsafe { command_list.Close() } {
         if let Some(slot) = scope.sc.lock().unwrap().compute_allocator_pool.get_mut(slot_idx) {
             slot.in_recording = false;
-            // Close failed: list is still recording. Drop it so the next acquire
-            // creates a fresh list instead of Reset() failing in a tight loop.
             slot.command_list = None;
             slot.pre_reset = false;
         }
@@ -2136,7 +2078,6 @@ fn execute_signal_and_finish(
             {
                 sc.compute_allocator_pool[slot_idx].retained = true;
                 sc.compute_allocator_pool[slot_idx].pre_reset = false;
-                // in_recording cleared on the submit worker after ExecuteCommandLists.
                 pin_slots = used_slots.clone();
                 sc.retained_graphs.insert(
                     key,
@@ -2196,8 +2137,6 @@ fn execute_signal_and_finish(
         }
         return Err(err);
     }
-    // Publish after enqueue so destroy wait never observes a timeline value the worker
-    // has not been asked to Signal on this context's fence.
     scope
         .sc
         .lock()
@@ -2272,8 +2211,6 @@ fn execute_signal_and_finish_device(
         super::frame_table::record_submission(scope.frame_table(), row, fence_value);
     }
 
-    // Runtime-queue render submits share the device timeline counter but must also publish
-    // the value on the submitting context's fence — `Context::wait_until` blocks there.
     let ctx_fence = &scope.ctx_fence;
     if super::api_log::com_identity(ctx_fence) != super::api_log::com_identity(&logical_device.fence) {
         super::utils::with_queue_lock(logical_device, || -> Result<()> {
@@ -2355,10 +2292,6 @@ fn execute_signal_and_finish_device(
 
     Ok(fence_value)
 }
-
-// ---------------------------------------------------------------------------
-// Public entry points
-// ---------------------------------------------------------------------------
 
 /// Submit compute commands without blocking. Returns a fence token for polling/waiting.
 pub(super) fn submit_with_scope(
@@ -2579,7 +2512,6 @@ pub(super) fn submit_with_scope(
         )
     };
 
-    // Tail barrier: make UAV and copy writes visible to subsequent operations.
     let tail = compute_submit_tail_barrier(on_device_queue);
     unsafe { barriers::barrier_globals(&command_list7, &[tail]) };
 
@@ -3334,7 +3266,6 @@ pub(super) fn wait_fence(state: &Dx12State, device_handle: DeviceHandle, token: 
     let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
     super::utils::wait_for_fence(&logical_device.fence, token)?;
 
-    // Detect TDR: device removal signals all fences with UINT64_MAX
     let completed = unsafe { logical_device.fence.GetCompletedValue() };
     if completed == u64::MAX {
         let reason = unsafe { logical_device.device.GetDeviceRemovedReason() };
@@ -3370,23 +3301,18 @@ mod barrier_lowering_tests {
         mask.0 & bit.0 != 0
     }
 
-    // --- Regression: D3D12 debug layer ID 1332 on non-storage buffers --------
-
     /// A non-storage (upload/uniform) buffer must NEVER carry UAV or COPY_DEST
     /// access bits — the D3D12 debug layer rejects (ID 1332) such barriers and
     /// `Close()` fails. This is the exact case that real workloads exposed.
     #[test]
     fn non_storage_buffer_never_emits_uav_or_copy_dest() {
-        // Compute write recorded against a non-storage buffer (e.g. a uniform
-        // buffer conservatively stamped as written by parcel `record_any`).
         let compute_write = slot(NodeAccess::Write, UsageKindFlags::COMPUTE);
-        let access = slot_usage_to_dx12_access_for_buffer(&compute_write, /*is_storage=*/ false);
+        let access = slot_usage_to_dx12_access_for_buffer(&compute_write, false);
         assert!(
             !has(access, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS),
             "non-storage buffer must not get UNORDERED_ACCESS"
         );
 
-        // Transfer write against a non-storage buffer must not be COPY_DEST.
         let transfer_write = slot(NodeAccess::Write, UsageKindFlags::TRANSFER);
         let access = slot_usage_to_dx12_access_for_buffer(&transfer_write, false);
         assert!(
@@ -3394,7 +3320,6 @@ mod barrier_lowering_tests {
             "non-storage buffer must not get COPY_DEST"
         );
 
-        // The combined producer set from a real workload.
         let mut combined = SlotUsageSet::default();
         combined.merge(NodeAccess::Write, UsageKindFlags::COMPUTE | UsageKindFlags::TRANSFER);
         let access = slot_usage_to_dx12_access_for_buffer(&combined, false);
@@ -3409,7 +3334,7 @@ mod barrier_lowering_tests {
     #[test]
     fn storage_buffer_compute_write_keeps_uav() {
         let compute_write = slot(NodeAccess::Write, UsageKindFlags::COMPUTE);
-        let access = slot_usage_to_dx12_access_for_buffer(&compute_write, /*is_storage=*/ true);
+        let access = slot_usage_to_dx12_access_for_buffer(&compute_write, true);
         assert!(has(access, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS));
         assert!(has(access, D3D12_BARRIER_ACCESS_SHADER_RESOURCE));
     }
@@ -3483,8 +3408,6 @@ mod barrier_lowering_tests {
             D3D12_BARRIER_SYNC_ALL.0
         );
     }
-
-    // --- Sync-stage / access pairing invariant (ID 1331 / barriers.rs assert) ---
 
     /// Every non-empty render buffer usage must produce a non-zero sync stage so
     /// it never pairs SYNC_NONE with a non-NO_ACCESS access (the panic that hit

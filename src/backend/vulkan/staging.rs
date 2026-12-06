@@ -92,8 +92,6 @@ impl StagingBelt {
                     }
                 }
             } else {
-                // Timeline-semaphore path: the token IS the timeline signal value.
-                // Recycle only once the GPU timeline has advanced past it.
                 *token <= completed_timeline
             };
             if done {
@@ -188,8 +186,6 @@ fn allocate_chunk(
     })
 }
 
-// ── TextureStagingPool ────────────────────────────────────────────────────────
-
 /// A permanently-mapped, pre-allocated staging buffer for a single texture upload.
 ///
 /// Unlike `StagingBelt` chunks (bump-allocated), each entry corresponds to one
@@ -218,8 +214,6 @@ impl TextureStagingEntry {
     }
 }
 
-// SAFETY: the raw pointer in `mapped` is owned exclusively by this entry and
-// only accessed by the CPU owner between acquire and release.
 unsafe impl Send for TextureStagingEntry {}
 unsafe impl Sync for TextureStagingEntry {}
 
@@ -383,16 +377,13 @@ mod tests {
         pool.release(10, vec![dummy_entry(256), dummy_entry(512)]);
         pool.release(20, vec![dummy_entry(1024)]);
 
-        // Nothing reclaimed yet.
         assert_eq!(pool.free.len(), 0);
         assert_eq!(pool.in_flight.len(), 2);
 
-        // Reclaim up to timeline 10 — first batch freed, second stays in-flight.
         pool.reclaim(10);
         assert_eq!(pool.free.len(), 2, "two entries from timeline 10 should be free");
         assert_eq!(pool.in_flight.len(), 1, "timeline 20 batch still in-flight");
 
-        // Reclaim up to timeline 20 — second batch freed.
         pool.reclaim(20);
         assert_eq!(pool.free.len(), 3, "all three entries should now be free");
         assert_eq!(pool.in_flight.len(), 0);
@@ -404,20 +395,16 @@ mod tests {
         pool.free.push(dummy_entry(512));
         pool.free.push(dummy_entry(256));
 
-        // Requesting <= 256 bytes hits the 256-entry.
-        // (acquire searches back-to-front for `capacity >= size`)
         let entry_256 = pool.acquire_from_free_only(256);
         assert!(entry_256.is_some());
         assert_eq!(entry_256.unwrap().capacity, 256);
         assert_eq!(pool.free.len(), 1);
 
-        // Requesting 512 bytes hits the remaining 512-entry.
         let entry_512 = pool.acquire_from_free_only(512);
         assert!(entry_512.is_some());
         assert_eq!(entry_512.unwrap().capacity, 512);
         assert_eq!(pool.free.len(), 0);
 
-        // Pool is empty; no more free entries.
         let miss = pool.acquire_from_free_only(1);
         assert!(miss.is_none());
     }
@@ -427,7 +414,6 @@ mod tests {
         let mut pool = TextureStagingPool::new();
         pool.free.push(dummy_entry(128));
 
-        // Requesting more than the free entry's capacity → miss.
         let miss = pool.acquire_from_free_only(256);
         assert!(miss.is_none(), "entry with capacity 128 should not satisfy 256");
         assert_eq!(pool.free.len(), 1, "entry should remain in free list on miss");

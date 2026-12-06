@@ -4,8 +4,6 @@
 //! Downloads Slang if vendored binaries are not present.
 //! Reads from slang/manifest.json for version and file lists.
 
-// Newer clippy editions flag mechanical format-arg inlining in this script;
-// keep the existing style stable across toolchains.
 #![allow(clippy::uninlined_format_args)]
 
 use std::env;
@@ -64,7 +62,6 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 fn emit_goldy_exp_hash(manifest_dir: &Path) {
     let lib_dir = manifest_dir.join("shaders").join("goldy_exp");
 
-    // Collect and sort paths for a deterministic hash order.
     let mut files: Vec<PathBuf> = match fs::read_dir(&lib_dir) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
@@ -75,9 +72,8 @@ fn emit_goldy_exp_hash(manifest_dir: &Path) {
     };
     files.sort();
 
-    let mut combined: u64 = fnv1a_64(b"goldy_exp_v1"); // schema seed
+    let mut combined: u64 = fnv1a_64(b"goldy_exp_v1");
     for path in &files {
-        // Register with cargo so any edit triggers a rebuild.
         println!("cargo:rerun-if-changed={}", path.display());
 
         let contents = match fs::read(path) {
@@ -87,8 +83,6 @@ fn emit_goldy_exp_hash(manifest_dir: &Path) {
                 continue;
             }
         };
-        // Mix in the filename (not the full path — only the filename is stable
-        // across machines / checkout locations) and then the file contents.
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         combined = fnv1a_64_mix(combined, name.as_bytes());
         combined = fnv1a_64_mix(combined, &contents);
@@ -113,11 +107,8 @@ fn main() {
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
 
-    // Hash goldy_exp shader library sources so that edits to access.slang etc.
-    // invalidate per-entry shader cache keys (see compile_cache_key in shader_cache.rs).
     emit_goldy_exp_hash(&manifest_dir);
 
-    // Load manifest
     let manifest_path = manifest_dir.join("slang").join("manifest.json");
 
     let manifest = match load_manifest(&manifest_path) {
@@ -142,9 +133,6 @@ fn main() {
         }
     };
 
-    // Local cache is `slang/bin/...` (gitignored). First miss downloads there so
-    // later builds hit without rerunning this script. `cargo publish` forbids
-    // writing the package source, so that path falls back to OUT_DIR.
     let Some(slang_bin_dir) = resolve_slang_bin_dir(&manifest_dir, &platform_dir, &manifest, platform_info) else {
         generate_empty_embedded_module(&platform_dir);
         emit_goldy_cache_version(Some(manifest.version.as_str()));
@@ -183,7 +171,6 @@ fn resolve_slang_bin_dir(
         {
             println!("cargo:warning=Failed to download Slang: {}", e);
             println!("cargo:warning=Run: cd slang && ./download.sh");
-            // Missing path keeps the script dirty so the next `cargo build` retries.
             println!(
                 "cargo:rerun-if-changed={}",
                 vendored_dir.join(&platform_info.primary).display()
@@ -293,28 +280,23 @@ fn generate_embedded_module(version: &str, vendored_dir: &Path, platform_info: &
         platform_dir
     ));
 
-    // Primary library name
     content.push_str(&format!(
         "/// Primary Slang library filename\n\
          pub const SLANG_PRIMARY: &str = \"{}\";\n\n",
         platform_info.primary
     ));
 
-    // Embedded files array
     content.push_str("/// Embedded Slang library files (filename, bytes)\n");
     content.push_str("pub const SLANG_FILES: &[(&str, &[u8])] = &[\n");
 
     for file in &platform_info.files {
         let file_path = vendored_dir.join(file);
         if file_path.exists() {
-            // Use absolute path for include_bytes!
             let abs_path = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
 
-            // On Windows, canonicalize adds \\?\ prefix, which we need to handle
             let path_str = abs_path.display().to_string();
             let path_str = path_str.strip_prefix(r"\\?\").unwrap_or(&path_str);
 
-            // Escape backslashes for the string literal
             let escaped_path = path_str.replace('\\', "/");
 
             content.push_str(&format!("    (\"{}\", include_bytes!(\"{}\")),\n", file, escaped_path));
@@ -339,7 +321,6 @@ fn write_if_changed(path: &Path, content: impl AsRef<[u8]>) {
 fn load_manifest(path: &Path) -> io::Result<SlangManifest> {
     let content = fs::read_to_string(path)?;
 
-    // Simple JSON parsing without serde (to avoid build dependency)
     let version = extract_json_string(&content, "version")
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing version"))?;
 
@@ -419,8 +400,6 @@ fn get_platform_dir() -> String {
         ("macos", "x86_64") => "macos-x86_64".into(),
         ("macos", "aarch64") => "macos-aarch64".into(),
         ("android", "aarch64") => "android-aarch64".into(),
-        // Official Slang does not ship iOS zips. Embed macos-aarch64 dylibs so
-        // the crate compiles; device/simulator dlopen still needs an iOS Slang.
         ("ios", "aarch64") => "macos-aarch64".into(),
         (os, arch) => panic!("Unsupported Slang target {os}-{arch} (set GOLDY_SLANG_PLATFORM to override)"),
     }
@@ -451,7 +430,6 @@ fn download_slang_to_vendored(
 
     let zip_path = out_dir.join(&zip_name);
 
-    // Download using curl
     let status = std::process::Command::new("curl")
         .args(["-fsSL", "-o"])
         .arg(&zip_path)
@@ -462,19 +440,12 @@ fn download_slang_to_vendored(
         return Err(io::Error::other(format!("curl download failed for {}", url)));
     }
 
-    // Create temp extraction directory
     let extract_dir = out_dir.join("slang_extract");
     let _ = fs::remove_dir_all(&extract_dir);
     fs::create_dir_all(&extract_dir)?;
 
-    // Extract using platform tools.
-    //
-    // `Expand-Archive` on current windows-latest returns success and leaves the
-    // destination empty for the Slang zip, whose DLLs are present. `tar` reads
-    // that zip.
     #[cfg(target_os = "windows")]
     {
-        // bsdtar in System32 reads zip. A GNU tar earlier on PATH does not.
         let system_tar = std::env::var_os("SystemRoot").map(|root| {
             let mut path = PathBuf::from(root);
             path.push("System32");
@@ -510,7 +481,6 @@ fn download_slang_to_vendored(
         }
     }
 
-    // Find and copy all required files to vendored directory
     let mut copied = 0;
     for file_name in required_files {
         if let Some(src_path) = find_file_recursive(&extract_dir, file_name) {
@@ -537,7 +507,6 @@ fn download_slang_to_vendored(
         vendored_dir.display()
     );
 
-    // Cleanup
     let _ = fs::remove_file(&zip_path);
     let _ = fs::remove_dir_all(&extract_dir);
 

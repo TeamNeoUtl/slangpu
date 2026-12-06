@@ -482,8 +482,6 @@ impl WindowState {
             return;
         };
         let (prev_w, prev_h) = surface.size();
-        // Pipeline does not depend on surface size; skip no-op Resized events
-        // (winit often fires these on reveal) so we don't recompile Slang→DXIL.
         if prev_w == width && prev_h == height {
             return;
         }

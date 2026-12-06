@@ -182,7 +182,6 @@ impl TensorLayout {
             stride[i] = u32::try_from(s)
                 .map_err(|_| GoldyError::Validation("tensor layout: stride does not fit in u32".into()))?;
         }
-        // Rank-0 scalar: one element at `offset`.
         if self.shape.rank() == 0 {
             shape = [1; MAX_TENSOR_RANK];
             stride = [0; MAX_TENSOR_RANK];

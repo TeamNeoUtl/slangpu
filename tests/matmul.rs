@@ -65,11 +65,9 @@ fn gemm_2x3_times_3x2() {
     let _gpu = gpu_lock();
     let device = runtime();
     let ctx = submission::submission_context(&device);
-    // A = [[1, 2, 3], [4, 5, 6]]
     let a = device
         .acquire_buffer_with_data(&[1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0], BufferKind::Scattered)
         .unwrap();
-    // B = [[7, 8], [9, 10], [11, 12]]
     let b = device
         .acquire_buffer_with_data(&[7.0f32, 8.0, 9.0, 10.0, 11.0, 12.0], BufferKind::Scattered)
         .unwrap();
@@ -84,7 +82,6 @@ fn gemm_2x3_times_3x2() {
         .out(&c, MatMulView::packed())
         .record();
     let got = read_f32(&mut scheme, &c);
-    // [1*7+2*9+3*11, 1*8+2*10+3*12; 4*7+5*9+6*11, 4*8+5*10+6*12]
     assert_eq!(got, vec![58.0, 64.0, 139.0, 154.0]);
 }
 
@@ -93,7 +90,6 @@ fn gemv_reads_weighted_offset() {
     let _gpu = gpu_lock();
     let device = runtime();
     let ctx = submission::submission_context(&device);
-    // blob = [junk, junk, 1, 0, 0, 1]
     let w = device
         .acquire_buffer_with_data(&[9.0f32, 8.0, 1.0, 0.0, 0.0, 1.0], BufferKind::Scattered)
         .unwrap();
@@ -235,7 +231,6 @@ fn transposed_gemv_adds_onto_out() {
     let _gpu = gpu_lock();
     let device = runtime();
     let ctx = submission::submission_context(&device);
-    // Rows are the inner index of the product: [[1, 2, 3], [4, 5, 6]].
     let a = device
         .acquire_buffer_with_data(&[1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0], BufferKind::Scattered)
         .unwrap();
@@ -317,7 +312,6 @@ fn narrow_panel_m_and_n_1_to_4_match_reference() {
 
     for profile in [goldy::ArithmeticPolicy::Relaxed, goldy::ArithmeticPolicy::MatchRecorded] {
         for panel in 1u32..=4 {
-            // Case 1: Row panel C[panel, n] = A[panel, k] @ B[n, k]^T + beta * C (GemvPanel).
             let (m, n, k) = (panel, 99u32, 263u32);
             let a_host: Vec<f32> = (0..(m * k) as usize)
                 .map(|i| (((i * 29 + 7) % 101) as f32 - 50.0) * 0.03125)
@@ -363,7 +357,6 @@ fn narrow_panel_m_and_n_1_to_4_match_reference() {
                 }
             }
 
-            // Case 2: Row panel C[panel, n] = A[panel, k] @ B[k, n] + beta * C (GemmRowPanel).
             let (m2, n2, k2) = (panel, 301u32, 131u32);
             let a2_host: Vec<f32> = (0..(m2 * k2) as usize)
                 .map(|i| (((i * 23 + 5) % 97) as f32 - 48.0) * 0.03125)
@@ -415,7 +408,6 @@ fn narrow_panel_m_and_n_1_to_4_match_reference() {
                 }
             }
 
-            // Case 3: Column panel C[m, panel] = A[m, k] @ B[k, panel] + beta * C (Gemv / GemvPanel).
             let (m3, n3, k3) = (91u32, panel, 259u32);
             let a3_host: Vec<f32> = (0..(m3 * k3) as usize)
                 .map(|i| (((i * 19 + 11) % 103) as f32 - 51.0) * 0.03125)

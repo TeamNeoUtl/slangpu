@@ -394,7 +394,6 @@ fn expand_fn(args: ComputeArgs, func: ItemFn) -> Result<TokenStream, Error> {
         args.workgroup_size
     );
 
-    // Keep original attributes except our own compute attr if re-exported.
     let attrs: Vec<&Attribute> = func.attrs.iter().filter(|a| !is_compute_attr(a)).collect();
 
     Ok(quote! {
@@ -604,7 +603,6 @@ enum ClassifiedParam {
 }
 
 fn classify_param_type(ty: &Type) -> Result<ClassifiedParam, Error> {
-    // Resource names match shaders/goldy_exp/access.slang.
     if let Some(inner) = match_gpu_generic(ty, "Scattered") {
         let elem = element_from_type(inner)?;
         return Ok(ClassifiedParam::BufferWrite(elem));
@@ -977,9 +975,7 @@ fn lower_stmt(
             }])
         }
         SynStmt::Expr(expr, semi) => {
-            if semi.is_none() {
-                // trailing expr — treat as expression statement (or assign)
-            }
+            if semi.is_none() {}
             match expr {
                 SynExpr::Assign(a) => {
                     if let Some(collective) = try_parse_collective(&a.right, builtins, wg_x, env)? {

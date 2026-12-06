@@ -86,7 +86,6 @@ impl Visit for JsonVisitor {
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         let value_str = format!("{:?}", value);
 
-        // The "name" field is special - it's the observation point name
         if field.name() == "name" {
             self.name = Some(value_str.trim_matches('"').to_string());
             return;
@@ -151,7 +150,6 @@ where
     S: Subscriber + for<'lookup> LookupSpan<'lookup>,
 {
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
-        // Only capture events targeting "goldy"
         if !event.metadata().target().starts_with(super::TARGET) {
             return;
         }

@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Build the mdBook and reject silent breakage.
-#
-# mdBook exits 0 when an `{{#include}}` target is missing — it only logs the
-# failure — so renaming an example would quietly gut the Examples chapter. This
-# also catches internal links that point at pages the book does not build.
-#
-# Usage: scripts/check_docs_book.sh   (requires mdbook and python3 on PATH)
 
 set -euo pipefail
 
@@ -39,8 +32,6 @@ for page in root.rglob("*.html"):
         target = (page.parent / match.group(1)).resolve()
         if not target.exists():
             failures.append(f"{page}: broken link to {match.group(1)}")
-    # print.html concatenates every chapter at the book root, so chapter-relative
-    # media paths never resolve there.
     media = [] if page.name == "print.html" else re.finditer(r'<(?:video|img)[^>]*\ssrc="([^"#?:]+)"', text)
     for match in media:
         target = (page.parent / match.group(1)).resolve()

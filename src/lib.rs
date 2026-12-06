@@ -54,7 +54,6 @@ pub(crate) mod shader_timing;
 pub mod slang;
 pub mod validation_env;
 
-// Structured instrumentation for debugging and profiling
 pub(crate) mod gpu_profiler;
 pub(crate) mod instrumentation;
 pub mod tracy;
@@ -120,7 +119,6 @@ pub use task_graph::PRESENT_LEASE_SLOT_PLACEHOLDER;
 pub use temporary::Temporary;
 pub use vram_allocator::DeferredPayload;
 
-// Re-export main types
 pub use accel::{AccelInstance, AccelKind, AccelerationStructure};
 pub use buffer::StructuredBufferElement;
 pub use compute::ComputePipeline;
@@ -477,7 +475,7 @@ pub mod test_support {
         }
     }
 
-    #[allow(dead_code)] // held for RAII lock lifetime
+    #[allow(dead_code)]
     enum SerialGuard {
         None,
         Warp(MutexGuard<'static, ()>),
@@ -567,7 +565,6 @@ pub mod test_support {
                 return Self { device, _guard };
             }
 
-            // WARP: lock before `request_runtime` — adapter selection is cheap/non-racy.
             let _guard = if is_dx12_warp_adapter(&instance, &adapter) {
                 SerialGuard::Warp(warp_lib_test_serial().lock().unwrap_or_else(|e| e.into_inner()))
             } else {

@@ -44,7 +44,6 @@ public readonly struct Color : IEquatable<Color>
         (byte)(A * 255.0f),
     ];
 
-    // Predefined colors
     public static Color Black => new(0.0f, 0.0f, 0.0f, 1.0f);
     public static Color White => new(1.0f, 1.0f, 1.0f, 1.0f);
     public static Color Red => new(1.0f, 0.0f, 0.0f, 1.0f);

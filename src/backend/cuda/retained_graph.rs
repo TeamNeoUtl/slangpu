@@ -184,9 +184,6 @@ impl Drop for OwnedCudaGraph {
     }
 }
 
-// SAFETY: created, launched, and dropped only while exclusive access is held by the
-// goldy-submit worker (via this registry's mutex), or after that worker has been flushed
-// and shut down during device/context teardown.
 unsafe impl Send for OwnedCudaGraph {}
 
 /// One captured graph island plus pinned resources it references.
@@ -207,7 +204,6 @@ pub(super) struct CudaRetainedPartition {
     pub last_launch_tv: u64,
 }
 
-// SAFETY: see [`OwnedCudaGraph`].
 unsafe impl Send for CudaRetainedPartition {}
 
 /// All captured graph islands for one retainable partition key.
@@ -240,7 +236,6 @@ impl CudaRetainedProgram {
     }
 }
 
-// SAFETY: see [`OwnedCudaGraph`].
 unsafe impl Send for CudaRetainedProgram {}
 
 /// Worker-owned map of retained CUDA graph programs keyed by `(context, partition_key)`.

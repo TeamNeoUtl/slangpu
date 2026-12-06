@@ -277,9 +277,6 @@ pub(crate) fn binary(op: u32, a: TensorView<'_>, b: TensorView<'_>, out: TensorV
 /// with extent one.
 pub(crate) fn reduce(op: u32, src: TensorView<'_>, axis: usize, out: TensorView<'_>) -> Option<SemanticSite> {
     let len = *dims(src)?.get(axis)?;
-    // The kernel folds from its own starting accumulator, which bounds the reduction.
-    // It divides a mean by the length it reads at run time, which the device cannot
-    // turn into a multiply by the reciprocal; rounding keeps the constant a divisor.
     let (op, finish) = match op {
         OP_SUM => (ReduceOp::Sum, Term::arg(0)),
         OP_MEAN => (
@@ -330,7 +327,6 @@ pub(crate) fn scatter_slice(
     let source = IndexSource {
         parcel: s.parcel(index.site_parcel()?),
         element: Affine::constant(i64::try_from(index.storage_offset()).ok()?),
-        // The kernel binds every index parcel as i32.
         element_type: ElementType::I32,
         add: 0,
         modulus: None,

@@ -56,7 +56,6 @@ pub(super) struct CudaGraphicsPipeline {
     pub shader_debug_name: String,
 }
 
-// SAFETY: COM objects used under Goldy's backend lock.
 unsafe impl Send for CudaGraphicsPipeline {}
 unsafe impl Sync for CudaGraphicsPipeline {}
 
@@ -80,7 +79,6 @@ pub(super) struct CudaRenderTarget {
     pub last_dx12_fence: u64,
 }
 
-// SAFETY: see [`CudaGraphicsPipeline`].
 unsafe impl Send for CudaRenderTarget {}
 unsafe impl Sync for CudaRenderTarget {}
 
@@ -118,9 +116,6 @@ fn raster_fingerprint(
         TargetLoad::Load => 1u8.hash(&mut hash),
         TargetLoad::Discard => 2u8.hash(&mut hash),
     }
-    // Graph lowering clears BindResourcesRaw.indices into the staging table; hash the
-    // active row so bind identity changes bust retained list reuse.
-    // The slice is the indices this submission wrote, not a zero-padded row.
     for word in staging_data {
         word.hash(&mut hash);
     }
@@ -756,9 +751,6 @@ fn refresh_shared_vertex_backing(
                     .as_ref()
                     .context("CUDA/DX12: Shared VB missing backing")?,
             );
-            // CUDA writes into the import end with SignalExternalFence → last_cuda_fence.
-            // DX12 must Wait that value before Execute (device-side). Do not host-sync the
-            // context stream here: Wait on the companion fence is the interop barrier.
             backend.graph_stats.shared_vb_binds.fetch_add(1, Ordering::Relaxed);
             Ok(shared.last_cuda_fence.load(Ordering::Acquire))
         }
@@ -818,7 +810,6 @@ fn refresh_shared_vertex_backing(
             }
 
             if content_epoch == shared_epoch {
-                // Twin already matches native; still Wait if a prior DtoD fence is pending.
                 return Ok(shared.last_cuda_fence.load(Ordering::Acquire));
             }
 
@@ -831,7 +822,6 @@ fn refresh_shared_vertex_backing(
                 let (ptr, _sync) = view.device_ptr(stream);
                 ptr
             };
-            // Twin is the full parent import; view-sized copies must land at the view offset.
             let dst_ptr = shared.import.device_ptr + offset;
             unsafe { cudarc::driver::result::memcpy_dtod_async(dst_ptr, src_ptr, nbytes, stream.cu_stream()) }
                 .context("CUDA/DX12: DtoD refresh into shared VB failed")?;
@@ -892,11 +882,8 @@ pub(super) fn render_to_target(
 
     use super::buffer_phys::{CudaBufferReq, CudaPhysKind};
 
-    // Lower typed/handle binds → frame-table routing before fingerprint / record.
-    // Graph submit passes pre-built staging; standalone render_to_target rebuilds it.
     let (staging_data, lowered, has_bindings) = prepare_cuda_render_commands(backend, commands, graph_staging)?;
 
-    // Pre-declare VERTEX / SHADER so deposit→Shared can win before provisional Native sticks.
     let mut ia_handles = Vec::new();
     let mut shader_buffers = Vec::new();
     for command in &lowered {
@@ -912,7 +899,6 @@ pub(super) fn render_to_target(
                 frame_table_base,
                 ..
             } => {
-                // Indices may be empty after lowering; staging row holds the real slots.
                 let _ = (indices, frame_table_base);
             }
             RenderCommand::BindResourcesTyped { handles } => {
@@ -921,7 +907,6 @@ pub(super) fn render_to_target(
                         handle.category(),
                         ResourceCategory::Scattered | ResourceCategory::Broadcast
                     ) {
-                        // ResourceHandle.index() is the bindless slot; resolve to buffer.
                         if let Some(&buf) = backend.buffer_slots.get(&handle.index()) {
                             backend.ensure_buffer_requirements(buf, CudaBufferReq::SHADER)?;
                             if !shader_buffers.contains(&buf) {
@@ -934,8 +919,6 @@ pub(super) fn render_to_target(
             _ => {}
         }
     }
-    // Staging row may reference buffer slots without BindResourcesTyped surviving;
-    // ensure any staging index that maps to a buffer gets SHADER phys.
     for &word in &staging_data {
         if let Some(&buf) = backend.buffer_slots.get(&word) {
             backend.ensure_buffer_requirements(buf, CudaBufferReq::SHADER)?;
@@ -947,7 +930,6 @@ pub(super) fn render_to_target(
 
     let fingerprint = raster_fingerprint(backend, target, color_load, &lowered, &staging_data, &shader_buffers)?;
 
-    // Flush/sync when twin DtoD must observe in-flight native CUDA writes (IA or shader).
     let needs_twin_sync = ia_handles.iter().chain(shader_buffers.iter()).any(|handle| {
         backend
             .buffers
@@ -980,16 +962,11 @@ pub(super) fn render_to_target(
         let fence = refresh_shared_vertex_backing(backend, device, *handle, &alloc_stream)?;
         vb_wait = vb_wait.max(fence);
     }
-    // Immediate materialize/HtoD uses alloc_stream; make those bytes visible to DX12
-    // SRV/IA without a submission-worker flush (which would break retained stats).
     if any_shared {
         alloc_stream
             .synchronize()
             .context("CUDA/DX12: sync alloc stream before Shared DX12 read")?;
     }
-    // Deposit Copy → Shared publishes `last_cuda_fence` before the worker runs
-    // `cuSignalExternalSemaphoresAsync`. DX12 must not Queue.Signal a higher value
-    // until that CUDA signal is *submitted* (Wait alone is insufficient → INVALID_VALUE).
     if vb_wait > 0 {
         let worker = Arc::clone(&backend.device(device)?.submission_worker);
         worker
@@ -1116,9 +1093,7 @@ pub(super) fn render_to_target(
 
     for command in &lowered {
         match command {
-            RenderCommand::ClearDepth(_) => {
-                // Applied at pass begin (matches shipped DX12).
-            }
+            RenderCommand::ClearDepth(_) => {}
             RenderCommand::SetPipeline(pipeline_handle) | RenderCommand::SetMeshPipeline(pipeline_handle) => {
                 let pipeline = backend
                     .pipelines
@@ -1187,7 +1162,6 @@ pub(super) fn render_to_target(
                         .pipelines
                         .get(&h)
                         .context("CUDA/DX12: invalid graphics pipeline")?;
-                    // Graph lowering clears `indices` into the staging table; validate from there.
                     let staged: Vec<u32> = if raw_indices.is_empty() {
                         let n = pipeline.push_constant_slot_kinds.len();
                         let base = *frame_table_base as usize;
@@ -1310,8 +1284,6 @@ fn prepare_cuda_render_commands(
         )
     })?;
 
-    // Scheme/task-graph already lowered binds into FrameTableStaging + BindResourcesRaw
-    // (empty indices, frame_table_base set). Prefer that staging for the companion prologue.
     if let Some(data) = graph_staging {
         let has_bindings = commands.iter().any(|c| {
             matches!(

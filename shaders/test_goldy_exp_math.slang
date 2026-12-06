@@ -1,17 +1,10 @@
-// Compile-only test for goldy_exp math and primitives utilities.
-//
-// Exercises positive_mod, modelview_right, billboard_cylindrical_offset,
-// hash, scale_uv, center_uv, to_polar, smootherstep, rainbow, palette, heat.
-//
 
-// Run via: cargo test test_goldy_exp_math_compiles
 
 import goldy_exp;
 
 [goldy_compute]
 [numthreads(1, 1, 1)]
 void cs_main(Scattered<float> OUT, ThreadId id) {
-    // ── positive_mod ─────────────────────────────────────────────────────────
     OUT[0] = positive_mod(-1.0, 3.0);
     OUT[1] = positive_mod(2.5, 3.0);
     OUT[2] = positive_mod(0.0, 1.0);
@@ -21,7 +14,6 @@ void cs_main(Scattered<float> OUT, ThreadId id) {
     OUT[4] = r2.x;
     OUT[5] = r2.y;
 
-    // ── modelview_right ───────────────────────────────────────────────────────
     float4x4 m = float4x4(
         1, 0, 0, 0,
         5, 1, 0, 0,
@@ -33,7 +25,6 @@ void cs_main(Scattered<float> OUT, ThreadId id) {
     OUT[7] = right.y;
     OUT[8] = right.z;
 
-    // ── billboard_cylindrical_offset ─────────────────────────────────────────
     float3 off = billboard_cylindrical_offset(
         float3(1.0, 2.0, 3.0),
         float3(1.0, 0.0, 0.0),
@@ -43,7 +34,6 @@ void cs_main(Scattered<float> OUT, ThreadId id) {
     OUT[10] = off.y;
     OUT[11] = off.z;
 
-    // ── Hash / UV / Polar ────────────────────────────────────────────────────
     OUT[12] = hash(42.0);
     OUT[13] = hash2(float2(1.0, 2.0));
 
@@ -59,7 +49,6 @@ void cs_main(Scattered<float> OUT, ThreadId id) {
 
     OUT[18] = smootherstep(0.0, 1.0, 0.5);
 
-    // ── Color utilities ──────────────────────────────────────────────────────
     float3 rb = rainbow(0.5);
     OUT[19] = rb.r;
 
@@ -74,7 +63,6 @@ void cs_main(Scattered<float> OUT, ThreadId id) {
 
     OUT[23] = luminance(float3(1.0, 0.0, 0.0));
 
-    // Activations, including magnitudes where f32 tanh is already ±1.
     OUT[24] = goldy_tanh(0.5);
     OUT[25] = goldy_tanh(-30.0);
     OUT[26] = goldy_sigmoid(-40.0);

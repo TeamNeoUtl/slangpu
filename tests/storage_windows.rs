@@ -95,13 +95,10 @@ fn a_kernel_reads_and_writes_views_in_every_window() {
     let device = runtime(Some(RANGE));
     let ctx = submission::submission_context(&device);
     let kernel = scale_view::Kernel::prepare(&device).unwrap();
-    // 256 KiB: windows start every 32 KiB.
     let n = 64 << 10;
     let host = values(n, 0);
     let big = Tensor::from_f32(&device, TensorShape::vector(n as u32), &host).unwrap();
     let mut want = host.clone();
-    // Each view lies in a different window, the last runs to the end of the buffer, and
-    // one straddles a window start.
     for (first, len) in [(5usize, 300usize), (9000, 4000), (40_000, 777), (n - 1000, 1000)] {
         let out = Tensor::zeros(&device, TensorShape::vector(len as u32), TensorDType::F32).unwrap();
         let mut scheme = Scheme::new(&ctx);
@@ -173,8 +170,6 @@ fn products_over_many_windows_split_by_rows() {
     let device = runtime(Some(RANGE));
     let ctx = submission::submission_context(&device);
     let kernels = TensorKernels::new(&device).unwrap();
-    // k = 37 starts odd BF16 rows in a word's high half; 900 rows of either dtype span
-    // several windows.
     let (rows, k, n) = (900usize, 37usize, 3usize);
     let w = values(rows * k, 1);
     let x = values(k * n, 2);

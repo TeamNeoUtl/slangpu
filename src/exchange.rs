@@ -113,8 +113,6 @@ impl ClaimImpl for SurfaceClaimImpl {
 #[cfg(feature = "graphics")]
 impl Drop for SurfaceClaimImpl {
     fn drop(&mut self) {
-        // Raw claim values may be dropped on submit failure after publish construction
-        // (before wrapping in Claim / Submission). Cancel so Frame::drop cannot present.
         if let Some(frame) = self.frame.take() {
             frame.cancel();
         }

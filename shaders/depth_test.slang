@@ -1,5 +1,3 @@
-// 3D depth-testing shader: vertex carries (x, y, z) position and RGBA color.
-// Used by depth occlusion screenshot tests.
 
 struct VIn {
     float3 position : POSITION;

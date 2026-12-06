@@ -80,9 +80,6 @@ impl ResourceKey {
             #[cfg(feature = "graphics")]
             ResourceId::RenderTarget(h) => Some(Self::RenderTarget(h)),
             ResourceId::TransientBuffer(_) | ResourceId::TransientTexture(_) => None,
-            // SwapchainOutput, PresentLease, and Deposit are owned by scheme/surface
-            // infrastructure and not shared as ledger-tracked resources (upload parcels are
-            // stamped directly after submit).
             #[cfg(feature = "graphics")]
             ResourceId::SwapchainOutput | ResourceId::PresentLease(_) => None,
             ResourceId::Deposit(_) => None,
@@ -135,11 +132,9 @@ pub(crate) fn resource_keys_alias(a: ResourceKey, b: ResourceKey) -> bool {
 /// independently-tracked producer ranges (e.g. both fields of a partitioned buffer)
 /// contributes barriers/waits from every producer, not just the first one found.
 fn find_ledger_entry(ledger: &LedgerSnapshot, key: ResourceKey) -> Option<LedgerEntry> {
-    // Fast path: exact match — clone once and return.
     if let Some(entry) = ledger.get(&key) {
         return Some(entry.clone());
     }
-    // Fallback: merge every aliasing entry so no producer is silently dropped.
     let mut merged: Option<LedgerEntry> = None;
     for (ledger_key, entry) in ledger {
         if !resource_keys_alias(*ledger_key, key) {
@@ -202,7 +197,6 @@ fn node_usage_kind(node: &super::ir::TaskNode) -> UsageKindFlags {
         | NodeKind::CopyTextureRegion { .. }
         | NodeKind::CopyRenderTarget { .. } => UsageKindFlags::TRANSFER,
         NodeKind::BuildAccelerationStructure(_) => UsageKindFlags::TRANSFER,
-        // The device-visible footprint of a CPU dispatch is its staging copies.
         NodeKind::CpuDispatch { .. } => UsageKindFlags::TRANSFER,
     }
 }
@@ -317,13 +311,8 @@ fn merge_barrier(barriers: &mut BarrierSet, key: ResourceKey, usage: BarrierUsag
             }
         }
         #[cfg(feature = "graphics")]
-        ResourceKey::RenderTarget(_) => {
-            // BarrierSet has no RT slot; scheme-owned RTs rely on queue ordering for
-            // same-context last_reads and on foreign_reads waits for present easement.
-        }
-        ResourceKey::Accel(_) => {
-            // AS builds/reads are ordered by the graph plus backend post-build UAV/RQ barriers.
-        }
+        ResourceKey::RenderTarget(_) => {}
+        ResourceKey::Accel(_) => {}
     }
 }
 
@@ -339,15 +328,10 @@ fn apply_cross_submit_hazards_for_resource(
     wait_map: &mut HashMap<ContextHandle, u64>,
     cpu_wait_map: &mut HashMap<ContextHandle, u64>,
 ) {
-    // RAW: this reads -> hazard vs last_write
     if access.reads {
         for (ctx, tv) in sync.last_write.iter() {
             if ctx == submitting_ctx {
                 if separate_graphics && access.read_pipeline_kinds.contains(UsageKindFlags::RENDER) {
-                    // Render partitions on DX12 compute-style backends execute on the
-                    // device graphics queue while prior compute writes land on the
-                    // submitting context's compute queue. Ledger identity matches but
-                    // the physical queues differ — emit cross-queue wait + barrier.
                     let prev_write_kinds = UsageKindFlags::from_bits_truncate(
                         sync.last_write_kinds.get(ctx).unwrap_or(WRITE_KINDS_COMPUTE_TRANSFER),
                     );
@@ -384,9 +368,6 @@ fn apply_cross_submit_hazards_for_resource(
                     merge_barrier(prologue, key, usage);
                 }
             } else {
-                // Cross-context RAW: queue-wait for producer completion plus a scoped
-                // prologue on the consumer queue. Real hardware needs the barrier for
-                // UAV→shader-read visibility even after Wait.
                 let prev_write_kinds = UsageKindFlags::from_bits_truncate(
                     sync.last_write_kinds.get(ctx).unwrap_or(WRITE_KINDS_COMPUTE_TRANSFER),
                 );
@@ -408,7 +389,6 @@ fn apply_cross_submit_hazards_for_resource(
         }
     }
 
-    // WAW + WAR: this writes -> hazard vs last_write and last_reads
     if access.writes {
         for (ctx, tv) in sync.last_write.iter() {
             if ctx == submitting_ctx {
@@ -434,9 +414,6 @@ fn apply_cross_submit_hazards_for_resource(
         }
         for (ctx, tv) in sync.last_reads.iter() {
             if ctx == submitting_ctx {
-                // Same-context WAR: prior submits are strictly ordered on this queue.
-                // A live Wait on this context's own fence can wedge the queue when the
-                // waited value would be signaled by work still behind that Wait.
                 let usage = BarrierUsage {
                     src: {
                         let mut s = SlotUsageSet::default();
@@ -454,16 +431,10 @@ fn apply_cross_submit_hazards_for_resource(
                 };
                 merge_barrier(prologue, key, usage);
             } else {
-                // Cross-context WAR: retire the prior read on the CPU, not via a GPU
-                // queue Wait — pairing with a cross-context RAW live wait on the peer
-                // context can wedge both per-context queues under pipelined submit.
                 cpu_wait_map.entry(ctx).and_modify(|v| *v = (*v).max(tv)).or_insert(tv);
             }
         }
         for (ctx, tv) in sync.foreign_reads.iter() {
-            // Same-context WAR against exercised-claim reads (e.g. present easement).
-            // Prologue barriers are baked into retained CBs and stripped on resubmit;
-            // a live queue wait survives `submit_sync_waits_only`.
             wait_map.entry(ctx).and_modify(|v| *v = (*v).max(tv)).or_insert(tv);
         }
     }
@@ -1587,7 +1558,6 @@ mod tests {
         net.insert(buf_key(12), write);
         net.insert(buf_key(20), read);
         net.insert(buf_key(99), write);
-        // Ranges of stamped whole buffers, and of a stamped range, have no stamp of their own.
         let part = |parent, offset| ResourceKey::BufferRange { parent, offset, len: 4 };
         net.insert(part(10, 4), write);
         net.insert(part(12, 0), read);
@@ -1946,12 +1916,6 @@ mod tests {
         assert_eq!(sync.prologue.buffers.len(), 0, "disjoint buffer ranges must not hazard");
     }
 
-    // ---- find_ledger_entry: multi-producer aliasing -------------------------
-    //
-    // The following tests guard the fix to find_ledger_entry: when a queried
-    // key aliases *several* ledger entries, all of them must contribute to the
-    // hazard analysis, not just the first one encountered.
-
     fn range_ledger_with_two_writes(
         parent: BufferHandle,
         ctx_a: ContextHandle,
@@ -1996,7 +1960,6 @@ mod tests {
         let ledger =
             range_ledger_with_two_writes(parent, ctx, 5, UsageKindFlags::COMPUTE, ctx, 9, UsageKindFlags::COMPUTE);
 
-        // Reader spans the full [0, 64) — overlaps both [0,32) and [32,32).
         let ir = single_binding_ir(
             ResourceId::BufferRange {
                 parent,
@@ -2075,7 +2038,6 @@ mod tests {
             UsageKindFlags::TRANSFER,
         );
 
-        // [0, 48) overlaps both [0,32) and [32,32).
         let ir = single_binding_ir(
             ResourceId::BufferRange {
                 parent,
@@ -2133,7 +2095,6 @@ mod tests {
             LedgerEntry { sync: sync_c },
         );
 
-        // Consumer reads the whole parent — Buffer(parent) aliases all three ranges.
         let ir = single_binding_ir(ResourceId::Buffer(parent), NodeAccess::Read);
         let net = net_access_per_resource(&ir);
         let sync = compute_cross_submit_sync(&net, &ledger, consumer);
@@ -2179,8 +2140,6 @@ mod tests {
         let ctx = 1;
         let parent: BufferHandle = 10;
 
-        // Producer writes [0,32) and [128,32) — two disjoint ranges.
-        // Consumer reads [64,32) — overlaps neither.
         let mut sync_a = ResourceSync::default();
         sync_a.record_write(ctx, 5, UsageKindFlags::COMPUTE.bits());
         let mut sync_b = ResourceSync::default();
@@ -2232,7 +2191,6 @@ mod tests {
         let slab_buf = 10u64;
         let split_buf = 20u64;
 
-        // One shared stamp bound under 8 distinct sub-range keys (slab pattern).
         let slab_stamp = empty_stamp();
         {
             let mut s = slab_stamp.sync.lock().unwrap();
@@ -2240,7 +2198,6 @@ mod tests {
             s.record_read(ctx_peer, 21);
         }
 
-        // Two distinct stamps on disjoint sub-ranges of `split_buf`, read via whole-buffer key.
         let split_stamp_a = empty_stamp();
         let split_stamp_b = empty_stamp();
         {

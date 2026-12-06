@@ -53,7 +53,6 @@ mod tests {
 
         ctx.wait_until(tv).expect("wait");
 
-        // GPU has retired the epoch, but reclaim has not run yet.
         assert!(
             ctx.has_deferred_payloads(),
             "VRAM ring must still hold payload after wait, before flush"
@@ -139,7 +138,6 @@ mod tests {
         );
         assert!(weak.upgrade().is_none(), "payload must drop on first boundary_crossed");
 
-        // Second call for the same epoch must be a no-op (no double-free panic).
         ctx.boundary_crossed(tv);
         assert!(
             !ctx.has_deferred_payloads(),
@@ -166,13 +164,11 @@ mod tests {
 
         ctx.wait_until(tv2).expect("wait");
 
-        // High-water reclaim retires both payloads (epoch <= tv2).
         ctx.boundary_crossed(tv2);
         assert!(!ctx.has_deferred_payloads());
         assert!(weak1.upgrade().is_none());
         assert!(weak2.upgrade().is_none());
 
-        // Stale lower epoch must not panic or resurrect payloads.
         ctx.boundary_crossed(tv1);
         assert!(!ctx.has_deferred_payloads());
     }

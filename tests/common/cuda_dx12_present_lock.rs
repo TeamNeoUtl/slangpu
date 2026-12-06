@@ -6,7 +6,7 @@
 //! and concurrent integration-test processes.
 
 #![cfg(all(feature = "cuda", feature = "graphics", feature = "dx12", target_os = "windows"))]
-#![allow(dead_code)] // included from several integration binaries; not every entry is used in each
+#![allow(dead_code)]
 
 use windows::core::w;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};

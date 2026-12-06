@@ -110,7 +110,6 @@ fn scheme_compute_node_fills_buffer_with_42() {
             "{}",
             last_ffi_message()
         );
-        // WebGPU has no retained command-list replay yet, so a clean resubmit re-records.
         if goldy_instance_backend_type(instance) != GoldyBackendType::WebGpu {
             assert_eq!(stats.records, 1, "only the first submit should record");
         }

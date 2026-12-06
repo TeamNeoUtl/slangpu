@@ -117,8 +117,6 @@ impl DispatchTimer {
         if ticks.len() < 2 * n {
             return;
         }
-        // Timestamp ticks are device units; scale them onto the command buffer's GPU
-        // span, which Metal reports in seconds.
         let (gpu_start, gpu_end): (f64, f64) = unsafe { (msg_send![cb, GPUStartTime], msg_send![cb, GPUEndTime]) };
         let valid = |t: u64| t != 0 && t != u64::MAX;
         let lo = ticks.iter().copied().filter(|&t| valid(t)).min().unwrap_or(0);

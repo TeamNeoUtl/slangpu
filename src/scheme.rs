@@ -503,12 +503,6 @@ impl Drop for LeaseInner {
         };
         match backing {
             LeaseBacking::Parcel(mut parcel) => {
-                // `Scheme::drop` already waits the scheme high-water, but the last Arc is
-                // often the caller's `Lease` after the scheme is gone. Skipping this wait
-                // (the a90cff78 hole) returned backing to the transient pool while work
-                // was still in flight. Use `Parcel::wait_until_settled` (Ready is a
-                // no-op) rather than `Context::wait_until`, whose `finish_timeline_wait`
-                // deadlocks multi-window teardown when the epoch is already retired.
                 let _ = parcel.wait_until_settled();
                 let ready_after = parcel.last_referenced();
                 parcel.release_bookkeeping();
@@ -527,9 +521,7 @@ impl Drop for LeaseInner {
                 }
             }
             #[cfg(feature = "graphics")]
-            LeaseBacking::RenderTarget(_) => {
-                // Render targets are not pooled yet; dropping the backing frees the GPU object.
-            }
+            LeaseBacking::RenderTarget(_) => {}
         }
     }
 }
@@ -1147,7 +1139,6 @@ impl Scheme {
             ));
         }
         child.desc.validate_for_include(false)?;
-        // Drops a promoted fusion plan first: copied sites are keyed by recorded index.
         self.mark_structure_dirty();
         let id = self.copy_child_desc(label.into(), child);
         Ok(GroupBuilder { scheme: self, id })
@@ -1170,8 +1161,6 @@ impl Scheme {
         let outcome = f(&mut child);
         self.desc.temporaries = std::mem::take(&mut child.desc.temporaries);
         outcome?;
-        // Parameter buffers are owned by the scheme that recorded them. The child
-        // is dropped at the end of this call, so the parent keeps them alive.
         let params = std::mem::take(&mut child.matmul_param_buffers);
         let child_uses = std::mem::take(&mut child.desc.temporary_uses);
         if let Some(msg) = child.record_errors.first() {
@@ -1291,7 +1280,6 @@ impl Scheme {
                 .specialization
                 .copy_sites_mapped(&child.specialization, |node| Some(node + offset)),
             Some(plan) => {
-                // The child's sites follow its executed IR; its fused constituents start over.
                 self.specialization
                     .copy_sites_mapped(&child.specialization, |exec| Some(plan.recorded_of(exec)? + offset));
                 for c in plan.fused.iter().flat_map(|f| f.nodes.clone()) {
@@ -2375,8 +2363,6 @@ impl Scheme {
             GoldyError::Validation(format!("describe: `{label}` has no form automatic fusion can compose"))
         })?;
         self.forget_description(node.index);
-        // The scheme binds what the description binds, whether or not a region runs it:
-        // dropping a buffer only the description uses makes the next submit stale.
         for binding in &description.bindings {
             let Some(key) = ResourceKey::from_resource_id(binding.resource) else {
                 continue;
@@ -2596,7 +2582,6 @@ impl Scheme {
             }
         }
         let label = self.desc.ir.nodes[node.index()].label.clone();
-        // The node's layouts outlive the swap, so its shape facts stay certain.
         let facts = self.specialization.tensor_facts(exec as u32);
         self.specialization.register_site(
             exec as u32,
@@ -2802,7 +2787,6 @@ impl Scheme {
             if self.fusion.involves(node.index()) {
                 self.replan_fusion();
             }
-            // A site's region spans the grid it was recorded with.
             self.desc.semantic_sites.remove(&(node.index() as u32));
             self.forget_description(node.index);
             let exec = self.executed_node(node.index());
@@ -2846,7 +2830,6 @@ impl Scheme {
             if self.fusion.bakes(node.index(), param_index) {
                 self.replan_fusion();
             }
-            // A fused dispatch may not bind the slot at all.
             let executed = match self.fusion.plan() {
                 Some(plan) => plan.executed_param(node.index(), param_index),
                 None => Some((node.index(), param_index)),
@@ -2953,7 +2936,6 @@ impl Scheme {
 
     fn prepare_ir_submit(&mut self) -> Result<IrSubmitPrep, GoldyError> {
         if !self.desc.all_stamps_alive() {
-            // Dropping a retained-pool resource invalidates schemes that still bind it.
             self.submit_state.invalidate_retention(&self.ctx);
             return Err(GoldyError::StaleResource);
         }
@@ -2961,10 +2943,6 @@ impl Scheme {
         self.realize_matmul_nodes()?;
         self.step_fusion();
         if self.dirty == SchemeDirty::Structure {
-            // The previous command buffer still names these temporaries until the
-            // GPU retires it. Drop the buffer from the replay ledger first, and
-            // park the buffers it read until that timeline value. A CPU wait here
-            // would also stall fusion promotion and schemes that release nothing.
             let hold_until = self.submit_state.partition_last_tvs().iter().flatten().copied().max();
             self.submit_state.release_backend_retained_graphs(&self.ctx);
             self.lower_temporaries(hold_until)?;
@@ -2972,8 +2950,6 @@ impl Scheme {
 
         let topo_dirty = self.topology_dirty.load(Ordering::Acquire);
         {
-            // The predictor may rebind a node to a specialized variant; that rebind is a
-            // params-only mutation this same submit records.
             let _tz = crate::tracy_zone!("scheme.submit.specialization");
             let device = self.ctx.runtime().clone();
             let ir = executed_ir_mut(&mut self.desc, &mut self.fusion);
@@ -3134,14 +3110,8 @@ impl Scheme {
         }
         self.specialization.end_submit();
         self.fusion.end_submit();
-        // Standalone upload partitions never increment `PartitionSubmitResult.records`,
-        // but the first submit after IR mutation still counts as a scheme record.
-        // Params-only mutation also counts: at least one partition typically re-records,
-        // and Metal (no CB retention) still needs a visible records bump.
         let retention_recorded = part_result.records > 0;
         let recorded = retention_recorded || structurally_dirty || params_dirty;
-        // Topology edges exist to invalidate baked barriers in retained CBs — only
-        // (re)register when CB replay is enabled and we actually recorded.
         let on_record_path =
             self.submit_state.has_cb_replay() && (structurally_dirty || topo_dirty || retention_recorded);
 
@@ -3171,11 +3141,6 @@ impl Scheme {
                 self.topology_dirty.store(false, Ordering::Release);
             }
         }
-        // Params-dirty submits often mix a re-record with retained-partition hits.
-        // Count those hits even when `recorded` is true (`params_dirty` always is).
-        // Require an actual partition-level cache hit. `all_from_cache()` is also
-        // true when CB replay is disabled (fresh encodes leave `records == 0`),
-        // and those must not count as retention hits.
         if part_result.resubmit_hits > 0 {
             #[cfg(not(feature = "metal"))]
             {
@@ -3270,15 +3235,10 @@ impl Scheme {
         let submit_result = {
             let grant_count = self.desc.present_transactions.len();
             let mut present_slots = Vec::with_capacity(grant_count);
-            // Fixed-size slots indexed by grant order so partial acquires leave holes
-            // rather than shifting later bindings.
             let surface_frames: Vec<Mutex<Option<crate::surface::Frame>>> =
                 (0..grant_count).map(|_| Mutex::new(None)).collect();
-            // Parallel to surface_frames: generation snapshotted at acquire.
             let surface_generations: Vec<std::sync::Mutex<u64>> =
                 (0..grant_count).map(|_| std::sync::Mutex::new(0)).collect();
-            // Snapshot grant pools so the deferred-acquire closure does not borrow `self`
-            // across the mutable `submit_state` call below.
             let present_grant_pools: Vec<(u32, Arc<crate::swapchain_pool::SwapchainPoolInner>, u32)> = self
                 .desc
                 .present_transactions
@@ -3300,8 +3260,6 @@ impl Scheme {
                         present_grant_pools.len()
                     )));
                 }
-                // Validate every claim before converting any to Frame. A mid-loop
-                // Err after into_parts() would drop Frame and implicitly present.
                 for ((binding_id, pool, pool_lease_id), claim) in present_grant_pools.iter().zip(acquired.iter()) {
                     if !std::sync::Arc::ptr_eq(claim.pool(), pool) || claim.lease_id() != *pool_lease_id {
                         return Err(GoldyError::Backend(anyhow::anyhow!(
@@ -3332,8 +3290,6 @@ impl Scheme {
             let mut partial = crate::task_graph::PartitionSubmitResult::default();
             let mut partial_tv = self.ctx.gpu_progress();
             let result = {
-                // Deferred acquire: run Surface::begin (DXGI wait) only for bindings
-                // needed by the upcoming present partition that are not yet resolved.
                 let mut deferred_acquire = |needed: &[u32],
                                             slots: &mut Vec<ResolvedPresentSlot>|
                  -> anyhow::Result<()> {
@@ -3397,7 +3353,6 @@ impl Scheme {
 
         self.stamp_deposits_and_cpu(tv);
 
-        // Stamp each acquired frame with the timeline of the partition that wrote it.
         for (binding_id, binding_tv) in &part_result.present_binding_tvs {
             if let Some(idx) = self
                 .desc
@@ -3511,11 +3466,9 @@ impl Scheme {
                     stamp.push_pending(promise.clone());
                 }
                 resolver.resolve(tv);
-                // Referenced drawable: discard without present (same as claim.discard).
                 let claim = crate::exchange::SurfaceClaimImpl::new(frame);
                 let _ = crate::exchange::ClaimImpl::discard(Box::new(claim));
             } else {
-                // Acquired for a partition that never submitted — unsubmitted cancel.
                 frame.cancel();
             }
         }
@@ -3531,8 +3484,6 @@ impl Scheme {
         claim_generations: Vec<u64>,
         present_resolvers: Vec<Mutex<Option<PromiseResolver>>>,
     ) -> Result<Submission, GoldyError> {
-        // Resolve source WAR from the known copy/present-partition timeline immediately.
-        // Claim consumption waits for presentation independently; it must not gate source reuse.
         let mut present_claims = Vec::with_capacity(present_frames.len());
         let claim_bindings: Vec<u32> = self.desc.present_transactions.iter().map(|g| g.binding_id).collect();
         debug_assert_eq!(
@@ -3551,7 +3502,6 @@ impl Scheme {
             if let Some(resolver) = resolver {
                 match frame.as_ref().and_then(|f| f.submit_timeline()).filter(|&tv| tv != 0) {
                     Some(tv) => resolver.resolve(tv),
-                    // No usable copy timeline: abandon so the next writer is not blocked forever.
                     None => drop(resolver),
                 }
             }
@@ -3834,8 +3784,6 @@ impl Scheme {
         } else {
             NodeAccess::Write
         };
-        // Full-texture copies keep the compact `CopyTexture` node (and its present/readback
-        // variants). Partial copies use `CopyTextureRegion`.
         if full_dst && src_x == 0 && src_y == 0 && width == src.width() && height == src.height() {
             self.desc.ir.nodes.push(TaskNode {
                 group: None,
@@ -4065,8 +4013,6 @@ impl Drop for Scheme {
 
         let hw = self.ctx.high_water_timeline();
         let progress = self.ctx.gpu_progress();
-        // Skip when already retired: wait_until → finish_timeline_wait used to flush the
-        // submission worker even when progress >= hw, deadlocking multi-window teardown.
         if hw > 0 && progress < hw {
             let _ = self.ctx.wait_until(hw);
         }
@@ -4080,8 +4026,6 @@ impl Drop for Scheme {
             exec.release(&ctx);
         }
         self.temporary_storage.release_all(&ctx);
-        // Interned lease Arcs drop here (after wait_until). Pool return is in
-        // `LeaseInner::drop` when the last clone — including the caller's `Lease` — is gone.
         let _interned = std::mem::take(&mut self.desc.interned_leases);
         let _constants = std::mem::take(&mut self.desc.record_constants);
         let _pipelines = std::mem::take(&mut self.desc.interned_pipelines);
@@ -4252,11 +4196,6 @@ impl SchemeBindable for Lease<LeaseBuffer> {
     fn resolve(&self, scheme: &mut Scheme, access: ResourceAccess) -> SchemeBindResult {
         scheme.intern_lease(&self.inner);
         let parcel = self.inner.parcel();
-        // TODO(inaugural-check): enforce that the first access to a buffer lease is Write,
-        // Overwrite, or ReadWrite — never pure Read. The pool may recycle a buffer whose bytes
-        // come from a previous submission; a Read-only first access would observe stale data.
-        // This requires a per-scheme "has-been-written" bit per lease; deferred until
-        // the unique-minimal-write shape-check lands (design §8).
         (
             Some((parcel.resource_id(), Some(parcel.stamp_handle()))),
             parcel.resource_index(access),
@@ -4274,8 +4213,6 @@ impl SchemeBindable for Lease<LeaseBuffer> {
 
 impl SchemeBindable for crate::Sampler {
     fn resolve(&self, _: &mut Scheme, access: ResourceAccess) -> SchemeBindResult {
-        // Samplers carry no GPU-written data: no RAW/WAW hazard, no barrier, no stamp.
-        // Only the bindless heap index is needed.
         (None, self.resource_index(access))
     }
 }
@@ -4300,10 +4237,6 @@ impl SchemeBindable for crate::AccelerationStructure {
 
 impl SchemeBindable for crate::Texture {
     fn resolve(&self, _: &mut Scheme, access: ResourceAccess) -> SchemeBindResult {
-        // `TextureKind::Direct` storage images have no SRV; when a shader slot is reflected
-        // as read-only (ResourceAccess::Read) but the texture only has a UAV descriptor,
-        // fall back to the UAV bindless index — matching historical submit behaviour in
-        // `collect_bindless_indices_into`.
         let slot = self.resource_index(access).or_else(|| {
             if access == ResourceAccess::Read {
                 self.resource_index(ResourceAccess::Write)
@@ -4383,10 +4316,6 @@ impl<'a> SchemeNodeBuilder<'a> {
         if let Some(temp) = bindable.temporary() {
             return self.with_temporary_range(&temp, bindable.temporary_byte_range(), access);
         }
-        // The graph `access` drives barriers; the *descriptor* (SRV vs UAV) is chosen
-        // from the shader signature's reflected requirement for this slot, so a
-        // `Scattered<T>` read still binds its UAV without the caller passing raw handles.
-        // Slots with no reflected preference fall back to the graph access.
         let slot_idx = self.resource_slots.len();
         let descriptor_access = self
             .slot_access
@@ -4667,7 +4596,6 @@ impl<'a> SchemeNodeBuilder<'a> {
             }
             Err(msg) => {
                 scheme.record_errors.push(msg);
-                // Keep node numbering stable for the caller: an inert node stands in.
                 scheme.desc.ir.nodes.push(TaskNode {
                     group: None,
                     label,
@@ -4772,9 +4700,6 @@ impl<'a> SchemeNodeBuilder<'a> {
                 self.label
             );
         }
-        // Do not assert resource_slots.len() >= bindings.len(): samplers add slots
-        // without bindings, and with_buffer_dependency adds bindings without slots.
-        // Present placeholders are resolved by declaration order, not binding index.
         if self.rt_pipeline.is_none() {
             self.register_specialization_site();
             if matches!(dispatch, DispatchDim::Direct { .. }) {
@@ -4962,7 +4887,6 @@ impl SchemeCpuNodeBuilder<'_> {
         let ctx = &scheme.ctx;
         let device = ctx.runtime();
 
-        // Allocate all staging first so a failure part-way leaves nothing recorded.
         type Staging = (Option<BufferHandle>, Option<Parcel>);
         let release_staging = |staged: Vec<Staging>| {
             let mut backend = device.inner.backend.lock().unwrap();
@@ -4983,8 +4907,6 @@ impl SchemeCpuNodeBuilder<'_> {
 
         let mut staged: Vec<Staging> = Vec::with_capacity(bindings.len());
         for b in &bindings {
-            // Every access except Overwrite lets the function observe the parcel's
-            // current bytes, so it needs a device→host copy first.
             let readback = if b.access != NodeAccess::Overwrite && b.byte_size > 0 {
                 let handle = {
                     let mut backend = device.inner.backend.lock().unwrap();
@@ -5515,8 +5437,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         assert_eq!(scheme.replay_stats().records, 1);
         #[cfg(not(feature = "metal"))]
         assert_eq!(scheme.replay_stats().resubmit_hits, 0);
-        // Keep `parcel` alive: dropping a retained buffer bound to the scheme marks its
-        // stamp dead and subsequent submits return `StaleResource`.
         (scheme, node, parcel, cb)
     }
 
@@ -5587,7 +5507,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         scheme.submit().unwrap();
 
         assert_eq!(scheme.replay_stats().records, 1, "only the first submit records");
-        // Counted on every backend, including those without command-list retention.
         assert_eq!(
             scheme.replay_stats().clean_submits,
             2,
@@ -5696,7 +5615,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
                 specialization_warms: 0,
                 specialization_promotions: 0,
                 specialization_demotions: 0,
-                // Adding a node replaces the retained command buffer.
                 retained_evictions: 1,
                 ..Default::default()
             }
@@ -5727,12 +5645,10 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
                 records: 2,
                 resubmit_hits: 2,
                 topology_records: 0,
-                // Submits 2 and 4: the swap makes 3 params-dirty.
                 clean_submits: 2,
                 specialization_warms: 0,
                 specialization_promotions: 0,
                 specialization_demotions: 0,
-                // Swapping the pipeline replaces the retained command buffer.
                 retained_evictions: 1,
                 ..Default::default()
             }
@@ -5869,7 +5785,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         let (mut scheme, _buf) = recording_scheme(&device, &pool, &ctx);
         let frame = scheme.submit().unwrap();
         assert!(frame.timeline_value() > 0, "submit must return a frame token");
-        // Non-blocking: a second submit must succeed without waiting on the first frame.
         let frame2 = scheme.submit().unwrap();
         assert!(frame2.timeline_value() >= frame.timeline_value());
         frame2.wait(&ctx).unwrap();
@@ -6104,8 +6019,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         );
     }
 
-    // ---- CPU dispatch nodes -------------------------------------------------
-
     fn u32_buffer(pool: &Runtime, data: &[u32]) -> crate::Buffer {
         pool.acquire_buffer_with_data(data, BufferKind::Scattered)
             .expect("alloc buffer")
@@ -6238,28 +6151,24 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         let (allocs_before, frees_before) = mock_readback_counts(&device);
 
         let mut scheme = Scheme::new(&ctx);
-        // Two slice parameters, one binding.
         let err = scheme
             .cpu_node("bad_arity")
             .with_parcel(&buf, NodeAccess::Read)
             .dispatch(|_a: &[u32], _b: &[u32]| {})
             .unwrap_err();
         assert!(format!("{err}").contains("slice parameter"), "{err}");
-        // Read access but `&mut [T]` parameter.
         let err = scheme
             .cpu_node("bad_mut")
             .with_parcel(&buf, NodeAccess::Read)
             .dispatch(|_a: &mut [u32]| {})
             .unwrap_err();
         assert!(format!("{err}").contains("Read"), "{err}");
-        // Element size does not divide the parcel (16 bytes / 3).
         let err = scheme
             .cpu_node("bad_stride")
             .with_parcel(&buf, NodeAccess::Read)
             .dispatch(|_a: &[[u8; 3]]| {})
             .unwrap_err();
         assert!(format!("{err}").contains("multiple"), "{err}");
-        // Scalar count mismatch.
         let err = scheme
             .cpu_node("bad_scalars")
             .with_parcel(&buf, NodeAccess::Read)
@@ -6316,9 +6225,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         let c = u32_buffer(&pool, &[0; 8]);
 
         let mut scheme = Scheme::new(&ctx);
-        // wave 0: gpu writes A         | independent gpu writes C
-        // wave 0': cpu reads A, writes B (same depth as C, but must be alone)
-        // wave 1: gpu reads B
         scheme
             .node("produce_a", &pipeline)
             .with_parcel(&a, NodeAccess::Write)
@@ -6395,7 +6301,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         assert_eq!(read_u32(&mut frame, &*data), vec![2, 3, 4, 5]);
         assert_eq!(read_u32(&mut frame, &*out), vec![12, 13, 14, 15]);
 
-        // Second submission observes the uploaded result of the first.
         let mut frame = scheme.submit().expect("second submit");
         assert_eq!(read_u32(&mut frame, &*data), vec![3, 4, 5, 6]);
         assert_eq!(read_u32(&mut frame, &*out), vec![13, 14, 15, 16]);
@@ -6570,7 +6475,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         ctx.return_transient_texture(tex);
         assert!(matches!(scheme.submit(), Err(GoldyError::StaleResource)));
 
-        // Epoch-gate: mock may need progress for ready_after; wait on high water.
         let hw = ctx.high_water_timeline();
         if hw > 0 {
             let _ = ctx.wait_until(hw);
@@ -6709,10 +6613,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         assert!(err.to_string().contains("non-zero"), "unexpected error: {err}");
     }
 
-    // ------------------------------------------------------------------
-    // Texture grant tests
-    // ------------------------------------------------------------------
-
     fn texture_parcel(pool: &Runtime) -> crate::Texture {
         pool.acquire_texture(
             4,
@@ -6841,10 +6741,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         drop(texture);
         assert_eq!(loan.len(), 4 * 4 * 4);
     }
-
-    // ------------------------------------------------------------------
-    // Present-on-scheme tests
-    // ------------------------------------------------------------------
 
     #[cfg(feature = "graphics")]
     struct MockWindow;
@@ -7323,8 +7219,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
     #[cfg(feature = "graphics")]
     #[test]
     fn with_present_placeholder_in_resource_slots_when_last() {
-        // Correct ordering: with_views first, then with_present.
-        // The placeholder must end up appended to the existing resource_slots.
         let device = mock_runtime();
         let (ctx, spool) = mock_swapchain_pool(&device);
         let lease = spool.lease();
@@ -7333,16 +7227,8 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
 
         let mut scheme = Scheme::new(&ctx);
 
-        // We can't directly inspect the builder — dispatch() consumes it and pushes into IR.
-        // Instead, verify via the IR node's resource_slots.
-        scheme
-            .node("n", &pipeline)
-            // Bind a fake slot (index 42) via raw slot push, simulated here by using
-            // with_views with a ResourceHandle. We use a parcel handle for this.
-            .with_present(&lease)
-            .dispatch(1, 1, 1);
+        scheme.node("n", &pipeline).with_present(&lease).dispatch(1, 1, 1);
 
-        // Node 0 must be a Dispatch whose resource_slots end with PRESENT_LEASE_SLOT_PLACEHOLDER.
         match &scheme.desc.ir.nodes[0].kind {
             NodeKind::Dispatch { resource_slots, .. } => {
                 assert!(
@@ -7353,7 +7239,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
             other => panic!("expected Dispatch node, got {other:?}"),
         }
 
-        // Bindings must include PresentLease(0) as the last entry.
         assert!(
             scheme.desc.ir.nodes[0]
                 .bindings
@@ -7366,8 +7251,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
     #[cfg(feature = "graphics")]
     #[test]
     fn with_present_placeholder_preserved_when_with_views_follows() {
-        // Regression test: with_views called AFTER with_present must preserve
-        // the PRESENT_LEASE_SLOT_PLACEHOLDER that with_present appended.
         let device = mock_runtime();
         let (ctx, spool) = mock_swapchain_pool(&device);
         let lease = spool.lease();
@@ -7379,8 +7262,8 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         let mut scheme = Scheme::new(&ctx);
         scheme
             .node("n", &pipeline)
-            .with_present(&lease) // pushes PLACEHOLDER
-            .with_views(&[lease_tex]) // must preserve PLACEHOLDER
+            .with_present(&lease)
+            .with_views(&[lease_tex])
             .dispatch(1, 1, 1);
 
         match &scheme.desc.ir.nodes[0].kind {
@@ -7393,7 +7276,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
                     "with_views must preserve PRESENT_LEASE_SLOT_PLACEHOLDER; \
                      resource_slots: {resource_slots:?}"
                 );
-                // The user handle must still be present at slot 0.
                 assert_eq!(
                     resource_slots.len(),
                     2,
@@ -7502,8 +7384,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
     #[cfg(feature = "graphics")]
     #[test]
     fn with_present_after_sampler_submits_and_presents() {
-        // Sampler contributes a resource slot without a hazard binding, so the
-        // PresentLease binding index is 0 while the placeholder is at slot 1.
         let device = mock_runtime();
         let (ctx, spool) = mock_swapchain_pool(&device);
         let lease = spool.lease();
@@ -7554,8 +7434,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
     #[cfg(feature = "graphics")]
     #[test]
     fn with_present_after_buffer_dependency_submits_and_presents() {
-        // Dependency-only bindings omit shader slots, so PresentLease is binding
-        // index 1 while the placeholder is the only (index 0) resource slot.
         let device = mock_runtime();
         let (ctx, spool) = mock_swapchain_pool(&device);
         let lease = spool.lease();
@@ -7606,7 +7484,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
 
     #[cfg(feature = "graphics")]
     fn scheme_lease_texture_for_test(device: &Arc<Runtime>, _ctx: &Context) -> crate::types::ResourceHandle {
-        // Minimal helper: creates a retained texture parcel and returns a write handle.
         let pool = &device;
         let parcel = pool
             .acquire_texture(
@@ -7656,7 +7533,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let claim = transaction.claim(&mut submission).expect("claim");
         claim.consume().expect("consume");
         assert_eq!(mock_present_count(&device), before + 1);
-        // Timeline handle remains usable after the claim is consumed.
         let _ = handle.timeline_value();
         let err = transaction.claim(&mut submission).expect_err("second claim must fail");
         assert!(err.to_string().contains("already consumed"), "unexpected: {err}");
@@ -7765,7 +7641,7 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
 
         left_claim.consume().expect("left present");
         assert_eq!(mock_present_count(&device), before + 1);
-        drop(right_claim); // discard must not present
+        drop(right_claim);
         assert_eq!(mock_present_count(&device), before + 1);
     }
 
@@ -7930,9 +7806,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
     #[cfg(feature = "graphics")]
     #[test]
     fn eager_acquire_mixed_provenance_cancels_without_presenting() {
-        // First claim is valid; second is from the wrong pool. Validation must reject
-        // before converting either AcquiredPresent into Frame, otherwise Drop would
-        // implicitly present the already-converted frame.
         let device = mock_runtime();
         let ctx = device.create_context().unwrap();
         let left_pool = crate::swapchain_pool::SwapchainPool::new(&ctx, &MockWindow, 2).expect("left pool");
@@ -7956,7 +7829,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let wrong = left_pool
             .acquire_present(&left_pool.lease())
             .expect("acquire left again for wrong slot");
-        // Swap: grant order is left then right, but second claim is from left pool.
         let before = mock_present_count(&device);
         let err = scheme
             .submit_with_acquired_presents(vec![good, wrong])
@@ -7985,7 +7857,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
             .bind(&mut scheme, &tex_b)
             .expect_err("second bind for same lease must fail");
         assert!(err.to_string().contains("already bound"), "unexpected: {err}");
-        // First transaction still works; only one copy+grant recorded beyond the bind path.
         let copy_count = scheme
             .desc
             .ir
@@ -8065,8 +7936,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
     #[cfg(feature = "graphics")]
     #[test]
     fn surface_claim_impl_drop_cancels_without_presenting() {
-        // Raw SurfaceClaimImpl may be dropped on finish_submit_frame failure before
-        // wrapping in Claim/Submission. Drop must cancel, not present via Frame::drop.
         let device = mock_runtime();
         let (_ctx, spool) = mock_swapchain_pool(&device);
         let acquired = spool.acquire_present(&spool.lease()).expect("acquire");
@@ -8099,8 +7968,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let pipeline = mock_pipeline(&device, &mock_shader(&device));
 
         let mut scheme = Scheme::new(&ctx);
-        // Force distinct present partitions: left copy must precede a buf write that
-        // the right path reads, so binding 1 is introduced in a later wave.
         scheme
             .node("write_left", &pipeline)
             .with_parcel(&left_tex, NodeAccess::Write)
@@ -8181,7 +8048,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
             "dropping stale submission must discard, not present"
         );
 
-        // Next submit under the new generation still works.
         let mut submission2 = scheme.submit().expect("submit after resize");
         tx.claim(&mut submission2)
             .expect("fresh claim at new generation")
@@ -8240,9 +8106,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let present = register_exchange_with_copy(&mut scheme, &lease);
 
         let submission = scheme.submit().expect("submit");
-        // No read grants → finish_submit_frame keeps the present-partition tv as
-        // the submission timeline; the acquired frame must carry the same stamp
-        // so Present waits on that epoch rather than timeline_next-1.
         let ClaimKey::Present { present_idx } = present.key;
         let stamped = submission
             .present_frame_submit_timeline(present_idx as usize)
@@ -8295,7 +8158,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
     #[cfg(feature = "graphics")]
     #[test]
     fn present_exchange_submit_twice_presents_independently() {
-        // Each submit acquires a fresh swapchain frame; both must be presentable.
         let device = mock_runtime();
         let (ctx, spool) = mock_swapchain_pool(&device);
         let lease = spool.lease();
@@ -8306,7 +8168,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let mut submission1 = scheme.submit().expect("submit 1");
         let mut submission2 = scheme.submit().expect("submit 2");
 
-        // Present in order; both must succeed.
         consume_present(&present, &mut submission1);
         consume_present(&present, &mut submission2);
 
@@ -8316,10 +8177,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
     #[cfg(feature = "graphics")]
     #[test]
     fn present_exchange_scheme_records_once_per_slot() {
-        // The present-aware retention path must record the first time a given
-        // swapchain slot is seen and resubmit from cache on subsequent encounters.
-        // Because the mock backend cycles through slots, the N-th submit may
-        // record a new slot; we only assert that at least one resubmit occurs.
         let _cb = crate::test_support::CbReuseOverride::force_enabled();
         let device = mock_runtime();
         let (ctx, spool) = mock_swapchain_pool(&device);
@@ -8328,17 +8185,12 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let mut scheme = Scheme::new(&ctx);
         let present = register_exchange_with_copy(&mut scheme, &lease);
 
-        // Submit many frames; the mock backend has a fixed pool of slot ids
-        // so after depth frames we must see at least one cache hit.
         let depth = 6;
         for i in 0..depth {
             let mut submission = scheme.submit().expect(&format!("submit {i}"));
             consume_present(&present, &mut submission);
         }
 
-        // At minimum, the scheme must have recorded (not resubmitted) at most
-        // `depth` times — but with a 2-deep swapchain mock the 3rd submit
-        // should have been a slot-keyed hit.
         #[cfg(not(feature = "metal"))]
         assert!(
             scheme.replay_stats().resubmit_hits > 0,
@@ -8361,7 +8213,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let before = mock_present_count(&device);
         {
             let _frame = scheme.submit().expect("submit");
-            // Drop without calling present — must cancel, not implicitly present.
         }
         assert_eq!(
             mock_present_count(&device),
@@ -8483,8 +8334,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let resolved_tv = {
             let stamp = scheme.desc.resource_stamps().get(&key).expect("texture stamp");
             assert_eq!(stamp.pending.lock().unwrap().len(), 1);
-            // Source WAR resolves at submit from the known copy timeline. Dropping the
-            // submission discards the drawable claim without abandoning the WAR promise.
             match stamp.pending.lock().unwrap()[0].poll() {
                 PromiseState::Resolved(tv) => tv,
                 other => panic!("expected Resolved after submit, got {other:?}"),
@@ -8624,7 +8473,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
             1,
             "submit 2 claims a fresh present promise; frame 1's resolved promise must be pruned"
         );
-        // Frame 2's promise is resolved at submit from the known copy timeline.
         assert!(
             matches!(stamp.pending.lock().unwrap()[0].poll(), PromiseState::Resolved(_)),
             "frame 2 present promise must be Resolved after submit"
@@ -8643,7 +8491,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let mut scheme = Scheme::new(&ctx);
         let present = present_scheme_with_texture_copy(&mut scheme, &tex, &lease, &pipeline);
         let mut sub1 = scheme.submit().expect("submit 1");
-        // Source WAR already resolved at submit; the next submit must not wait for consume.
         let _sub2 = scheme.submit().expect("submit 2 without consuming claim 1");
         consume_present(&present, &mut sub1);
     }
@@ -8707,7 +8554,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let expected_stamp = tex.whole().stamp_handle();
 
         let mut scheme = Scheme::new(&ctx);
-        // Fine write then present copy on one Texture instance.
         scheme
             .node("fine_write", &pipeline)
             .with_parcel(&tex, NodeAccess::Write)
@@ -8745,7 +8591,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
             .get(&key)
             .expect("out_image stamp registered before submit")
             .clone();
-        // stamp_handle() returns a fresh Arc wrapper each call; the ledger cell is `sync`.
         assert!(
             Arc::ptr_eq(&registered.sync, &expected_stamp.sync),
             "fine write and present copy must share one ResourceSync ledger cell"
@@ -8777,7 +8622,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
 
         consume_present(&present, &mut sub1);
 
-        // Frame 2 submit gate folds the resolved copy easement into foreign_reads.
         let _sub2 = scheme.submit().expect("submit frame 2");
         let present_read_tv = {
             let sync = registered.sync.lock().unwrap();
@@ -8790,12 +8634,8 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
             "folded copy-read epoch must be at least the frame-1 submit tv"
         );
 
-        // Loop-carried WAR (copy read frame N, fine write frame N+1) must plan a live wait.
         let mut write_only = ResourceKeyMap::default();
-        write_only.insert(
-            key,
-            net_access_per_resource(&scheme.desc.ir)[&key], // reads+writes in IR; override for next-frame write admission
-        );
+        write_only.insert(key, net_access_per_resource(&scheme.desc.ir)[&key]);
         write_only.get_mut(&key).unwrap().reads = false;
         let ledger = {
             let sync = registered.sync.lock().unwrap().clone();
@@ -8839,7 +8679,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
 
         let mut sub1 = scheme.submit().expect("submit frame 1");
         let compute_tv = sub1.timeline_value();
-        // Source WAR resolves at submit from the known copy timeline — before claim consume.
         let copy_tv = {
             let stamp = scheme.desc.resource_stamps().get(&key).expect("out_image stamp");
             match stamp.pending.lock().unwrap()[0].poll() {
@@ -8888,7 +8727,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         assert_eq!(scheme.deposit_parcel_count(&upload), 1);
         let _sub1 = scheme.submit().unwrap();
 
-        // Mock completes submits immediately; force the physical parcel back in-flight.
         scheme.test_mark_deposit_inflight(&upload, 1_000_000);
 
         let payload_b = vec![2u8; 64];
@@ -8969,7 +8807,7 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let err = scheme.submit().expect_err("must require stage before submit");
         let msg = format!("{err}");
         assert!(msg.contains("was not written"), "unexpected error: {msg}");
-        let _ = upload; // binding kept for capacity/topology side effects
+        let _ = upload;
     }
 
     #[test]
@@ -9055,7 +8893,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let _ = scheme.submit().unwrap();
         assert_eq!(scheme.deposit_parcel_count(&upload), 1);
         drop(scheme);
-        // Drop must not panic and must release CB/parcel ownership back to the context.
         let _ = ctx.gpu_progress();
     }
 
@@ -9577,24 +9414,20 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
         let node = f.node;
         let universal = f.universal.handle;
 
-        // The first submit warms a variant baking both recorded words; it runs universal.
         frame(&mut f.scheme);
         assert_eq!(f.scheme.replay_stats().specialization_warms, 1);
         assert_eq!(variant_compiles(&device), 1);
         assert!(!f.scheme.node_is_specialized(node));
         assert_eq!(bound_pipeline(&f.scheme, node), universal);
 
-        // Words the caller never changed need no proof: the next submit promotes.
         frame(&mut f.scheme);
         let stats = f.scheme.replay_stats();
         assert_eq!(stats.specialization_promotions, 1);
         assert!(f.scheme.node_is_specialized(node));
         assert_ne!(bound_pipeline(&f.scheme, node), universal, "node now runs the variant");
-        // The promotion is a params-only re-record: the initial record plus one.
         assert_eq!(stats.records, 2);
         assert!(!f.scheme.is_dirty(), "the promoting submit left the scheme clean");
 
-        // Steady state: nothing else happens, and no submit steps the site.
         assert!(f.scheme.specialization().is_idle());
         frames(&mut f.scheme, 5);
         let stats = f.scheme.replay_stats();
@@ -9659,7 +9492,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
             .with_param(7)
             .dispatch(1, 1, 1);
         frame(&mut f.scheme);
-        // Every frame dirties the scheme through the other node.
         for i in 1..=4u32 {
             f.scheme.set_node_param(f.node, 0, i).unwrap();
             frame(&mut f.scheme);
@@ -9684,7 +9516,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
         assert_eq!(f.scheme.replay_stats().specialization_demotions, 1);
         assert!(f.scheme.is_dirty());
 
-        // Same value again: nothing to demote, and the predictor is not consulted.
         frame(&mut f.scheme);
         f.scheme.set_node_param(node, 0, 8).unwrap();
         assert_eq!(f.scheme.replay_stats().specialization_demotions, 1);
@@ -9702,8 +9533,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
         assert_eq!(variant_compiles(&device), 1);
 
         f.scheme.set_node_param(node, 0, 8).unwrap();
-        // Slot 1 was never changed: a variant baking only slot 1 is compiled and promoted
-        // while slot 0 re-earns trust.
         frames(&mut f.scheme, 2);
         assert_eq!(variant_compiles(&device), 2, "variant for {{slot 1}} alone");
         assert!(f.scheme.node_is_specialized(node));
@@ -9713,8 +9542,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
             Some(vec![Some(1), None])
         );
 
-        // Slot 0 burned a promotion, so it needs PROMOTE submits (not WARM) before it is
-        // baked; once it is, the site widens to both slots.
         frames(&mut f.scheme, PROMOTE);
         assert_eq!(variant_compiles(&device), 3, "widened variant for both slots");
         assert_eq!(f.scheme.replay_stats().specialization_promotions, 3);
@@ -9731,8 +9558,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
             f.scheme.set_node_param(node, 0, i % 2).unwrap();
             frame(&mut f.scheme);
         }
-        // The recorded word was baked at the first submit; the first flip dropped that
-        // compile before it was promoted, and the slot never holds long enough again.
         let stats = f.scheme.replay_stats();
         assert_eq!(stats.specialization_warms, 1);
         assert_eq!(stats.specialization_promotions, 0);
@@ -9745,7 +9570,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
         let pool = &device;
         let mut f = fixture(&device, &pool, &[7, 0]);
         let node = f.node;
-        // Slot 1 changes every 4th frame: enough to pass WARM, never PROMOTE.
         for i in 1..=60u32 {
             if i % 4 == 0 {
                 f.scheme.set_node_param(node, 1, i).unwrap();
@@ -9754,8 +9578,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
         }
         let stats = f.scheme.replay_stats();
         assert!(f.scheme.node_is_specialized(node), "slot 0 alone still gets promoted");
-        // One compile for {0,1}, promoted and then demoted by the first flip, one for {0};
-        // after the burn slot 1 needs PROMOTE submits it never gets.
         assert_eq!(variant_compiles(&device), 2, "warms: {}", stats.specialization_warms);
         assert_eq!(stats.specialization_promotions, 2);
         assert_eq!(stats.specialization_demotions, 1);
@@ -9775,7 +9597,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
         assert_eq!(variant_compiles(&device), 2);
         assert_eq!(f.scheme.replay_stats().specialization_promotions, 2);
 
-        // Back to 7: the slot's threshold doubled again, but the variant is cached.
         f.scheme.set_node_param(node, 0, 7).unwrap();
         frames(&mut f.scheme, 2 * PROMOTE + 2);
         let stats = f.scheme.replay_stats();
@@ -9867,7 +9688,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
             Some(vec![None])
         );
 
-        // History restarts against the new universal and promotes a variant of *it*.
         frames(&mut f.scheme, PROMOTE + 1);
         assert!(f.scheme.node_is_specialized(node));
         assert_eq!(variant_compiles(&device), 2);
@@ -9895,7 +9715,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
         let pool = &device;
         let mut f = record(&device, &pool, &[7]);
         let node = f.node;
-        // Do not wait for the compile: the job is in flight (or done) when the word changes.
         f.scheme.submit().unwrap();
         assert!(f.scheme.specialization().site_has_job(node.index() as u32));
         f.scheme.set_node_param(node, 0, 8).unwrap();
@@ -9904,7 +9723,6 @@ void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
             "cancelled on the spot"
         );
         frames(&mut f.scheme, PROMOTE + 2);
-        // The burned slot needs PROMOTE frames before it is baked again, then lands.
         assert!(f.scheme.node_is_specialized(node));
         assert_eq!(f.scheme.replay_stats().specialization_promotions, 1);
     }
@@ -10380,7 +10198,6 @@ mod fusion_plan_tests {
         frames(&mut scheme, 3);
         assert_eq!(scheme.executed_node_count(), 1);
 
-        // Reads its neighbour's element of the intermediate: may not join the region.
         k.shift
             .invoke(&p[2], &p[3], 64)
             .over_1d(64)
@@ -10449,7 +10266,6 @@ mod fusion_plan_tests {
             frames(&mut scheme, 3);
             assert_eq!(scheme.executed_node_count(), 1, "{contraction:?} relaxed");
 
-            // An integer carried between stages rounds nowhere.
             let offset = offset::Kernel::prepare(&device).unwrap();
             let mut scheme = fusing(&ctx);
             offset
@@ -10487,7 +10303,6 @@ mod fusion_plan_tests {
         let NodeKind::Dispatch { user_slots, .. } = &executed(&scheme, 0).kind else {
             unreachable!()
         };
-        // k0_count, k0_factor, k1_count, k1_bias
         assert_eq!(user_slots[3], 5.0f32.to_bits());
         frame(&mut scheme);
         assert_eq!(scheme.replay_stats().records, records + 1, "params-only re-record");
@@ -10762,7 +10577,6 @@ mod fusion_plan_tests {
             .over_1d(64)
             .record(&mut scheme, "bias")
             .unwrap();
-        // Reads a neighbour's element, so it cannot join the region.
         k.shift
             .invoke(&t, &p[2], 64)
             .over_1d(64)
@@ -10937,7 +10751,6 @@ mod fusion_plan_tests {
         let first = bound(&scheme, 0)[1];
         assert_eq!(scheme.replay_stats().records, 1, "a clean resubmit does not re-lower");
 
-        // A second chain in the same wave as the first needs a second buffer; the first keeps its own.
         k.scale
             .invoke(&p[0], &t[1], 64, 2.0)
             .over_1d(64)

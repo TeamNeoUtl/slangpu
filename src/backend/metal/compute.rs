@@ -261,7 +261,6 @@ fn resolve_host_sidecar(
             .buffers
             .get(&w.buffer)
             .with_context(|| format!("deferred host write: invalid buffer handle {}", w.buffer))?;
-        // Align with DX12's `cpu_writable_upload_mapped` gate: only CPU_WRITABLE staging.
         if !buffer_state.flags.contains(BufferFlags::CPU_WRITABLE) {
             anyhow::bail!("deferred host write requires CPU_WRITABLE buffer (handle={})", w.buffer);
         }
@@ -384,7 +383,6 @@ fn summarise_commands<'a>(commands: impl Iterator<Item = &'a super::super::GpuCo
     for cmd in commands {
         match cmd {
             super::super::GpuCommand::SetPipeline(_) => {
-                // label is attached to the following Dispatch; reset pending
                 pending_label = None;
             }
             super::super::GpuCommand::Dispatch { label, .. }
@@ -446,8 +444,6 @@ pub(super) fn create(
         .map_err(|e| anyhow::anyhow!("Failed to get compute function: {}", e))?;
     function.set_label(&shader_debug_name);
 
-    // Build via descriptor so the PSO itself carries the human-readable label
-    // (visible in Instruments / Xcode Metal Debugger).
     let desc = mtl::ComputePipelineDescriptor::new();
     desc.set_label(&shader_debug_name);
     desc.set_compute_function(Some(&function));
@@ -538,14 +534,10 @@ pub(super) fn begin_compute_encoder<'a>(
         .unwrap()
         .use_heaps_for_compute(encoder);
 
-    // Safety: `_state: &MetalState` guarantees no concurrent resource-table removals can
-    // release any backing Objective-C `MTLResource` referenced by `residency`.
     unsafe {
         residency.declare_for_compute(encoder);
     }
 
-    // Frame-table device table (not in state.buffers).  Selector is intentionally
-    // omitted: Metal shaders use absolute offsets via `_reserved[0]`, not the selector.
     const _: () = assert!(std::mem::size_of::<&mtl::ResourceRef>() == std::mem::size_of::<usize>());
     {
         let ft = logical_device.frame_table.lock().unwrap();
@@ -616,24 +608,11 @@ pub(super) fn record_commands_to_buffer<C: Borrow<GpuCommand>>(
     let mut current_pipeline: Option<&ComputePipelineState> = None;
     let debug_groups = super::metal_capture::debug_groups();
 
-    // Set to true once any GPU command (blit or compute) has been recorded
-    // into the current command buffer. The WriteBuffer CPU memcpy fast path
-    // must be skipped when this is true, because prior recorded commands
-    // (e.g. ClearBuffer fill_buffer) haven't executed yet and would overwrite
-    // the memcpy result when the command buffer is later committed.
     let mut has_recorded_gpu_work = false;
 
-    // Tracks which buffer/texture handles have been touched in the current blit
-    // encoder session. Metal does not guarantee ordering between two blit ops on
-    // the same resource within one encoder (e.g. fill_buffer → copy_from_buffer on
-    // the same buffer). We end+reopen the encoder only when the incoming command
-    // targets a handle already touched in this session; distinct-handle blit ops
-    // share the encoder and avoid the per-command encoder-open overhead.
     let mut blit_touched_bufs: Vec<super::BufferHandle> = Vec::new();
     let mut blit_touched_texs: Vec<super::TextureHandle> = Vec::new();
 
-    // `GOLDY_METAL_DISPATCH_TIMING`: one encoder per dispatch, so the frame-table push
-    // bytes must be re-applied whenever a new encoder opens.
     let mut timer = if super::dispatch_timing::enabled() {
         let dispatches = commands
             .iter()
@@ -769,11 +748,6 @@ pub(super) fn record_commands_to_buffer<C: Borrow<GpuCommand>>(
                     *offset + data.len() as u64 <= buf_state.size,
                     "WriteBuffer: write exceeds buffer bounds"
                 );
-                // Direct CPU memcpy is safe only when (a) no previously-committed GPU
-                // work is still in flight AND (b) no GPU commands have been recorded
-                // into the current command buffer. Condition (b) is critical: a prior
-                // ClearBuffer fill_buffer is recorded but hasn't executed; a CPU memcpy
-                // here would be overwritten when the command buffer commits.
                 const SMALL_WRITE_THRESHOLD: usize = 4096;
                 if gpu_idle
                     && !has_recorded_gpu_work
@@ -794,7 +768,6 @@ pub(super) fn record_commands_to_buffer<C: Borrow<GpuCommand>>(
                     }
                 }
 
-                // Slow path: consume the pre-staged belt slice for this write.
                 ensure_blit_buf!(*buf_handle);
                 let (stg_buf, stg_off) = belt_slices
                     .get(*belt_idx)
@@ -832,7 +805,6 @@ pub(super) fn record_commands_to_buffer<C: Borrow<GpuCommand>>(
                 if expected == 0 {
                     continue;
                 }
-                // Consume the pre-staged texture entry for this upload.
                 ensure_blit_tex!(*tex_handle);
                 let scratch = texture_scratches
                     .get(*tex_idx)
@@ -886,7 +858,6 @@ pub(super) fn record_commands_to_buffer<C: Borrow<GpuCommand>>(
                 if expected == 0 {
                     continue;
                 }
-                // Consume the pre-staged texture entry for this upload.
                 ensure_blit_tex!(*tex_handle);
                 let scratch = texture_scratches
                     .get(*tex_idx)
@@ -993,9 +964,6 @@ pub(super) fn record_commands_to_buffer<C: Borrow<GpuCommand>>(
                     prologue_row.unwrap_or(0) * crate::frame_table::FRAME_TABLE_ROW_STRIDE + frame_table_base;
                 let mut layout = PushLayout::default();
                 shared::fill_frame_table_dispatch(&mut layout, absolute_base, raw_user);
-                // Metal's frame table is device-level at fixed arg slots (selector
-                // unused; table at slot 1); the slots still travel via push words
-                // so the shared shader preamble reads them uniformly.
                 shared::set_frame_table_slots(
                     &mut layout,
                     crate::frame_table::FRAME_TABLE_SELECTOR_SLOT,
@@ -1084,7 +1052,6 @@ pub(super) fn record_commands_to_buffer<C: Borrow<GpuCommand>>(
                         let base = i * stride;
                         let layout_slice = &arg_data[base..base + push_size];
                         if prologue_row.is_some() {
-                            // Patch _reserved[0] to carry the absolute table row offset.
                             let mut patched = PushLayout::default();
                             bytemuck::bytes_of_mut(&mut patched).copy_from_slice(layout_slice);
                             patched._reserved[0] = patched._reserved[0].wrapping_add(row_offset);
@@ -1351,7 +1318,6 @@ pub(super) fn record_commands_to_buffer<C: Borrow<GpuCommand>>(
         }
     }
 
-    // Explicit cleanup (guard's Drop also handles early-return paths).
     end_blit!();
     end_compute!();
     if let Some(t) = timer {
@@ -1359,8 +1325,6 @@ pub(super) fn record_commands_to_buffer<C: Borrow<GpuCommand>>(
     }
     Ok(())
 }
-
-// ── Staging pre-pass ─────────────────────────────────────────────────────────
 
 type StagedBufferUpload = (mtl::Buffer, u64);
 type StagedUploads = (Vec<StagedBufferUpload>, Vec<TextureStagingEntry>, bool);
@@ -1408,7 +1372,6 @@ fn stage_uploads<C: Borrow<GpuCommand>>(
         return Ok((Vec::new(), Vec::new(), gpu_idle));
     }
 
-    // Reclaim: return completed in-flight resources to the free lists.
     {
         if let Some(sc_arc) = state.contexts.get(&ctx) {
             let mut sc = sc_arc.lock().unwrap();
@@ -1418,16 +1381,10 @@ fn stage_uploads<C: Borrow<GpuCommand>>(
         }
     }
 
-    // Pre-pass: stage data for every command that will need the slow path.
-    //
-    // We shadow `would_have_gpu_work` to mirror the `has_recorded_gpu_work`
-    // flag in `record_commands_to_buffer` so the fast-path eligibility check
-    // here is identical to the one in the command loop.
     let mut belt_slices: Vec<(mtl::Buffer, u64)> = Vec::new();
     let mut texture_scratches: Vec<TextureStagingEntry> = Vec::new();
     let mut would_have_gpu_work = false;
 
-    // Cache the device pointer once to avoid repeated HashMap lookups.
     let device_mtl: mtl::Device = state
         .devices
         .get(&device_handle)
@@ -1447,14 +1404,11 @@ fn stage_uploads<C: Borrow<GpuCommand>>(
                 if data.is_empty() {
                     continue;
                 }
-                // Extract only what we need so the borrow of state.buffers ends
-                // before we mutably borrow state.devices below.
                 let (host_mapped, contents_null) = state
                     .buffers
                     .get(buf_handle)
                     .map(|b| {
                         let mapped = b.placement.host_mapped();
-                        // `contents()` on a Private buffer aborts under Metal validation.
                         let null = !mapped || b.buffer.contents().is_null();
                         (mapped, null)
                     })
@@ -1468,8 +1422,6 @@ fn stage_uploads<C: Borrow<GpuCommand>>(
                     && !contents_null;
 
                 if fast_path {
-                    // Fast path will do a direct CPU memcpy; no staging needed.
-                    // The fast path does NOT open an encoder, so would_have_gpu_work stays as-is.
                 } else {
                     let sc_arc = state
                         .contexts
@@ -1477,7 +1429,6 @@ fn stage_uploads<C: Borrow<GpuCommand>>(
                         .context("stage_uploads: invalid context handle")?;
                     let (buf, off) = sc_arc.lock().unwrap().staging_belt.write(&device_mtl, data)?;
                     belt_slices.push((buf, off));
-                    // Slow-path WriteBuffer opens a blit encoder.
                     would_have_gpu_work = true;
                 }
             }
@@ -1536,7 +1487,6 @@ fn stage_uploads<C: Borrow<GpuCommand>>(
                 texture_scratches.push(entry);
                 would_have_gpu_work = true;
             }
-            // Commands that open an encoder set would_have_gpu_work.
             GpuCommand::ClearBuffer { .. }
             | GpuCommand::CopyBuffer { .. }
             | GpuCommand::CopyTexture { .. }
@@ -1573,9 +1523,6 @@ pub(super) fn submit(
     commands: &[GpuCommand],
     sync: Option<&SubmitSync>,
 ) -> Result<TimelineValue> {
-    // Metal encode (`new_command_buffer`, encoders, argument buffers) autoreleases.
-    // The render thread has no NSRunLoop pool, so drain here or malloc_blocks climb
-    // by tens per Scheme::submit (Clock canvas ~40, present ~36, encode ~20).
     let result = autoreleasepool(|| submit_inner(state, ctx, commands, sync));
     result
 }
@@ -1638,7 +1585,6 @@ fn submit_inner(
     let command_buffer_ref = owned_command_buffer.as_ref();
     encode_wait_for_epochs(state, command_buffer_ref, sync)?;
 
-    // Reclaim and pre-stage all uploads before recording.
     let (belt_slices, texture_scratches, gpu_idle) = stage_uploads(state, ctx, device_handle, commands)?;
 
     let mut accel_uploads = {
@@ -1693,9 +1639,7 @@ fn submit_inner(
         true,
         Some(compute_commit_instant),
     )?;
-    // CaptureSession drops here (after commit) and stops the capture.
 
-    // Post-submit: tag in-flight staging resources with the timeline signal value.
     if let Some(sc_arc) = state.contexts.get(&ctx) {
         let mut sc = sc_arc.lock().unwrap();
         sc.staging_belt.finish(signal_value);
@@ -1712,8 +1656,6 @@ fn submit_inner(
             super::frame_table::record_submission_for_device(ld, row, signal_value);
         }
     }
-    // Drain per-context deletion queue on the context's own clock (hot path),
-    // then the device-level queue as the async GC safety net (see issue #190).
     if let Some(ld) = state.devices.get(&device_handle) {
         if let Some(sc_arc) = state.contexts.get(&ctx) {
             let mut sc = sc_arc.lock().unwrap();
@@ -1867,9 +1809,6 @@ fn submit_graph_inner(
     let command_buffer_ref = owned_command_buffer.as_ref();
     encode_wait_for_epochs(state, command_buffer_ref, sync)?;
 
-    // Pre-pass: collect all compute commands across the entire graph into a flat
-    // list, run the staging pre-pass once, then replay the graph using shared
-    // belt/tex indices that advance across compute batches.
     let all_compute_cmds: Vec<&GpuCommand> = commands
         .iter()
         .filter_map(|c| {
@@ -1883,12 +1822,6 @@ fn submit_graph_inner(
 
     let (belt_slices, texture_scratches, gpu_idle) = stage_uploads(state, ctx, device_handle, &all_compute_cmds)?;
 
-    // Walk GraphCommands, collecting contiguous compute batches and recording
-    // render passes inline. Encoder transitions within a single command buffer
-    // provide implicit full pipeline barriers on Metal.
-    //
-    // belt_idx and tex_idx advance across all compute-batch calls to
-    // record_commands_to_buffer so they consume the single pre-pass result.
     let mut accel_uploads = {
         let ld = state.devices.get(&device_handle).context("Invalid device handle")?;
         let residency = resolve_context_residency(state, ctx, ld);
@@ -1908,7 +1841,6 @@ fn submit_graph_inner(
                     color_load,
                     commands: render_cmds,
                 } => {
-                    // Flush any pending compute work first.
                     if !compute_batch.is_empty() {
                         record_commands_to_buffer(
                             state,
@@ -1967,7 +1899,6 @@ fn submit_graph_inner(
             }
         }
 
-        // Flush trailing compute work.
         if !compute_batch.is_empty() {
             record_commands_to_buffer(
                 state,
@@ -1987,7 +1918,6 @@ fn submit_graph_inner(
         accel_uploads
     };
 
-    // Signal timeline and commit — same pattern as `submit`.
     let ld = state
         .devices
         .get(&device_handle)
@@ -2017,7 +1947,6 @@ fn submit_graph_inner(
         None,
     )?;
 
-    // Post-submit: tag in-flight staging resources with the timeline signal value.
     if let Some(sc_arc) = state.contexts.get(&ctx) {
         let mut sc = sc_arc.lock().unwrap();
         sc.staging_belt.finish(signal_value);
@@ -2038,8 +1967,6 @@ fn submit_graph_inner(
             }
         }
     }
-    // Drain per-context deletion queue on the context's own clock (hot path),
-    // then the device-level queue as the async GC safety net (see issue #190).
     if let Some(ld) = state.devices.get(&device_handle) {
         if let Some(sc_arc) = state.contexts.get(&ctx) {
             let mut sc = sc_arc.lock().unwrap();
@@ -2525,7 +2452,6 @@ pub(super) fn submit_graph_and_retain(
     key: u64,
     sync: Option<&SubmitSync>,
 ) -> Result<TimelineValue> {
-    // Evict only the slot for this key; other schemes' retained graphs are unaffected.
     let _ = remove_retained_graph(state, ctx, key);
     submit_graph(state, ctx, commands, Some(key), sync).inspect_err(|e| {
         tracing::error!(

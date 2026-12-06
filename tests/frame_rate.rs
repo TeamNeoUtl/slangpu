@@ -219,7 +219,6 @@ fn changing_dispatch_size_does_not_stall_on_row_eviction() {
     if timing_assertions_enabled(&device) {
         assert!(p50 < 5_000.0, "case D p50 {p50:.1} us");
     }
-    // One replacement per frame after the first record, not a 512-row cliff.
     assert!(
         evictions <= u64::from(FRAMES),
         "evictions {evictions} climbed past one replacement per frame"

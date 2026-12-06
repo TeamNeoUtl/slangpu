@@ -251,7 +251,6 @@ impl CpuComputeKernel {
     /// `buffers` is one entry per [`CpuParamSlot::Buffer`] in layout order (or, when
     /// the layout is empty, one entry per bound resource index).
     pub(crate) fn dispatch_host(&self, groups: [u32; 3], buffers: &[CpuHostBufferView], scalars: &[u32]) -> Result<()> {
-        // SAFETY: the CPU backend uniquely borrows parcel storage for this call.
         let mut bindings = unsafe { self.bindings_from_host(buffers, scalars)? };
         self.dispatch(groups, &mut bindings)
     }
@@ -428,7 +427,6 @@ pub(crate) fn compile_shader(
     let launch = extract_cuda_compute_launch_layout(source, defines).map_err(|e| anyhow::anyhow!("{e}"))?;
     for kind in &launch {
         match kind {
-            // Host-callable kernels read tensor offsets from the metadata parcel.
             CudaLaunchArgKind::Buffer | CudaLaunchArgKind::Scalar | CudaLaunchArgKind::LaunchWord { .. } => {}
             CudaLaunchArgKind::SampledTexture { element } => {
                 anyhow::bail!("CPU backend is compute-only: Interpolated<{element}> is not supported")

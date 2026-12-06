@@ -25,7 +25,7 @@ pub struct GoldyClaim {
 
 /// Opaque handle to a stable present lease from a surface exchange.
 pub struct GoldyPresentLease {
-    #[allow(dead_code)] // owned; dropped on destroy / Box drop
+    #[allow(dead_code)]
     pub(crate) inner: goldy::swapchain_pool::PresentLease,
 }
 

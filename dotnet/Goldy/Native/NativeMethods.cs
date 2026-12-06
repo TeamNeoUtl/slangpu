@@ -10,9 +10,6 @@ internal static partial class NativeMethods
 {
     private const string LibName = "goldy_ffi";
 
-    // ========================================================================
-    // Error handling
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_get_last_error")]
     internal static partial nint GetLastError();
@@ -26,9 +23,6 @@ internal static partial class NativeMethods
         return ptr == nint.Zero ? null : Marshal.PtrToStringUTF8(ptr);
     }
 
-    // ========================================================================
-    // Instance
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_instance_create")]
     internal static partial nint InstanceCreate();
@@ -48,9 +42,6 @@ internal static partial class NativeMethods
     [LibraryImport(LibName, EntryPoint = "goldy_instance_create_runtime_for_adapter")]
     internal static partial nint InstanceCreateRuntimeForAdapter(nint instance, uint adapterId);
 
-    // ========================================================================
-    // Runtime
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_runtime_destroy")]
     internal static partial void RuntimeDestroy(nint runtime);
@@ -66,9 +57,6 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.U1)]
     internal static partial bool RuntimeHasLibrary(nint runtime, string name);
 
-    // ========================================================================
-    // Shader
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_shader_create", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial nint ShaderCreate(nint device, string source);
@@ -79,9 +67,6 @@ internal static partial class NativeMethods
     [LibraryImport(LibName, EntryPoint = "goldy_shader_builtin_vertex_color_2d")]
     internal static partial nint ShaderBuiltinVertexColor2D();
 
-    // ========================================================================
-    // Pipeline
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_render_pipeline_create")]
     internal static partial nint RenderPipelineCreate(nint device, nint vertexShader, nint fragmentShader, in RenderPipelineDescNative desc);
@@ -89,9 +74,6 @@ internal static partial class NativeMethods
     [LibraryImport(LibName, EntryPoint = "goldy_render_pipeline_destroy")]
     internal static partial void RenderPipelineDestroy(nint pipeline);
 
-    // ========================================================================
-    // Compute
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_compute_pipeline_create")]
     internal static partial nint ComputePipelineCreate(nint device, nint computeShader);
@@ -99,9 +81,6 @@ internal static partial class NativeMethods
     [LibraryImport(LibName, EntryPoint = "goldy_compute_pipeline_destroy")]
     internal static partial void ComputePipelineDestroy(nint pipeline);
 
-    // ========================================================================
-    // Sampler
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_sampler_create")]
     internal static partial nint SamplerCreate(nint device, in SamplerDescNative desc);
@@ -112,9 +91,6 @@ internal static partial class NativeMethods
     [LibraryImport(LibName, EntryPoint = "goldy_sampler_destroy")]
     internal static partial void SamplerDestroy(nint sampler);
 
-    // ========================================================================
-    // Context
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_context_create")]
     internal static partial nint ContextCreate(nint device);
@@ -126,9 +102,6 @@ internal static partial class NativeMethods
     internal static partial nint ContextLeaseRenderTarget(
         nint ctx, uint width, uint height, TextureFormat format, [MarshalAs(UnmanagedType.U1)] bool hasDepth, DepthFormat depthFormat);
 
-    // ========================================================================
-    // Scheme
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_scheme_create")]
     internal static partial nint SchemeCreate(nint ctx);
@@ -233,9 +206,6 @@ internal static partial class NativeMethods
     [LibraryImport(LibName, EntryPoint = "goldy_present_lease_destroy")]
     internal static partial void PresentLeaseDestroy(nint lease);
 
-    // ========================================================================
-    // MemoryExchange / Deposit
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_memory_exchange_create")]
     internal static partial nint MemoryExchangeCreate(nint ctx);
@@ -259,9 +229,6 @@ internal static partial class NativeMethods
     internal static partial GoldyResult DepositTransactionWrite(
         nint transaction, ulong offset, nint data, nuint dataSize);
 
-    // ========================================================================
-    // Runtime acquire / Parcel
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_runtime_acquire_buffer")]
     internal static partial nint RuntimeAcquireBuffer(
@@ -327,9 +294,6 @@ internal static partial class NativeMethods
     [LibraryImport(LibName, EntryPoint = "goldy_parcel_byte_size")]
     internal static partial ulong ParcelByteSize(nint parcel);
 
-    // ========================================================================
-    // SurfaceExchange / Transaction / Claim
-    // ========================================================================
 
     [LibraryImport(LibName, EntryPoint = "goldy_surface_exchange_create_win32")]
     internal static partial nint SurfaceExchangeCreateWin32(nint ctx, nint hwnd, uint depth);

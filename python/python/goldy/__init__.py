@@ -21,12 +21,8 @@ Example:
 import os as _os
 from pathlib import Path as _Path
 
-# PyPI wheels may ship slang-compiler next to this package; prefer that over cache.
-# Editable dev installs embed Slang at compile time — this block is a no-op unless
-# build-slang.py was run for a release wheel layout.
 if "GOLDY_SLANG_PATH" not in _os.environ:
     _package_dir = _Path(__file__).parent
-    # Determine library name based on platform
     import sys as _sys
     if _sys.platform == "win32":
         _slang_lib = "slang-compiler.dll"
@@ -40,9 +36,7 @@ if "GOLDY_SLANG_PATH" not in _os.environ:
         _os.environ["GOLDY_SLANG_PATH"] = str(_slang_path)
 
 from goldy._goldy import (
-    # Exception
     GoldyError,
-    # Enums
     DeviceType,
     BackendType,
     TextureFormat,
@@ -54,12 +48,10 @@ from goldy._goldy import (
     DepthFormat,
     CompareFunction,
     TargetLoad,
-    # Types
     Color,
     VertexAttribute,
     VertexBufferLayout,
     DepthStencilState,
-    # Core classes
     Instance,
     Adapter,
     Runtime,
@@ -81,16 +73,12 @@ from goldy._goldy import (
     Transaction,
     Claim,
     NodeAccess,
-    # Shader builtins
     Builtins,
-    # Compute
     ComputePipeline,
 )
 
 __all__ = [
-    # Exception
     "GoldyError",
-    # Enums
     "DeviceType",
     "BackendType",
     "TextureFormat",
@@ -102,12 +90,10 @@ __all__ = [
     "DepthFormat",
     "CompareFunction",
     "TargetLoad",
-    # Types
     "Color",
     "VertexAttribute",
     "VertexBufferLayout",
     "DepthStencilState",
-    # Core classes
     "Instance",
     "Adapter",
     "Runtime",
@@ -129,9 +115,7 @@ __all__ = [
     "Transaction",
     "Claim",
     "NodeAccess",
-    # Shader builtins
     "Builtins",
-    # Compute
     "ComputePipeline",
 ]
 

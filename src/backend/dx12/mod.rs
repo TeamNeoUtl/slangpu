@@ -164,9 +164,9 @@ pub(super) fn install_debug_layer_exception_handler() {
                 0
             };
             if code == D3D12_DEBUG_LAYER_EXCEPTION {
-                -1 // EXCEPTION_CONTINUE_EXECUTION
+                -1
             } else {
-                0 // EXCEPTION_CONTINUE_SEARCH
+                0
             }
         }
         unsafe {
@@ -208,8 +208,6 @@ impl Dx12Backend {
     pub fn with_validation(validation: crate::Validation) -> Result<Self> {
         tracing::info!("Initializing DX12 backend");
 
-        // Initialise API call logger (GOLDY_API_LOG) as early as possible so even
-        // device-creation calls can be captured if desired.
         api_log::init();
 
         let shared = process_shared::process_shared()?;
@@ -226,7 +224,6 @@ impl Dx12Backend {
             });
         }
 
-        // Create Slang compiler
         let slang_compiler = crate::slang::SlangCompiler::new().context("Failed to create Slang compiler")?;
 
         let state = Dx12State {
@@ -297,11 +294,6 @@ impl Dx12Backend {
             }
             let _ = logical_device.submission_worker.flush();
             let _ = self.wait_for_gpu(device_handle, &logical_device);
-            // Advance timeline_next past the value consumed by wait_for_gpu so that
-            // flush_deletion_queue's per-buffer Signal calls use fresh, strictly-increasing
-            // fence values. Without this, PendingDeletion::Buffer re-signals the same value
-            // that wait_for_gpu already used, violating D3D12's monotonic fence requirement
-            // and causing an abnormal process exit (exit code 2173) on teardown.
             logical_device
                 .timeline_next
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -439,13 +431,9 @@ impl Drop for Dx12Backend {
     fn drop(&mut self) {
         tracing::info!("Shutting down DX12 backend");
 
-        // Hold the process-wide lifetime lock across the whole backend drop so another
-        // thread cannot create/destroy a device or finish_destroy a context while we
-        // release DXGI/D3D12 process state.
         let _lifetime = DEVICE_LIFETIME_LOCK.lock().unwrap();
         let device_handles: Vec<_> = self.state.devices.keys().copied().collect();
         for handle in device_handles {
-            // Already holding DEVICE_LIFETIME_LOCK; call the body without re-locking.
             self.destroy_device_inner_locked(handle);
         }
     }
@@ -524,7 +512,6 @@ impl crate::backend::GpuBackendTimelineWait for Dx12Backend {
             .context("Invalid context handle")?
             .1
             .clone();
-        // Detect TDR: device removal signals all fences with u64::MAX.
         let completed = unsafe { fence.GetCompletedValue() };
         if completed == u64::MAX {
             if let Some(ld) = self.state.devices.get(&device_handle) {
@@ -540,9 +527,6 @@ impl crate::backend::GpuBackendTimelineWait for Dx12Backend {
             }
             anyhow::bail!("GPU device removed (TDR)");
         }
-        // Clamp to this context's own completed value: `value` is already in `ctx`'s own
-        // timeline space (the caller obtained it from `ctx`'s own submits), and the
-        // per-context deletion queue is only ever compared against `ctx`'s own fence.
         let drain_to = value.min(completed);
         if let Some(ld) = self.state.devices.get(&device_handle) {
             if let Some(sc_arc) = self.state.contexts.read().unwrap().get(&ctx).cloned() {
@@ -1076,7 +1060,6 @@ impl GpuBackend for Dx12Backend {
                 ld.submission_worker.wait_submitted(value)?;
             }
         }
-        // Find the context that submitted value (or past it) and wait on its fence.
         let fence = {
             let fences = self.state.context_fences.read().unwrap();
             fences.iter().find_map(|(_, (dev, fence, seq))| {
@@ -1090,7 +1073,6 @@ impl GpuBackend for Dx12Backend {
         if let Some(fence) = fence {
             utils::wait_for_fence(&fence, value)?;
         } else if context::device_retired(&self.state, device) < value {
-            // Present copies and other device-fence work may not map to a context fence.
             if let Some(ld) = self.state.devices.get(&device) {
                 utils::wait_for_fence(&ld.fence, value)?;
             }
@@ -1494,8 +1476,6 @@ impl GpuBackend for Dx12Backend {
             .get(&ctx)
             .map(|sc| sc.lock().unwrap().deletion_queue.pending_len())
             .unwrap_or(0);
-        // Per-context count only: device-global queue holds foreign/legacy destroys
-        // and must not pollute this context's reclaim horizon (see scheme_two_contexts_reclaim_independently).
         ctx_pending
     }
 

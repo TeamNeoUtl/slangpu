@@ -50,7 +50,6 @@ fn end_frame_externally_ordered_leaves_ring_empty() {
     assert_eq!(orch.pending_frames(), 0);
     assert!(!orch.has_open_frame());
 
-    // Next begin must not block: no retirement slot was created.
     let h2 = orch.begin_frame().expect("begin 2");
     orch.end_frame_externally_ordered(h2).expect("end 2");
     assert_eq!(orch.pending_frames(), 0);

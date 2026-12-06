@@ -670,7 +670,6 @@ fn affine_alpha_eq(a: &Affine, b: &Affine, pairs: &[(IndexVar, IndexVar)]) -> bo
         let sym = match sym {
             Sym::Index(v) => match pairs.iter().rev().find(|(x, _)| *x == v) {
                 Some(&(_, w)) => Sym::Index(w),
-                // Free in `a` but bound in `b`: the names coincide, the variables do not.
                 None if pairs.iter().any(|&(_, w)| w == v) => return false,
                 None => sym,
             },

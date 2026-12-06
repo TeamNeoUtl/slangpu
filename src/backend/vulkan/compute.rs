@@ -38,7 +38,6 @@ fn buffer_stride_for_bindless_index(
     index: u32,
     cat: crate::types::ResourceCategory,
 ) -> Option<u32> {
-    // Uniform and storage buffers use separate bindless array indices; both may be 0.
     for b in buffers.values() {
         if b.device_handle != device_handle {
             continue;
@@ -204,8 +203,6 @@ fn slot_usage_to_vk_stage(usage: &SlotUsageSet, on_graphics_queue: bool) -> vk::
         if on_graphics_queue {
             flags |= vk::PipelineStageFlags2::ALL_GRAPHICS;
         } else {
-            // Render partitions run on the device graphics queue; cross-queue ordering
-            // is via timeline waits — compute CBs only need compute-valid stages.
             flags |= vk::PipelineStageFlags2::COMPUTE_SHADER;
         }
     }
@@ -298,12 +295,10 @@ fn slot_usage_to_vk_access(usage: &SlotUsageSet, for_buffer: bool, on_graphics_q
     let mut flags = vk::AccessFlags2::empty();
     if usage.kinds.contains(UsageKindFlags::COMPUTE) {
         if usage.access == NodeAccessUnion::Write {
-            // we don't track writes independently of reads, so we have to be conservative here
             flags |= vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::SHADER_READ;
         } else {
             flags |= vk::AccessFlags2::SHADER_READ;
         }
-        // DRAW_INDIRECT reads are always reads.
         flags |= vk::AccessFlags2::INDIRECT_COMMAND_READ;
     }
     if usage.kinds.contains(UsageKindFlags::TRANSFER) {
@@ -315,9 +310,6 @@ fn slot_usage_to_vk_access(usage: &SlotUsageSet, for_buffer: bool, on_graphics_q
     }
     if usage.kinds.contains(UsageKindFlags::RENDER) {
         if for_buffer || !on_graphics_queue {
-            // Buffer read by vertex/pixel shader inside a render pass → SHADER_READ.
-            // Cross-queue render ordering is via timeline waits; compute CBs only
-            // need shader-valid access.
             if usage.access == NodeAccessUnion::Write {
                 flags |= vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::SHADER_READ;
             } else {
@@ -626,9 +618,6 @@ fn reap_signaled_fences(view: &VulkanSubmitView<'_>) {
                     logical_device.device.destroy_fence(fence, None);
                 }
             }
-            // Texture staging for fence-pool submissions is pooled via
-            // TextureStagingPool::release with the fence token as the timeline value;
-            // reclaim happens in the next submit cycle once the pool sees completion.
         }
     }
 }
@@ -643,19 +632,16 @@ pub(super) fn create(
 ) -> Result<ComputePipelineHandle> {
     let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
 
-    // Always use bindless pipeline layout
     let pipeline_layout = logical_device
         .bindless_pipeline_layout
         .context("Bindless pipeline layout required")?;
-    let owns_layout = false; // Don't own - global bindless layout
+    let owns_layout = false;
 
-    // Compute shader stage
     let cs_stage = vk::PipelineShaderStageCreateInfo::default()
         .stage(vk::ShaderStageFlags::COMPUTE)
         .module(cs_module)
         .name(c"main");
 
-    // Pipeline robustness (core in Vulkan 1.4): OOB descriptor access returns zero
     let mut robustness = vk::PipelineRobustnessCreateInfoEXT::default()
         .storage_buffers(vk::PipelineRobustnessBufferBehaviorEXT::ROBUST_BUFFER_ACCESS_2)
         .uniform_buffers(vk::PipelineRobustnessBufferBehaviorEXT::ROBUST_BUFFER_ACCESS_2)
@@ -705,7 +691,6 @@ pub(super) fn destroy(
             unsafe {
                 let _ = logical_device.synchronized_device_wait_idle();
                 logical_device.device.destroy_pipeline(pipeline.pipeline, None);
-                // Only destroy layout if we own it (not the global bindless layout)
                 if pipeline.owns_layout {
                     logical_device.device.destroy_pipeline_layout(pipeline.layout, None);
                 }
@@ -728,18 +713,8 @@ pub(super) fn submit_with_scope(
     let mut commands = commands.to_vec();
     crate::frame_table::lower_gpu_commands(&mut commands);
     let _tz = tracy_zone!("vk.submit");
-    // Detect WriteBuffer up-front so we can skip all the staging-belt /
-    // fence-pool maintenance when this submit has no host→GPU uploads.
-    // The next WriteBuffer-bearing submit will reclaim/reap any debris.
     let has_write_buffer = commands.iter().any(|c| matches!(c, GpuCommand::WriteBuffer { .. }));
 
-    // Reap any previously-submitted fences that have already signaled. Keeps
-    // the pool bounded when callers don't wait on every intermediate submit.
-    // Belt before reap: need live VkFence handles to poll completion.
-    //
-    // For timeline-keyed staging chunks (standalone-submit path) we also need the
-    // current device timeline counter so `reclaim` knows which chunks are safe to
-    // recycle without reaching into `compute_fence_pool`.
     let has_write_texture = commands.iter().any(|c| {
         matches!(
             c,
@@ -776,11 +751,8 @@ pub(super) fn submit_with_scope(
         }
     }
 
-    // Belt slices for DEVICE_LOCAL WriteBuffer copies (same iteration order as command loop).
     let mut belt_slices: Vec<(vk::Buffer, u64)> = Vec::new();
 
-    // Pre-pass: stage CPU data for WriteBuffer commands (needs mutable belt
-    // access before we borrow state immutably for the command loop).
     if has_write_buffer {
         for command in &commands {
             if let GpuCommand::WriteBuffer {
@@ -789,8 +761,6 @@ pub(super) fn submit_with_scope(
                 data,
             } = command
             {
-                // Extract Copy fields from the buffer state so the borrow ends
-                // before we take a mutable borrow of view.contexts for the belt.
                 let (host_mapped, is_storage, buf_device, buf_memory) = {
                     let buffers_read = view.buffers.read().unwrap();
                     let buf = buffers_read
@@ -956,9 +926,6 @@ pub(super) fn submit_with_scope(
     let (cmd, belt_idx, _texture_upload_idx, frame_table_row, accel_uploads) = {
         let logical_device = view.devices.get(&device_handle).context("Invalid device handle")?;
 
-        // Cross-submission acquire: make prior submit's writes visible to this
-        // CB's reads. Same-queue execution ordering is guaranteed by Vulkan but
-        // memory visibility is not. Skipped when epoch-driven scoped sync is active.
         if SubmitSync::use_legacy_acquire_from(sync) {
             record_legacy_acquire_barrier(&logical_device.device, cmd, false);
         }
@@ -992,7 +959,6 @@ pub(super) fn submit_with_scope(
             }
         }
 
-        // Track current pipeline for resource slot binding
         let mut current_pipeline: Option<ComputePipelineHandle> = None;
         let mut current_rt: Option<super::RayTracingPipelineHandle> = None;
         let mut belt_idx = 0usize;
@@ -1000,7 +966,6 @@ pub(super) fn submit_with_scope(
         let mut accel_uploads = Vec::new();
         let mut row_guard = super::frame_table::RowReservation::new(&scope.frame_table);
 
-        // Process commands (same logic as dispatch)
         for command in &commands {
             match command {
                 GpuCommand::FrameTableStaging { data } => {
@@ -1154,8 +1119,6 @@ pub(super) fn submit_with_scope(
                     let pipeline_layout = current_pipeline
                         .and_then(|h| pipelines_read.entries.get(&h))
                         .map(|p| p.layout);
-                    // Arg data is built during context-agnostic lowering; patch in
-                    // this context's frame-table slots (`_rs1`/`_rs2`) at record time.
                     let mut patched_args = arg_data.to_vec();
                     crate::backend::shared::patch_dispatch_batch_frame_table_slots(
                         &mut patched_args,
@@ -1286,12 +1249,6 @@ pub(super) fn submit_with_scope(
                                 })
                             })
                             .collect();
-                        // Textures: emit per-image ImageMemoryBarrier2 with layout
-                        // tracking. Storage images are created UNDEFINED and must
-                        // transition to GENERAL on first use; GENERAL→GENERAL on
-                        // subsequent frames carries only the execution/memory
-                        // dependency (same effect as the old global MemoryBarrier2
-                        // but formally correct and handles cold-start).
                         let tex_img: Vec<vk::ImageMemoryBarrier2> = tex_entries
                             .iter()
                             .filter_map(|(h, usage)| {
@@ -1374,8 +1331,6 @@ pub(super) fn submit_with_scope(
                             .context("WriteBuffer: invalid buffer handle")?;
                         (bs.is_storage, bs.host_mapped, bs.buffer)
                     };
-                    // HOST_VISIBLE / CPU_READABLE paths were handled in the pre-pass;
-                    // DEVICE_LOCAL storage uses the staging belt (see pre-pass).
                     if is_storage && host_mapped.is_none() {
                         let (stg, stg_off) = belt_slices
                             .get(belt_idx)
@@ -1429,8 +1384,6 @@ pub(super) fn submit_with_scope(
                     };
 
                     unsafe {
-                        // Barrier: ensure compute writes to src are visible; dst may be
-                        // written by compute, so also synchronise its prior writes.
                         let mem_barrier = vk::MemoryBarrier2::default()
                             .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::TRANSFER)
                             .src_access_mask(vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::TRANSFER_WRITE)
@@ -1440,7 +1393,6 @@ pub(super) fn submit_with_scope(
                             vk::DependencyInfo::default().memory_barriers(std::slice::from_ref(&mem_barrier));
                         logical_device.device.cmd_pipeline_barrier2(cmd, &dep_info);
 
-                        // Both UAV textures are in GENERAL layout — copy is valid.
                         let region = vk::ImageCopy {
                             src_subresource: vk::ImageSubresourceLayers {
                                 aspect_mask: vk::ImageAspectFlags::COLOR,
@@ -1471,7 +1423,6 @@ pub(super) fn submit_with_scope(
                             std::slice::from_ref(&region),
                         );
 
-                        // Barrier: make copy writes visible to subsequent compute/transfer.
                         let mem_barrier2 = vk::MemoryBarrier2::default()
                             .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
                             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
@@ -1706,7 +1657,6 @@ pub(super) fn submit_with_scope(
             "WriteTexture commands mismatch texture scratch pre-pass"
         );
 
-        // Release barrier: make this CB's writes available to subsequent submits.
         record_legacy_release_barrier(&logical_device.device, cmd, false);
 
         if let Some(ref prof) = vk_gpu_profile {
@@ -1722,7 +1672,6 @@ pub(super) fn submit_with_scope(
             }
         }
 
-        // End command buffer
         if let Err(e) = unsafe { logical_device.device.end_command_buffer(cmd) } {
             let mut sc = scope.sc.lock().unwrap();
             sc.free_cmd_buffers.push(cmd);
@@ -1737,7 +1686,6 @@ pub(super) fn submit_with_scope(
         row_guard.set(row);
     }
 
-    // Standalone submit: signal device timeline semaphore (Vulkan 1.2+).
     let ld = view.devices.get(&device_handle).context("Invalid device handle")?;
     let signal_value = allocate_timeline_value(&ld.timeline_next);
     register_submit_timeline(ld, signal_value, false, ctx);
@@ -1847,9 +1795,6 @@ pub(super) fn submit_graph_with_scope(
     let _tz = tracy_zone!("vk.submit_graph");
     let has_render = commands.iter().any(|c| matches!(c, GraphCommand::Render { .. }));
     let route_device = has_render;
-    // --- Same housekeeping as `submit` ---
-    // Skip belt reclaim + fence reap when there's no host upload in this submit;
-    // the next upload-bearing submit will pick up any signaled fences.
     let has_upload = commands.iter().any(|c| {
         matches!(
             c,
@@ -1899,7 +1844,6 @@ pub(super) fn submit_graph_with_scope(
         }
     }
 
-    // --- Pre-pass: stage CPU data for WriteBuffer/WriteTexture in compute segments ---
     let mut belt_slices: Vec<(vk::Buffer, u64)> = Vec::new();
     let mut texture_upload_scratch: Vec<super::texture::ComputeTextureScratch> = Vec::new();
 
@@ -1912,8 +1856,6 @@ pub(super) fn submit_graph_with_scope(
                         offset,
                         data,
                     } => {
-                        // Extract Copy fields so the view.buffers borrow ends
-                        // before we take &mut view.contexts for the belt.
                         let (host_mapped, is_storage, buf_device, buf_memory) = {
                             let buffers_read = view.buffers.read().unwrap();
                             let buf = buffers_read
@@ -2026,7 +1968,6 @@ pub(super) fn submit_graph_with_scope(
         }
     }
 
-    // --- Acquire and begin command buffer ---
     let cmd = {
         let ld = view.devices.get(&device_handle).context("Invalid device handle")?;
         let flags = if retain_key.is_none() {
@@ -2059,9 +2000,6 @@ pub(super) fn submit_graph_with_scope(
     let vk_gpu_profile =
         unsafe { create_vulkan_gpu_profile_pool(logical_device, false, dispatch_count_graph, dispatch_labels_graph)? };
 
-    // Cross-submission acquire: make prior submit's writes visible to this graph's
-    // first reads. Render-only schemes (e.g. reading a buffer written by a prior
-    // compute submit) need fragment/vertex stages here — not just compute.
     if SubmitSync::use_legacy_acquire_from(sync) {
         record_legacy_acquire_barrier(&logical_device.device, cmd, route_device);
     }
@@ -2095,7 +2033,6 @@ pub(super) fn submit_graph_with_scope(
         }
     }
 
-    // --- Walk GraphCommands (inline to satisfy the borrow checker) ---
     let compute_pipelines = &view.compute_pipelines;
     let buffers = &view.buffers;
     let mut current_compute_pipeline: Option<ComputePipelineHandle> = None;
@@ -2247,8 +2184,6 @@ pub(super) fn submit_graph_with_scope(
                     let pipeline_layout = current_compute_pipeline
                         .and_then(|h| pipelines_read.entries.get(&h))
                         .map(|p| p.layout);
-                    // Arg data is built during context-agnostic lowering; patch in
-                    // this context's frame-table slots (`_rs1`/`_rs2`) at record time.
                     let mut patched_args = arg_data.to_vec();
                     crate::backend::shared::patch_dispatch_batch_frame_table_slots(
                         &mut patched_args,
@@ -2379,12 +2314,6 @@ pub(super) fn submit_graph_with_scope(
                                 })
                             })
                             .collect();
-                        // Textures: emit per-image ImageMemoryBarrier2 with layout
-                        // tracking. Storage images are created UNDEFINED and must
-                        // transition to GENERAL on first use; GENERAL→GENERAL on
-                        // subsequent frames carries only the execution/memory
-                        // dependency (same effect as the old global MemoryBarrier2
-                        // but formally correct and handles cold-start).
                         let tex_img: Vec<vk::ImageMemoryBarrier2> = tex_entries
                             .iter()
                             .filter_map(|(h, usage)| {
@@ -2782,7 +2711,6 @@ pub(super) fn submit_graph_with_scope(
                 commands: render_cmds,
             } => {
                 let _tz = tracy_zone!("vk.render_pass");
-                // Flush compute writes before the render pass
                 unsafe {
                     let barrier = vk::MemoryBarrier2::default()
                         .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::TRANSFER)
@@ -2864,7 +2792,6 @@ pub(super) fn submit_graph_with_scope(
                     },
                 )?;
 
-                // Make render writes visible to subsequent compute
                 unsafe {
                     let barrier = vk::MemoryBarrier2::default()
                         .src_stage_mask(
@@ -2888,7 +2815,6 @@ pub(super) fn submit_graph_with_scope(
         }
     }
 
-    // --- Release barrier: make this CB's writes available to subsequent submits ---
     record_legacy_release_barrier(&logical_device.device, cmd, route_device);
 
     if let Some(ref prof) = vk_gpu_profile {
@@ -2904,7 +2830,6 @@ pub(super) fn submit_graph_with_scope(
         }
     }
 
-    // --- End + submit ---
     if let Err(e) = unsafe { logical_device.device.end_command_buffer(cmd) } {
         if route_device {
             logical_device.recycle_device_cmd_buffer(cmd);
@@ -3108,7 +3033,6 @@ pub(super) fn try_resubmit_retained_with_scope(
         .unwrap()
         .record_slot_usage(ctx, signal_value, used_slots);
 
-    // Update the last signal value so eviction can defer-free the CB safely.
     {
         let mut sc = scope.sc.lock().unwrap();
         if let Some(retained) = sc

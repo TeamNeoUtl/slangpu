@@ -211,8 +211,6 @@ fn resolve(spec: &ChainSpec) -> (Vec<Shape>, Vec<Resolved>) {
                 (vec![a], Shape::Full)
             }
         };
-        // Elementwise steps may overwrite an operand; a product, a reduction or a copy
-        // reads other elements than it writes, or would copy onto itself.
         let elementwise = matches!(step.op, Op::Unary(..) | Op::Binary(..) | Op::Scalar(..));
         let into = step
             .into

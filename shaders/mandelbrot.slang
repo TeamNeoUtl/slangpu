@@ -1,5 +1,3 @@
-// Interactive Mandelbrot fractal explorer
-// Uses goldy_exp module for vertex format and color utilities
 
 import goldy_exp;
 

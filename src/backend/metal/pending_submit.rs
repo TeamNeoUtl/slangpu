@@ -125,9 +125,6 @@ impl PendingSubmit for MetalCommitPendingSubmit {
     fn execute(self: Box<Self>) -> Result<()> {
         autoreleasepool(|| {
             let _tz = crate::tracy_zone!("goldy.submit_worker.mtl.commit", self.log_kind);
-            // Match DX12/Vulkan: host-observed waits + deferred writes run *before*
-            // taking `queue_lock`. A stuck 120s wait must not pin the device queue and
-            // block presents; failure leaves the timeline unsignaled via worker error.
             apply_host_sidecar_before_gpu(&self.host_sidecar)?;
             let command_buffer_ref = self.command_buffer.as_ref();
             let _queue_guard = self.logical_device.queue_lock.lock().unwrap();
@@ -206,8 +203,6 @@ pub(super) fn enqueue_metal_commit(
     let gpu_timing = sc_arc
         .as_ref()
         .map(|sc| track_in_flight_cb(sc, signal_value, &command_buffer));
-    // A commit with no host-side wait or write cannot block, so with nothing queued
-    // ahead of it the caller commits it and the GPU starts without a thread handoff.
     let inline = host_sidecar.host_observed.is_empty()
         && host_sidecar.deferred_writes.is_empty()
         && ld.submission_worker.is_idle();

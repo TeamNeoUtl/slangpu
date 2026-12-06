@@ -37,7 +37,6 @@ pub(crate) fn process_shared() -> Result<Arc<Dx12ProcessShared>> {
 fn init_process_shared() -> Result<Dx12ProcessShared> {
     DEBUG_LAYER_INIT.call_once(|| {
         if is_debug_mode() {
-            // Must be set before the first D3D12 DLL load (including GetDebugInterface).
             if env_enable_dred() {
                 super::diagnostic::prepare_dred_env();
             }

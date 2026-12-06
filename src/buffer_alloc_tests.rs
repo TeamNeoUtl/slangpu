@@ -17,8 +17,6 @@ mod buffer_alloc_tests {
         (&mut sub >> &parcel).take::<u8>().expect("host take").to_vec()
     }
 
-    // ─── Buffer resize (Phase 1: stable handles, realloc-copy fallback) ───────────
-
     #[test]
     fn resize_preserves_contents() {
         let device = make_device();
@@ -178,7 +176,6 @@ mod buffer_alloc_tests {
     #[test]
     fn device_capabilities_dx12_reports_pagebind_when_reserved_supported() {
         use crate::{types::BufferResizeCost, BackendType};
-        // With multiple backends enabled, `GOLDY_BACKEND` may select a non-DX12 API; skip in that case.
         let device = SerialGpuRuntime::preferring(crate::DeviceType::DiscreteGpu);
         if device.backend_type() != BackendType::Dx12 {
             return;
@@ -264,7 +261,6 @@ mod buffer_alloc_tests {
 
         let shader = ShaderModule::from_slang(&device, SMOKY_SHADER).expect("shader");
         let pipeline = ComputePipeline::new(&device, &shader).expect("pipeline");
-        // Scope scheme/parcel so withdraw keepalive Arc clones drop before resize_to.
         {
             let mut scheme = Scheme::new(&ctx);
             scheme
@@ -280,7 +276,6 @@ mod buffer_alloc_tests {
             }
         }
 
-        // Shrink to one tile, decommit reserved tail with `hint_unused_above`, then grow again.
         Arc::get_mut(&mut arc)
             .unwrap()
             .resize_to(64 * 1024)
@@ -298,7 +293,6 @@ mod buffer_alloc_tests {
             .unwrap()
             .write(0, bytemuck::cast_slice(&initial2))
             .expect("w2");
-        // Fresh scheme: avoid retained-CB replay against Allocation-backed parcels.
         let mut scheme2 = Scheme::new(&ctx);
         scheme2
             .node("n1", &pipeline)

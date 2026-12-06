@@ -133,7 +133,6 @@ impl DescriptorRegistry {
             .remove(&slot)
             .map(|m| m.iter().collect())
             .unwrap_or_default();
-        // Always defer: empty requirements may still be referenced by retained command buffers.
         self.pending_slot_reclamations
             .push(PendingSlotReclamation { slot, requirements });
     }
@@ -323,7 +322,6 @@ pub mod bindless_bindings {
     /// Maps to: VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
     pub const ACCEL: u32 = 5;
 
-    // Legacy aliases for legitibility to graphics programmers
     pub const STORAGE_BUFFERS: u32 = SCATTERED;
     pub const UNIFORM_BUFFERS: u32 = BROADCAST;
     pub const SAMPLED_IMAGES: u32 = INTERPOLATED;
@@ -331,9 +329,6 @@ pub mod bindless_bindings {
     pub const SAMPLERS: u32 = FILTER_CONFIG;
 }
 
-// PushLayout and its constants live in the shared module so all three backends
-// use one definition. Re-export them here so internal code keeps using the
-// same unqualified names as before.
 pub use super::super::shared::{PushLayout, TOTAL_PUSH_BYTES};
 
 use super::super::shared::SlotAllocator;
@@ -937,13 +932,12 @@ pub(crate) struct LogicalDevice {
     pub has_swapchain: bool,
     /// Sparse **buffer** binding alignment from [`vk::MemoryRequirements::alignment`] (typically 64 KiB).
     pub sparse_buffer_block_size: u64,
-    #[allow(dead_code)] // captured at device init for diagnostics / future use
+    #[allow(dead_code)]
     pub sparse_memory_type_index: u32,
     /// Sub-allocated DEVICE_LOCAL pages for [`super::sparse::SparsePagePool`].
     /// `Mutex` so `LogicalDevice` can be `Arc`-wrapped (Phase 5a).
     pub sparse_page_pool: Mutex<Option<super::sparse::SparsePagePool>>,
 
-    // Vulkan 1.4 core via KHR extension loaders (ash 0.38 doesn't have core 1.4 wrappers yet)
     pub map_memory2: ash::khr::map_memory2::Device,
     /// Inline ray query + acceleration structures (optional).
     pub ray_query: bool,
@@ -956,7 +950,6 @@ pub(crate) struct LogicalDevice {
     pub rt_shader_group_handle_alignment: u32,
     pub rt_shader_group_base_alignment: u32,
 
-    // Bindless infrastructure
     /// Global descriptor pool for bindless resources
     pub bindless_descriptor_pool: Option<vk::DescriptorPool>,
     /// Global descriptor set layout for bindless resources
@@ -1046,7 +1039,6 @@ impl LogicalDevice {
     }
 
     pub(crate) fn unregister_active_compute_queue_lock(&self, lock: &Arc<Mutex<()>>) {
-        // Remove one matching entry (shared graphics lock may be registered zero times).
         let mut locks = self.active_context_queue_locks.lock().unwrap();
         if let Some(i) = locks.iter().position(|l| Arc::ptr_eq(l, lock)) {
             locks.swap_remove(i);

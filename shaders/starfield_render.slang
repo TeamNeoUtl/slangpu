@@ -1,5 +1,3 @@
-// Starfield rendering shader
-// Visualizes different celestial objects using instancing
 
 import goldy_exp;
 

@@ -286,7 +286,6 @@ pub(crate) fn matmul(
         Some(Operand::new(name, shape, Storage::strided(parcel, offset, strides)))
     };
     let contraction = match fallback {
-        // y[i] = sum{s}(A[i, s] * x[s]), labels i and s.
         MatMulFallback::Gemv => {
             let ld = |o: &MatMulOperand| i64::from(o.leading_dim);
             Contraction {
@@ -298,8 +297,6 @@ pub(crate) fn matmul(
                 order: GEMV_ORDER,
             }
         }
-        // y[i] = sum{s}(A[i, s] * x[s]) over a packed BF16 `A`, summed as `gemv_bf16`
-        // sums it: the same lanes as `gemv_f32`, each element widened as it is read.
         MatMulFallback::GemvBf16 if desc.index.is_none() => {
             let a_off = i64::try_from(a.offset_elements).ok()?;
             Contraction {
@@ -315,11 +312,6 @@ pub(crate) fn matmul(
                 order: GEMV_ORDER,
             }
         }
-        // y[b, i] = sum{s}(A[idx(b), i, s] * x[b, s]), with idx(b) = indices[first + b].
-        // `x_stride == 0` broadcasts one right-hand side. An index past `slabs` yields
-        // a zero row, the same masked gather as `gemv_f32_indexed`, and as `gemv_bf16`
-        // over one BF16 slab. Label 0 is the batch axis, which a fresh expansion binds
-        // as `IndexVar::of_label(0)`.
         MatMulFallback::GemvIndexed | MatMulFallback::GemvBf16 if desc.n == 1 => {
             let index = desc.index?;
             let encoding = match desc.dtype {
@@ -333,7 +325,6 @@ pub(crate) fn matmul(
             let (index_op, indices) = ids?;
             let index_parcel = s.parcel(indices);
             let index_at = i64::try_from(index_op.offset_elements).ok()? + i64::from(index.first);
-            // Label 0 of this contraction. `synthesize` shifts it into the composed region.
             let batch_axis = IndexVar::of_label(0);
             let slab = s.index_param(
                 "slab",
@@ -380,7 +371,6 @@ pub(crate) fn matmul(
                 order: GEMV_ORDER,
             }
         }
-        // C = A @ B over a packed BF16 `A`, one sequential sum per output as `gemm_bf16`.
         MatMulFallback::GemmBf16 if !desc.transpose_a && !desc.transpose_b && desc.index.is_none() => {
             let (n64, k64) = (i64::from(n), i64::from(k));
             let a_off = i64::try_from(a.offset_elements).ok()?;
@@ -397,7 +387,6 @@ pub(crate) fn matmul(
                 order: ReduceOrder::Sequential,
             }
         }
-        // Block-scaled factors decode through a shared scale the algebra cannot name.
         MatMulFallback::GemvBlock
         | MatMulFallback::GemvBf16
         | MatMulFallback::GemmBf16
@@ -988,9 +977,6 @@ pub(crate) fn synthesize(
         match lower_graph(&all_graph) {
             Ok(lowered) => (all_graph, lowered, all_elided),
             Err(_) => {
-                // Keep any temporary whose demotion would break schedule lowering (such as
-                // an indexed-gather contraction output whose batch axis feeds an IndexSource),
-                // while still eliding every other temporary in the region.
                 let mut best_lowered = lower_graph(&base_graph).map_err(map_lower_err)?;
                 let mut best_graph = base_graph;
                 let mut elided = HashSet::new();

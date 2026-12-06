@@ -114,8 +114,6 @@ pub(super) fn create(state: &mut VulkanState, device: DeviceHandle) -> Result<Co
         .context("Vulkan per-context compute queue pool exhausted — destroy a context or create another device")?;
     let queue = ld.compute_queues[queue_index];
     let compute_family = ld.compute_queue_family;
-    // One-queue devices: all contexts share the graphics/present queue and its lock.
-    // Private locks would race on the same VkQueue (externally synchronized).
     let (queue_lock, register_compute_lock) = if ld.compute_queues_alias_graphics {
         (Arc::clone(&ld.queue_lock), false)
     } else {
@@ -329,7 +327,6 @@ pub(super) fn teardown_submission_context(
             if let Some(idx) = sc.queue_index {
                 ld.free_compute_queue_indices.lock().unwrap().push_back(idx);
             }
-            // Shared graphics lock is never registered in active_context_queue_locks.
             if !ld.compute_queues_alias_graphics {
                 ld.unregister_active_compute_queue_lock(&sc.queue_lock);
             }
@@ -415,8 +412,6 @@ pub(super) fn wait_until_device_seq_at_least(state: &VulkanState, device: Device
         }
     }
 
-    // Seq not yet registered (transient race before submit records attribution) or owner
-    // context torn down — poll until retired or a wait target appears.
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
     const MAX_SPIN: u32 = 10_000;
     let deadline = std::time::Instant::now() + TIMEOUT;

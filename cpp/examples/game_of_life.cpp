@@ -359,7 +359,7 @@ void print_perf(const GpuState& gpu) {
     }
 }
 
-} // namespace
+}
 
 int main() {
     try {

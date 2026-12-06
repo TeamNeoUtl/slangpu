@@ -36,7 +36,6 @@ internal static class GlfwNative
 
     private static nint LoadGlfw()
     {
-        // Silk.NET.GLFW ships platform-specific names under runtimes/{rid}/native/.
         ReadOnlySpan<string> names = OperatingSystem.IsWindows()
             ? ["glfw3"]
             : OperatingSystem.IsMacOS()

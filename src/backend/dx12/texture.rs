@@ -110,7 +110,6 @@ pub(super) fn init_storage_texture_uav_layout(
     .context("Failed to create init barrier command list")?;
     let init_cmd7: ID3D12GraphicsCommandList7 = init_cmd.cast().context("ID3D12GraphicsCommandList7")?;
 
-    // Queue-agnostic UAV layout: textures are later used from context COMPUTE lists.
     let after_layout = D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS;
     let b = barriers::texture_barrier_full(
         resource,
@@ -198,11 +197,8 @@ pub(super) fn create(
     hr.context("Failed to create texture")?;
     let resource = resource.context("CreateCommittedResource returned null")?;
 
-    // Get texture handle first (needed for registry)
     let handle = state.textures.write().unwrap().alloc_handle();
 
-    // Create SRV - use unified resource registry to avoid descriptor heap collisions
-    // (textures and buffers share the same CBV/SRV/UAV heap)
     let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
     let srv_offset = logical_device
         .descriptors
@@ -236,8 +232,6 @@ pub(super) fn create(
             .CreateShaderResourceView(&resource, Some(&srv_desc), srv_cpu_handle);
     }
 
-    // For storage images (Direct access): create UAV so compute shaders can write via RWTexture2D.
-    // bindless_offset must point to UAV for goldy_direct_spatial.
     let bindless_offset = if is_storage {
         let uav_offset = logical_device
             .descriptors
@@ -270,7 +264,6 @@ pub(super) fn create(
         Some(srv_offset)
     };
 
-    // For DirectInterpolated, additionally register a sampled SRV slot.
     let sampled_bindless_offset = if is_dual_access {
         let logical_device = state.devices.get(&device_handle).context("Invalid device handle")?;
         let srv2_offset = logical_device
@@ -330,7 +323,7 @@ pub(super) fn create(
         },
     );
 
-    let _ = flags; // reserved for future use
+    let _ = flags;
 
     tracing::debug!(
         "Created texture {}x{} (handle={}, storage={})",
@@ -531,7 +524,6 @@ pub(super) fn stage_copy_buffer_to_texture_upload(
     let texture = textures.get(&texture_handle).context("Invalid texture handle")?;
 
     if src_row_pitch > 0 {
-        // Fast path: source buffer already has footprint-aligned rows.  Use it directly.
         let buffer_state = buffers
             .get(&src)
             .context("CopyBufferToTexture: invalid source buffer")?;
@@ -561,7 +553,6 @@ pub(super) fn stage_copy_buffer_to_texture_upload(
         });
     }
 
-    // Slow path: tight source, allocate intermediate staging and repack rows.
     let bpp = texture.format.bytes_per_pixel();
     let flat_len = (width as usize)
         .checked_mul(height as usize)
@@ -754,7 +745,6 @@ pub(super) fn execute_staged_uploads_sync(state: &mut Dx12State, uploads: Vec<St
     .context("flush_pending_copies: failed to create command list")?;
     let command_list7: ID3D12GraphicsCommandList7 = command_list.cast().context("ID3D12GraphicsCommandList7")?;
 
-    // Group copies by texture handle (preserving order within each texture).
     let mut texture_order: Vec<TextureHandle> = Vec::new();
     let mut groups: std::collections::HashMap<TextureHandle, Vec<usize>> = std::collections::HashMap::new();
     for (i, copy) in copies.iter().enumerate() {
@@ -767,7 +757,6 @@ pub(super) fn execute_staged_uploads_sync(state: &mut Dx12State, uploads: Vec<St
             .push(i);
     }
 
-    // Queue-agnostic: this DIRECT list may hand the texture to a context COMPUTE list next.
     let after_layout = D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
 
     for tex_handle in &texture_order {
@@ -848,9 +837,6 @@ pub(super) fn execute_staged_uploads_sync(state: &mut Dx12State, uploads: Vec<St
     let fence_value = execute_command_lists_and_signal_device(logical_device, &[Some(cmd_list)])?;
     wait_for_fence(&logical_device.fence, fence_value)?;
 
-    // Release and reclaim the staging entries back to the pool immediately.
-    // The GPU is idle for this submission (we just waited), so we can safely destroy them.
-    // Direct-source uploads don't own a staging entry, so only destroy Pooled ones.
     for copy in copies {
         if let TextureUploadSource::Pooled(entry) = copy.source {
             unsafe { entry.destroy() };
@@ -888,10 +874,6 @@ pub(super) fn query_texture_copy_footprint(
     let mut row_size: u64 = 0;
     let mut total_bytes: u64 = 0;
     unsafe {
-        // Pass every out-parameter. Omitting the middle pointers has been observed to
-        // leave `pTotalBytes` under-filled on some windows-rs / WARP combinations while
-        // still writing a valid RowPitch into `pLayouts` (e.g. staging_bytes=4 with
-        // row_pitch=256 for a 1×1 RGBA texture).
         logical_device.device.GetCopyableFootprints(
             &res_desc,
             0,
@@ -930,7 +912,6 @@ pub(super) fn record_copy_texture_to_readback(
     layout: crate::backend::TextureCopyFootprint,
     on_direct_queue: bool,
 ) -> Result<()> {
-    // Extract everything we need from the immutable borrow before any mutable access.
     let (src_resource, dst_resource, layout_before, is_storage, dxgi_format) = {
         let texture = textures
             .get(&src)
@@ -995,11 +976,6 @@ pub(super) fn record_copy_texture_to_readback(
     );
     unsafe { barriers::barrier_textures(command_list7, &[b_back]) };
 
-    // Update tracked layout so subsequent copies (retained resubmits) use the correct
-    // layout_before. Without this, the pre-copy barrier would repeat the same transition
-    // correctly only by accident (round-trip textures happen to match), but any code path
-    // that transitions the texture to a layout other than post_layout between copies
-    // would compute a wrong layout_before on the next call.
     if let Some(tex) = textures.get_mut(&src) {
         tex.last_layout = post_layout;
     }

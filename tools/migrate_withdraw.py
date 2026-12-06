@@ -96,7 +96,6 @@ def ensure_shr(src: str) -> str:
         return src
     if "use std::ops::{" in src and "Shr" not in src:
         return src.replace("use std::ops::{", "use std::ops::{Shr, ", 1)
-    # insert after first use block
     m = re.search(r"(?m)^use [^\n]+;\n", src)
     if m:
         return src[: m.end()] + "use std::ops::Shr;\n" + src[m.end() :]

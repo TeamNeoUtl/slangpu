@@ -60,7 +60,7 @@ public class RenderPipelineDesc
     /// <summary>
     /// Stride in bytes between vertices.
     /// </summary>
-    public uint VertexStride { get; set; } = 24; // Default Vertex2D stride
+    public uint VertexStride { get; set; } = 24;
 
     /// <summary>
     /// Primitive topology.

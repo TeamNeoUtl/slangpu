@@ -164,10 +164,8 @@ fn retention_resubmit_bakes_prologue_no_extra_standalone_cb() {
     for _ in 0..3 {
         worker.submit().expect("resubmit");
     }
-    // Foreign touch dirties topology: first resubmit re-records (baked prologue), then retention hits.
     assert_eq!(retained_resubmits(&device), 2);
     assert_eq!(worker.replay_stats().topology_records, 1);
-    // No barrier-only standalone CB on retained resubmits — one graph submit per resubmit.
     assert_eq!(
         compute_submits(&device),
         3,
@@ -196,7 +194,6 @@ fn rar_and_no_alias_emit_zero_sync() {
 
     clear_mock(&device);
     read_p.submit().expect("rar resubmit");
-    // Resubmit may re-execute retained body; cross-submit sync must not add extra waits.
     assert!(recorded_waits(&device).iter().all(|w| w.is_empty()));
 }
 
@@ -369,17 +366,6 @@ fn stamp_monotonicity_never_regresses() {
 #[cfg(feature = "graphics")]
 #[test]
 fn compute_write_then_render_read_carries_sync_through_graph_submit() {
-    // Regression test for the standalone/graph legacy-acquire asymmetry.
-    //
-    // Before the fix, `backend_submit_graph` called `sync_waits_only(sync)` which
-    // returns None when there are no cross-context waits (same-context-only hazards).
-    // That meant `submit_graph` was called with `sync = None`, preventing real backends
-    // from suppressing the redundant legacy blanket-acquire barrier even though a
-    // scoped prologue barrier was already folded into the command list.
-    //
-    // After the fix, `backend_submit_graph` uses `sync.map(...)` to preserve `Some`
-    // whenever the epoch ledger produced a SubmitSync, so `submit_graph` always sees
-    // `sync = Some` when there is a tracked hazard.
     let device = mock_runtime();
     let ctx = mock_ctx(&device);
 
@@ -395,29 +381,19 @@ fn compute_write_then_render_read_carries_sync_through_graph_submit() {
         .acquire_buffer_with_data(&[0u32; 4], BufferKind::Scattered)
         .expect("parcel");
 
-    // Establish a ledger entry: compute scheme writes the parcel.
     let mut writer = write_scheme(&ctx, &parcel, &write_pipe);
     writer.submit().expect("compute write");
 
-    // Now a render-pass scheme reads the same parcel on the same context.
-    // The cross-submit analysis sees a RAW hazard and produces a SubmitSync with
-    // a scoped prologue barrier.  That Some must survive into submit_graph.
     clear_mock(&device);
     let mut reader = render_read_scheme(&ctx, &parcel, &render_pipe);
     reader.submit().expect("render read");
 
-    // The scoped prologue barrier must appear in the recorded compute commands
-    // (folded in as a GraphCommand::Compute before the Render command).
     assert_eq!(
         barrier_buffer_count(&device),
         1,
         "render-read after compute-write must emit a scoped prologue barrier"
     );
 
-    // submit_graph must have been invoked with sync = Some so that real GPU backends
-    // (Vulkan, DX12, Metal) know to suppress the legacy blanket-acquire and rely on
-    // the already-folded scoped barrier instead.
-    // Before the fix this assertion would fail (false was recorded).
     assert!(
         recorded_graph_syncs(&device).last().copied().unwrap_or(false),
         "submit_graph must receive sync=Some when the epoch ledger has a tracked hazard"
@@ -643,7 +619,6 @@ fn retained_resubmit_carries_reuse_epochs_and_deferred_host_writes() {
         .acquire_buffer(16, BufferKind::Scattered, Some(4), BufferFlags::CPU_WRITABLE, None)
         .expect("staging");
 
-    // Record once: upload staging→dest, then write-shader on dest (single scheme for simplicity).
     let mut scheme = Scheme::new(&ctx);
     scheme
         .copy_buffer_parcel(staging.whole(), 0, dest.whole(), 0, 16)
@@ -657,7 +632,6 @@ fn retained_resubmit_carries_reuse_epochs_and_deferred_host_writes() {
 
     clear_mock(&device);
 
-    // Frame N+1: reuse dest (queue wait) + deferred host write into staging before resubmit.
     scheme.record_reuse_buffer(&dest);
     scheme.defer_host_write(
         &staging,
@@ -690,6 +664,5 @@ fn retained_resubmit_carries_reuse_epochs_and_deferred_host_writes() {
     let staging_bytes = (&mut sub >> staging.whole()).take::<u8>().expect("host take");
     assert_eq!(&staging_bytes[..4], &[7, 0, 0, 0]);
 
-    // Silence unused warning if Buffer import is only for type clarity.
     let _: &Buffer = &staging;
 }

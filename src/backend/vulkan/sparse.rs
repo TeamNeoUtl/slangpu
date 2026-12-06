@@ -34,7 +34,7 @@ impl SparsePagePool {
         }
     }
 
-    #[allow(dead_code)] // used by tests / future introspection
+    #[allow(dead_code)]
     pub fn page_size(&self) -> vk::DeviceSize {
         self.page_size
     }
@@ -58,10 +58,8 @@ impl SparsePagePool {
         let memory = unsafe { device.allocate_memory(&alloc_info, None) }
             .with_context(|| format!("SparsePagePool: allocate {chunk_bytes} bytes"))?;
 
-        // Page 0 of this chunk is returned; 1..PAGES_PER_CHUNK go to the free list.
         let mut free_indices: Vec<u32> = (1..PAGES_PER_CHUNK).collect();
 
-        // Pack dense free list (optional micro-optimization)
         free_indices.reverse();
 
         self.chunks.push(MemoryChunk {

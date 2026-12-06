@@ -80,16 +80,8 @@ pub(super) fn adapter_capabilities(
         buffer_page_size: 16 * 1024,
         buffer_decommit_supported: true,
         host_sidecar_on_submit_worker: true,
-        // One command buffer per partition. Encode overlap is opt-in
-        // (`RuntimeDescriptor::compute_partition_split`): a command-buffer boundary
-        // waits on the shared event, which helps a latency-bound decode and costs
-        // a renderer that already keeps the GPU busy.
         compute_partition_split: crate::runtime::ComputePartitionSplit::None,
-        // Fuse upload blits with the following compute partition so Scheme matches
-        // Classic's single-CB structure and avoids an extra commit + event wait.
         fuse_upload_with_compute_partitions: true,
-        // The Metal compiler contracts within an expression (`-ffp-contract=on`) even
-        // under safe math, which exact arithmetic selects.
         fp_contraction: crate::FpContraction::Expression,
         ..crate::runtime::RuntimeCapabilities::default()
     };
@@ -98,21 +90,15 @@ pub(super) fn adapter_capabilities(
         let facts = device_facts(device);
         let plan = facts.memory_features().plan();
         if plan.discrete {
-            // Private parcels are not demand-paged, and madvise does not apply.
-            // CPU_READABLE buffers stay Shared, so zero-copy readback remains available.
             caps.buffer_resize_cost = crate::types::BufferResizeCost::Copy;
             caps.buffer_decommit_supported = false;
             caps.buffer_page_size = host_page_size();
         }
         let rt = device.supports_raytracing();
         caps.ray_query = rt;
-        // Metal has no SBT / TraceRays; inline RayQuery is the RT path.
         caps.ray_tracing_pipelines = false;
         caps.mesh_shaders = facts.mesh_shaders();
         caps.amplification_shaders = facts.mesh_shaders();
-        // Apple-family GPUs execute compute workgroups in fixed 32-lane simdgroups.
-        // Expose `subgroup_width = Some(32)` whenever SIMD-scoped permute/reduction
-        // intrinsics (`simd_shuffle`, `simd_sum`) are supported by the GPU family.
         if facts.apple_family && (device.supports_family(mtl::MTLGPUFamily::Apple6) || facts.mac2_family) {
             caps.subgroup_width = Some(32);
         }
@@ -173,9 +159,6 @@ pub(super) fn create(state: &mut MetalState, adapter_id: u32) -> Result<DeviceHa
         "Metal storage plan"
     );
 
-    // CPU encodes into `argument_buffer`. On Apple silicon the GPU reads that
-    // same Shared buffer. Discrete placement keeps a Private copy and blits
-    // before each encoder (`stage_bindless_uploads`).
     let argument_buffer = device.new_buffer(ARGUMENT_BUFFER_SIZE, MTLResourceOptions::StorageModeShared);
     let argument_device = if memory.discrete {
         Some(device.new_buffer(ARGUMENT_BUFFER_SIZE, MTLResourceOptions::StorageModePrivate))
@@ -184,12 +167,6 @@ pub(super) fn create(state: &mut MetalState, adapter_id: u32) -> Result<DeviceHa
     };
     tracing::info!("Created argument buffer");
 
-    // Heaps are Shared only for Apple-family GPUs (`supportsFamily(Apple1)`).
-    // Intel iGPUs report `hasUnifiedMemory` and still abort `newHeap:` with
-    // "Shared storage mode disallowed". Those GPUs, and AMD discrete Macs, get
-    // Private heaps. Host-visible buffers there are standalone Shared
-    // allocations (see `allocate_mtl_storage_buffer`). CPU cache mode on the
-    // heap matches buffer allocations that come out of it.
     let heap_size = INITIAL_HEAP_SIZE;
     crate::backend::metal_storage::debug_refuse_shared_resource(
         memory.discrete,
@@ -272,7 +249,6 @@ fn host_os_major() -> u32 {
     *MAJOR.get_or_init(|| {
         #[cfg(target_os = "macos")]
         {
-            // `sw_vers` is not required: the plist is present on every macOS install.
             if let Ok(text) = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist") {
                 if let Some(version) = plist_string(&text, "ProductVersion") {
                     if let Some(major) = version.split('.').next().and_then(|part| part.parse().ok()) {
@@ -342,7 +318,6 @@ pub(super) fn create_argument_encoders(
     mtl::ArgumentEncoder,
     Option<mtl::ArgumentEncoder>,
 )> {
-    // Encoder for raw buffer pointers (RWStructuredBuffer / StructuredBuffer).
     let buffer_arg_desc = mtl::ArgumentDescriptor::new();
     buffer_arg_desc.set_index(0);
     buffer_arg_desc.set_data_type(mtl::MTLDataType::Pointer);
@@ -353,7 +328,6 @@ pub(super) fn create_argument_encoders(
         argument_encoder.encoded_length()
     );
 
-    // Encoder for sampled textures (read-only `Texture2D` / `SampledSpatial`).
     let texture_arg_desc = mtl::ArgumentDescriptor::new();
     texture_arg_desc.set_index(0);
     texture_arg_desc.set_data_type(mtl::MTLDataType::Texture);
@@ -365,9 +339,6 @@ pub(super) fn create_argument_encoders(
         texture_encoder.encoded_length()
     );
 
-    // Encoder for storage images (read-write `RWTexture2D` / `DirectSpatial`).
-    // Must be ReadWrite — a ReadOnly encoder causes a GPU page fault on the first
-    // compute shader write dispatch.
     let storage_image_arg_desc = mtl::ArgumentDescriptor::new();
     storage_image_arg_desc.set_index(0);
     storage_image_arg_desc.set_data_type(mtl::MTLDataType::Texture);
@@ -379,8 +350,6 @@ pub(super) fn create_argument_encoders(
         storage_image_encoder.encoded_length()
     );
 
-    // Encoder for samplers.  Samplers are read-only by nature; the access field
-    // is ignored by Metal for sampler descriptors but we set ReadOnly for clarity.
     let sampler_arg_desc = mtl::ArgumentDescriptor::new();
     sampler_arg_desc.set_index(0);
     sampler_arg_desc.set_data_type(mtl::MTLDataType::Sampler);

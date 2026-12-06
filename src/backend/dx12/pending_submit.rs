@@ -92,7 +92,6 @@ fn apply_host_sidecar_before_gpu(
     deferred_writes: &[DeferredHostWrite],
 ) -> Result<()> {
     let _tz = crate::tracy_zone!("goldy.dx12.pending_submit.apply_host_sidecar_before_gpu");
-    // CB retire only — the timeline that last Execute'd this closed list.
     if let Some(prior) = prior_wait {
         let _tz = crate::tracy_zone!("dx12.resubmit_retained.prior_wait");
         prior.wait()?;
@@ -214,10 +213,6 @@ pub(super) fn enqueue_compute_submit(
 ) -> Result<()> {
     logical_device.submission_worker.check_error()?;
     let queue_waits = resolve_queue_waits(logical_device, context_fences, sync)?;
-    // Fresh compute HostWait = `host_observed_waits` only (deferred-write reuse epochs).
-    // Do **not** fold WAR `cpu_waits` into this prequel: measured FPS pessimization vs main
-    // (worker HOL blocks per-frame CopyTexture/present prep; same-queue GPU `waits` /
-    // queue order already cover the common cases). Revisit only with a non-HOL worker lane.
     let host_waits = resolve_host_observed_waits(context_fences, sync)?;
     let deferred_host_writes = sync.map(|s| s.deferred_host_writes.clone()).unwrap_or_default();
     logical_device.submission_worker.enqueue(
@@ -254,8 +249,6 @@ pub(super) fn enqueue_retained_resubmit(
 ) -> Result<()> {
     logical_device.submission_worker.check_error()?;
     let queue_waits = resolve_queue_waits(logical_device, context_fences, sync)?;
-    // CB retire = prior only. Do not fold WAR `cpu_waits` into the prior gate (matches
-    // pre-async compute retained: queue order + GPU `waits`; host_observed is sidecar-only).
     let host_observed_waits = resolve_host_observed_waits(context_fences, sync)?;
     let deferred_host_writes = sync.map(|s| s.deferred_host_writes.clone()).unwrap_or_default();
     logical_device.submission_worker.enqueue(

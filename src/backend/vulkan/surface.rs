@@ -152,10 +152,8 @@ pub(super) fn create(
     let logical_device = devices.get(&device_handle).context("Invalid device handle")?;
     let physical_device = logical_device.physical_device;
 
-    // Create platform-specific surface
     let surface = create_platform_surface(entry, instance, window, display)?;
 
-    // Get surface capabilities
     let surface_loader = khr::surface::Instance::new(entry, instance);
     let capabilities = unsafe { surface_loader.get_physical_device_surface_capabilities(physical_device, surface) }
         .context("Failed to get surface capabilities")?;
@@ -163,7 +161,6 @@ pub(super) fn create(
     let formats = unsafe { surface_loader.get_physical_device_surface_formats(physical_device, surface) }
         .context("Failed to get surface formats")?;
 
-    // Prefer BGRA8 on desktop WSI; Android compositors typically advertise RGBA8.
     let format = formats
         .iter()
         .find(|f| {
@@ -178,14 +175,8 @@ pub(super) fn create(
         .or_else(|| formats.first())
         .context("No suitable surface format")?;
 
-    // Default to FIFO (vsync, always available). The public Surface API calls
-    // set_present_mode immediately after creation when a non-Auto mode is
-    // requested, so using FIFO here avoids a wasteful MAILBOX→FIFO swapchain
-    // recreation cycle that can confuse some drivers' present-mode inheritance
-    // via the old_swapchain parameter.
     let present_mode = vk::PresentModeKHR::FIFO;
 
-    // Determine extent
     let extent = if capabilities.current_extent.width != u32::MAX {
         capabilities.current_extent
     } else {
@@ -203,9 +194,6 @@ pub(super) fn create(
         }
     };
 
-    // Request one more image than in-flight frames so there is always a free
-    // image available to `acquire_next_image` regardless of pacing, reducing
-    // the frequency of presentation-engine stalls.
     let image_count = (capabilities.min_image_count + 1)
         .max(MAX_FRAMES_IN_FLIGHT as u32 + 1)
         .min(if capabilities.max_image_count > 0 {
@@ -234,11 +222,9 @@ pub(super) fn create(
     let swapchain =
         unsafe { swapchain_loader.create_swapchain(&swapchain_info, None) }.context("Failed to create swapchain")?;
 
-    // Get swapchain images
     let swapchain_images =
         unsafe { swapchain_loader.get_swapchain_images(swapchain) }.context("Failed to get swapchain images")?;
 
-    // Create image views
     let swapchain_image_views: Vec<vk::ImageView> = swapchain_images
         .iter()
         .map(|&image| {
@@ -258,11 +244,9 @@ pub(super) fn create(
         .collect::<std::result::Result<Vec<_>, _>>()
         .context("Failed to create swapchain image views")?;
 
-    // Create per-frame synchronization resources
     let mut frame_sync = Vec::with_capacity(MAX_FRAMES_IN_FLIGHT);
 
     for _ in 0..MAX_FRAMES_IN_FLIGHT {
-        // Create semaphores
         let semaphore_info = vk::SemaphoreCreateInfo::default();
         let image_available_semaphore = unsafe { logical_device.device.create_semaphore(&semaphore_info, None) }
             .context("Failed to create image available semaphore")?;
@@ -272,17 +256,10 @@ pub(super) fn create(
         let work_done_semaphore = unsafe { logical_device.device.create_semaphore(&semaphore_info, None) }
             .context("Failed to create work-done semaphore")?;
 
-        // Create per-slot in-flight fence unsignaled. The wait in acquire() is guarded
-        // by `fence_pending`, so we never wait on an unsignaled fence. Submitting a
-        // SIGNALED fence to vkQueueSubmit2 without resetting it first violates
-        // VUID-vkQueueSubmit2-fence-04894.
         let fence_info = vk::FenceCreateInfo::default();
         let in_flight_fence = unsafe { logical_device.device.create_fence(&fence_info, None) }
             .context("Failed to create in-flight fence")?;
 
-        // Allocate two primary command buffers per frame:
-        //   [0] — render-path graphics CB (used by `surface::render`)
-        //   [1] — copy CB recorded fresh each present (scratch → swapchain)
         let command_buffers = logical_device
             .allocate_device_cmd_buffers(2)
             .context("Failed to allocate command buffers")?;
@@ -302,7 +279,6 @@ pub(super) fn create(
         });
     }
 
-    // Create depth buffer if requested
     let (depth_image, depth_memory, depth_view) = if let Some(df) = depth_format {
         let vk_depth_format = depth_format_to_vk(df);
         let depth_info = vk::ImageCreateInfo::default()
@@ -366,8 +342,6 @@ pub(super) fn create(
     let handle = *next_surface_handle;
     *next_surface_handle += 1;
 
-    // Pre-record per-image barrier CBs and pre-register bindless textures.
-    // All live for the swapchain lifetime and are rebuilt on resize.
     let (
         swapchain_prep_command_buffers,
         swapchain_compute_present_command_buffers,
@@ -494,10 +468,6 @@ fn wait_surface_gpu_idle(state: &super::types::VulkanState, surface_handle: Surf
         super::context::wait_until_device_seq_at_least(state, device_handle, max_compute_timeline);
     }
 
-    // Timeline retirement covers compute/copy submits, but `queuePresent` may still be
-    // waiting on `render_finished_semaphore` after the copy submit returns. Drain graphics
-    // and per-context compute queues before destroying per-frame binary semaphores
-    // (VUID-vkDestroySemaphore).
     if let Some(ld) = state.devices.get(&device_handle) {
         let _ = ld.queues_wait_idle_locked();
     }
@@ -530,7 +500,6 @@ pub(super) fn destroy_with_logical_device(
     gpu_already_idle: bool,
 ) {
     if !gpu_already_idle {
-        // During normal surface drop the caller must use [`destroy`] instead.
         tracing::warn!("destroy_with_logical_device called without gpu_already_idle during live teardown");
     }
     destroy_impl(
@@ -552,13 +521,10 @@ fn destroy_impl(
     textures: &SharedTextureTable,
     surface_handle: SurfaceHandle,
 ) {
-    // Clear the per-frame alias first; the real registrations are in swapchain_texture_handles.
     if let Some(s) = surfaces.get_mut(&surface_handle) {
         s.current_texture_handle = None;
     }
-    // Unregister all persistently-registered swapchain image textures.
     let device_handle = surfaces.get(&surface_handle).map(|s| s.device_handle).unwrap_or(0);
-    // Unregister all persistently-registered swapchain image textures.
     if let Some(handles) = surfaces
         .get_mut(&surface_handle)
         .map(|s| std::mem::take(&mut s.swapchain_texture_handles))
@@ -569,9 +535,6 @@ fn destroy_impl(
             }
         }
     }
-    // Unregister per-slot scratch textures (removes bindless slot + TextureState).
-    // The VkImage and VkDeviceMemory are device-local allocations owned by us;
-    // they are destroyed further below in the unsafe block.
     let scratch_image_resources: Vec<(vk::Image, vk::DeviceMemory)> = surfaces
         .get_mut(&surface_handle)
         .map(|s| std::mem::take(&mut s.scratch_texture_slots))
@@ -594,7 +557,6 @@ fn destroy_impl(
                     frame.copy_timeline_value = None;
                 }
 
-                // Free pre-recorded per-image barrier command buffers.
                 for cbs in [
                     &surface_state.swapchain_prep_command_buffers,
                     &surface_state.swapchain_compute_present_command_buffers,
@@ -603,7 +565,6 @@ fn destroy_impl(
                     logical_device.free_device_cmd_buffers_now(cbs);
                 }
 
-                // Destroy per-frame sync resources and free per-frame CBs.
                 for frame in surface_state.frame_sync {
                     logical_device.free_device_cmd_buffers_now(&[frame.command_buffer, frame.copy_command_buffer]);
                     logical_device
@@ -620,8 +581,6 @@ fn destroy_impl(
                     logical_device.device.destroy_image_view(view, None);
                 }
 
-                // Destroy per-slot scratch images and memory.  The views were
-                // already freed by unregister_surface_texture above.
                 for (image, memory) in scratch_image_resources {
                     logical_device.device.destroy_image(image, None);
                     logical_device.device.free_memory(memory, None);
@@ -661,7 +620,6 @@ pub(super) fn acquire(
     let _tz = crate::tracy_zone!("vk.surface.acquire");
     let timeline_checks = state.validation.timeline;
 
-    // Get surface state and current frame index.
     let (device_handle, current_frame, swapchain, image_available_semaphore) = {
         let _fz = crate::tracy_zone!("vk.surface.acquire.frame_state");
         let surface_state = state.surfaces.get(&surface_handle).context("Invalid surface handle")?;
@@ -683,16 +641,6 @@ pub(super) fn acquire(
             .unwrap_or(0)
     };
 
-    // ── Zone 1: vk.surface.wait_slot ───────────────────────────────────────
-    // Waits until the GPU has reached a timeline value that satisfies both:
-    //   • Current slot reuse — copy_timeline_value from this slot's previous
-    //     use (N-3 frames): image_available_semaphore, copy_command_buffer,
-    //     scratch texture write-after-read.
-    //   • RT cache eligibility — frame_timeline_value from the *next* slot
-    //     (N-2 frames): late compute from that frame must be done so
-    //     gpu_progress() >= cached_rt_timelines[i] for the older cache slot.
-    //
-    // max(copy, next_compute) is monotonic; no WSI dependency on this wait.
     {
         let _wz = crate::tracy_zone!("vk.surface.wait_compute");
         let surface_state = state.surfaces.get(&surface_handle).context("Invalid surface handle")?;
@@ -734,11 +682,6 @@ pub(super) fn acquire(
         );
     }
 
-    // Wait until this slot's graphics submit (Submit 1 in `render`) has finished,
-    // then reset the fence so the next `queue_submit2` is valid (VUID-vkQueueSubmit2-fence-04894).
-    //
-    // Only the render (graphics) path submits the fence. The compute path does not,
-    // so `fence_pending` guards against waiting on an unsignaled fence (which would hang).
     {
         let fence_pending = state
             .surfaces
@@ -772,7 +715,6 @@ pub(super) fn acquire(
         }
     }
 
-    // CPU cleanup: drain per-context timelines and reset the frame slot.
     let completed_by_ctx = super::types::snapshot_context_completed_values(
         &state
             .devices
@@ -809,10 +751,6 @@ pub(super) fn acquire(
         logical_device.process_deletion_queue_for_device(&state.contexts, device_handle);
     }
 
-    // Request the next swapchain image.  Semaphore-only: the CPU does not wait
-    // for the image here.  The GPU copy submit in `present()` waits on
-    // `image_available_semaphore`, so WSI correctness is maintained entirely
-    // on the GPU timeline — no `vk.surface.wait_acquire` CPU stall.
     let acquire_result = {
         let ld = state
             .devices
@@ -830,15 +768,11 @@ pub(super) fn acquire(
                 tracing::debug!("Swapchain suboptimal - consider resizing");
             }
 
-            // Record which swapchain image we'll copy into at present time.
             {
                 let surface_state = state.surfaces.get_mut(&surface_handle).unwrap();
                 surface_state.current_image_index = Some(image_index);
             }
 
-            // Ensure the per-slot scratch texture exists and is the right size.
-            // Compute shaders write here; the swapchain image is never touched
-            // until the copy in `present()`.
             let scratch_handle = ensure_scratch_texture_slot(state, surface_handle, device_handle, current_frame)?;
 
             {
@@ -929,7 +863,6 @@ pub(super) fn resize(
     width: u32,
     height: u32,
 ) -> Result<()> {
-    // Get surface info we need
     let (device_handle, surface, old_swapchain, format, depth_fmt, stored_present_mode) = {
         let surface_state = surfaces.get(&surface_handle).context("Invalid surface handle")?;
         (
@@ -945,7 +878,6 @@ pub(super) fn resize(
     let logical_device = devices.get(&device_handle).context("Surface's device is invalid")?;
     let physical_device = logical_device.physical_device;
 
-    // Get new capabilities early so we can bail out if nothing changed.
     let surface_loader = khr::surface::Instance::new(entry, instance);
     let capabilities = unsafe { surface_loader.get_physical_device_surface_capabilities(physical_device, surface) }
         .context("Failed to get surface capabilities")?;
@@ -958,13 +890,6 @@ pub(super) fn resize(
         ),
     };
 
-    // Skip the expensive recreation when the clamped extent already matches
-    // the current swapchain AND the present mode hasn't changed.  Winit can
-    // fire multiple Resized events during window creation that would
-    // otherwise cause redundant swapchain teardown/rebuild cycles.
-    //
-    // `present_mode_dirty` is set by `set_present_mode` so a mode change
-    // always triggers recreation even when the window dimensions are unchanged.
     {
         let surface_state = surfaces.get(&surface_handle).context("Invalid surface handle")?;
         if surface_state.width == extent.width
@@ -975,10 +900,8 @@ pub(super) fn resize(
         }
     }
 
-    // Wait for all in-flight frames to complete before resizing
     logical_device.synchronized_device_wait_idle()?;
 
-    // Destroy old depth buffer (must be before swapchain recreation)
     if let Some(surface_state) = surfaces.get(&surface_handle) {
         if let Some(depth_view) = surface_state.depth_view {
             unsafe { logical_device.device.destroy_image_view(depth_view, None) };
@@ -991,8 +914,6 @@ pub(super) fn resize(
         }
     }
 
-    // Unregister old per-image bindless textures and free old per-image barrier
-    // CBs before the swapchain they reference is destroyed.
     {
         let old_tex_handles = surfaces
             .get_mut(&surface_handle)
@@ -1013,8 +934,6 @@ pub(super) fn resize(
         }
     }
 
-    // Destroy per-slot scratch textures so they are recreated at the new
-    // resolution on the next acquire().
     let scratch_resources: Vec<(vk::Image, vk::DeviceMemory)> = surfaces
         .get_mut(&surface_handle)
         .map(|s| std::mem::take(&mut s.scratch_texture_slots))
@@ -1035,14 +954,12 @@ pub(super) fn resize(
             }
         }
     }
-    // Re-initialise the slots vec with the new frame count.
     if let Some(s) = surfaces.get_mut(&surface_handle) {
         s.scratch_texture_slots = (0..MAX_FRAMES_IN_FLIGHT).map(|_| None).collect();
     }
 
     let logical_device = devices.get(&device_handle).context("Surface's device is invalid")?;
 
-    // Destroy old image views
     if let Some(surface_state) = surfaces.get(&surface_handle) {
         for view in &surface_state.swapchain_image_views {
             unsafe { logical_device.device.destroy_image_view(*view, None) };
@@ -1057,7 +974,6 @@ pub(super) fn resize(
             u32::MAX
         });
 
-    // Create new swapchain (reusing old one for efficiency)
     let swapchain_info = vk::SwapchainCreateInfoKHR::default()
         .surface(surface)
         .min_image_count(image_count)
@@ -1079,10 +995,8 @@ pub(super) fn resize(
     let new_swapchain =
         unsafe { swapchain_loader.create_swapchain(&swapchain_info, None) }.context("Failed to recreate swapchain")?;
 
-    // Destroy old swapchain
     unsafe { swapchain_loader.destroy_swapchain(old_swapchain, None) };
 
-    // Get new images and create views
     let swapchain_images =
         unsafe { swapchain_loader.get_swapchain_images(new_swapchain) }.context("Failed to get swapchain images")?;
 
@@ -1105,7 +1019,6 @@ pub(super) fn resize(
         .collect::<std::result::Result<Vec<_>, _>>()
         .context("Failed to create swapchain image views")?;
 
-    // Recreate depth buffer if the surface had one
     let (new_depth_image, new_depth_memory, new_depth_view) = if let Some(df) = depth_fmt {
         let vk_depth_format = depth_format_to_vk(df);
         let depth_info = vk::ImageCreateInfo::default()
@@ -1166,7 +1079,6 @@ pub(super) fn resize(
         (None, None, None)
     };
 
-    // Pre-record per-image barrier CBs and re-register bindless textures for the new images.
     let (new_prep_cbs, new_compute_present_cbs, new_render_present_cbs) = {
         let logical_device = devices.get(&device_handle).context("Runtime invalid")?;
         (
@@ -1192,7 +1104,6 @@ pub(super) fn resize(
         new_texture_handles.push(th);
     }
 
-    // Update surface state — reset frame counter since we waited for idle.
     if let Some(surface_state) = surfaces.get_mut(&surface_handle) {
         surface_state.swapchain = new_swapchain;
         surface_state.swapchain_images = swapchain_images;
@@ -1212,7 +1123,6 @@ pub(super) fn resize(
         surface_state.present_mode_dirty = false;
         surface_state.pending_acquire_count = 0;
         surface_state.pending_swapchain_returns.clear();
-        // scratch_texture_slots was already reset above after destroying old slots.
     }
 
     tracing::debug!(
@@ -1316,16 +1226,8 @@ pub(super) fn format(surfaces: &HashMap<SurfaceHandle, SurfaceState>, surface_ha
     surfaces
         .get(&surface_handle)
         .and_then(|s| super::utils::vk_to_format(s.format))
-        .unwrap_or(TextureFormat::Bgra8UnormSrgb) // Safe fallback
+        .unwrap_or(TextureFormat::Bgra8UnormSrgb)
 }
-
-// ---------------------------------------------------------------------------
-// Swapchain texture registration helpers
-// ---------------------------------------------------------------------------
-// Swapchain images are registered once at creation/resize and persist until the
-// swapchain is recreated or destroyed.  `current_texture_handle` is a per-frame
-// alias into `swapchain_texture_handles`; it is never freed directly.
-// The underlying VkImage is owned by the swapchain — we must NOT destroy it.
 
 /// Ensure the per-slot scratch texture exists for `frame_slot` at the current
 /// surface size.  Creates (or replaces) the slot if it is `None`, then
@@ -1344,7 +1246,6 @@ fn ensure_scratch_texture_slot(
         (s.width, s.height, s.format)
     };
 
-    // Fast path: slot already exists with matching dimensions.
     if let Some(Some(slot)) = state
         .surfaces
         .get(&surface_handle)
@@ -1357,8 +1258,6 @@ fn ensure_scratch_texture_slot(
         }
     }
 
-    // Slow path: create (or replace) the scratch texture.
-    // Destroy the old slot if dimensions changed.
     if let Some(old) = state
         .surfaces
         .get_mut(&surface_handle)
@@ -1421,8 +1320,6 @@ fn ensure_scratch_texture_slot(
         (img, mem)
     };
 
-    // Transition UNDEFINED → GENERAL via a one-shot submit so compute shaders
-    // can write immediately on the first frame that uses this slot.
     {
         let ld = state.devices.get(&device_handle).context("Runtime invalid")?;
         let cb = ld.acquire_device_cmd_buffer()?;
@@ -1462,7 +1359,6 @@ fn ensure_scratch_texture_slot(
         }
     }
 
-    // Register as a bindless storage-image texture.
     let texture_handle = register_surface_texture(
         &state.devices,
         &state.textures,
@@ -1514,7 +1410,6 @@ fn register_surface_texture(
 
     let logical_device = devices.get(&device_handle).context("Runtime no longer valid")?;
 
-    // Create an image view for compute storage access
     let view_info = vk::ImageViewCreateInfo::default()
         .image(image)
         .view_type(vk::ImageViewType::TYPE_2D)
@@ -1530,7 +1425,6 @@ fn register_surface_texture(
     let view = unsafe { logical_device.device.create_image_view(&view_info, None) }
         .context("Failed to create surface texture image view")?;
 
-    // Register as a storage image in the bindless descriptor set
     let is_storage_image = true;
     let bindless_index = logical_device
         .descriptors
@@ -1539,7 +1433,6 @@ fn register_surface_texture(
         .resource_registry
         .register_texture(handle, is_storage_image);
 
-    // Write the storage-image descriptor
     if let Some(descriptor_set) = logical_device.bindless_descriptor_set {
         let image_info = vk::DescriptorImageInfo::default()
             .image_view(view)
@@ -1573,7 +1466,6 @@ fn register_surface_texture(
             height,
             format: goldy_format,
             image,
-            // Swapchain images don't have separately allocated memory — null sentinel
             memory: vk::DeviceMemory::null(),
             view,
             staging_buffer: None,
@@ -1581,7 +1473,6 @@ fn register_surface_texture(
             bindless_index: Some(bindless_index),
             sampled_bindless_index: None,
             current_layout: std::sync::atomic::AtomicI32::new(vk::ImageLayout::GENERAL.as_raw()),
-            // Swapchain images are storage images (GENERAL); never SHADER_READ_ONLY.
             is_storage_image: true,
             transient_heap_suballoc: false,
             debug_name: std::sync::Mutex::new(None),
@@ -1727,7 +1618,6 @@ fn alloc_and_record_present_cbs(
         .allocate_device_cmd_buffers(count)
         .context("Failed to allocate barrier command buffers")?;
 
-    // No ONE_TIME_SUBMIT — these CBs are submitted multiple times (once per frame).
     let begin_info = vk::CommandBufferBeginInfo::default();
     for (&cb, &image) in cbs.iter().zip(swapchain_images.iter()) {
         unsafe { logical_device.device.begin_command_buffer(cb, &begin_info) }

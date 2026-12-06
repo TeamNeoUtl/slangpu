@@ -416,7 +416,6 @@ impl Region {
                 check.bind(v)?;
                 check.ranges.insert(Sym::Index(v), (0, i64::from(extent) - 1));
             }
-            // An empty domain never evaluates its body.
             if !value.shape.contains(&0) {
                 check.term(&def.body)?;
             }
@@ -448,7 +447,6 @@ impl Check<'_> {
     }
 
     fn range(&self, sym: Sym) -> Option<(i64, i64)> {
-        // A guard narrows a parameter below its declared range.
         self.ranges.get(&sym).copied().or_else(|| match sym {
             Sym::Index(_) => None,
             Sym::Param(p) => {
@@ -533,7 +531,6 @@ impl Check<'_> {
         for (axis, (a, &extent)) in index.iter().zip(&target.shape).enumerate() {
             let mut bounds = self.affine(a)?;
             for (d, lo, hi) in &self.facts {
-                // `a = m·d + c` lies in `m·[lo, hi] + c`.
                 let (sym, cd) = d.terms()[0];
                 let ca = a.terms().iter().find(|(s, _)| *s == sym).map_or(0, |&(_, c)| c);
                 if ca == 0 || ca % cd != 0 {
@@ -575,7 +572,6 @@ impl Check<'_> {
     ) -> Result<(), RegionError> {
         let d = lhs.clone() - rhs.clone();
         if d.terms().is_empty() {
-            // A branch that is never taken reads nothing.
             let holds = cmp.holds(d.constant_term(), 0);
             return if holds == taken { self.term(branch) } else { Ok(()) };
         }
@@ -586,7 +582,6 @@ impl Check<'_> {
             let (lo, hi) = (lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX));
             let bounds = self.affine(&d)?;
             if bounds.0.max(lo) > bounds.1.min(hi) {
-                // The branch is never taken.
                 return Ok(());
             }
             self.facts.push((d, lo, hi));
@@ -602,7 +597,6 @@ impl Check<'_> {
         };
         let narrowed = (old.0.max(lo), old.1.min(hi));
         if narrowed.0 > narrowed.1 {
-            // The branch is never taken.
             return Ok(());
         }
         let restore = self.ranges.insert(sym, narrowed);
@@ -639,7 +633,6 @@ fn refine(d: &Affine, cmp: CmpOp, taken: bool) -> Option<(Sym, i64, i64)> {
     if c == 0 {
         return None;
     }
-    // On this branch `lo <= c·s + k <= hi`.
     let (lo, hi) = relation(cmp, taken)?;
     let (lo, hi) = (lo.map(i128::from), hi.map(i128::from));
     let floor = |a: i128| a.div_euclid(c) - i128::from(c < 0 && a.rem_euclid(c) != 0);

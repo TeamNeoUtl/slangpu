@@ -64,7 +64,6 @@ impl TileHeapPool {
         let mut heap = None;
         unsafe { device.CreateHeap(&desc, &mut heap) }.context("TileHeapPool CreateHeap")?;
         let heap = heap.context("CreateHeap returned null")?;
-        // Tile 0 returned to caller; remaining indices go to the free list.
         let mut free: Vec<u32> = (1..TILES_PER_CHUNK).collect();
         free.reverse();
         Ok(HeapChunk {

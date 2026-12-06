@@ -12,7 +12,6 @@ pub(super) fn create(
     shaders: &SharedShaderTable,
     desc: crate::backend::shared::ShaderDesc<'_>,
 ) -> Result<ShaderHandle> {
-    // Just validate the device exists - actual compilation happens at pipeline creation
     let _ = devices.get(&desc.device).context("Invalid device handle")?;
 
     let handle = shaders.write().unwrap().alloc_handle();
@@ -150,7 +149,6 @@ pub(super) fn ensure_stage_compiled(
         extra_define_refs.push(("GOLDY_RAY_QUERY", "1"));
     }
 
-    // Compile shader with reflection data for resource binding
     let result = slang_compiler
         .compile_bindless_with_reflection_and_defines(
             &slang_source,
@@ -172,11 +170,8 @@ pub(super) fn ensure_stage_compiled(
         Some(r)
     };
 
-    // Get device
     let logical_device = devices.get(&device_handle).context("Shader's device no longer valid")?;
 
-    // Create Vulkan shader module
-    // Convert Vec<u8> to &[u32] for SPIR-V
     let spirv_u32: &[u32] = bytemuck::cast_slice(&spirv_data);
     let create_info = vk::ShaderModuleCreateInfo::default().code(spirv_u32);
     let module = unsafe { logical_device.device.create_shader_module(&create_info, None) }
@@ -184,7 +179,6 @@ pub(super) fn ensure_stage_compiled(
 
     tracing::debug!("Compiled {} ({} SPIR-V words)", entry_point_name, spirv_u32.len());
 
-    // Dump SPIR-V for debugging when GOLDY_DUMP_SHADERS is set
     if let Ok(dump_dir) = std::env::var("GOLDY_DUMP_SHADERS") {
         use std::io::Write;
         let dir = std::path::Path::new(&dump_dir);
@@ -225,10 +219,8 @@ pub(super) fn ensure_stage_compiled(
             shader.layout_checks.clear();
         }
 
-        // Store reflection data (merge with existing if any)
         if let Some(ref new_reflection) = reflection {
             if let Some(ref mut existing) = shader.reflection {
-                // Merge parameter blocks
                 for pb in &new_reflection.parameter_blocks {
                     if !existing.parameter_blocks.iter().any(|p| p.name == pb.name) {
                         existing.parameter_blocks.push(pb.clone());

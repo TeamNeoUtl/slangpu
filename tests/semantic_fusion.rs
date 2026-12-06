@@ -288,7 +288,6 @@ fn gemv_into_gemv_over_a_short_rank() {
     if !stdlib_gemv(&device) {
         return;
     }
-    // The short vector is recomputed in every workgroup, so the consumer keeps its grid.
     let (m, rank, k) = (4u32, 4u32, 32u32);
     let init = [
         Init::F32(TensorShape::matrix(rank, k), data(1, rank * k)),
@@ -335,8 +334,6 @@ fn gemv_chain_covers_a_partial_workgroup() {
     if !stdlib_gemv(&device) {
         return;
     }
-    // Rank 37 no longer fuses: its lane tree is ten chunks, and those barriers cost
-    // more than the dispatch fusion would save.
     for (m, rank, k) in [(9u32, 5u32, 40u32), (13, 7, 32), (15, 9, 40)] {
         let scheme = fused_matches_unfused(&device, &chain(m, rank, k), record_chain, 8);
         assert_one_semantic_region(&scheme, 2);
@@ -368,7 +365,6 @@ fn contraction_with_a_pointwise_epilogue() {
     if !stdlib_matmul(&device) {
         return;
     }
-    // x += W @ h, with the residual updated in place.
     let init = [
         Init::F32(TensorShape::matrix(ROWS, INNER), data(1, ROWS * INNER)),
         Init::F32(TensorShape::vector(INNER), data(2, INNER)),
@@ -388,7 +384,6 @@ fn contraction_with_a_pointwise_epilogue() {
     assert_one_semantic_region(&scheme, 2);
     assert_eq!(scheme.fusion_report().regions[0].forwarded, 1);
     assert_eq!(schedule(&scheme), gemv_schedule(&device));
-    // The product stays a contraction, and the residual update reads it as an epilogue.
     assert_eq!(
         structure(&scheme),
         "contraction p2[i0] = sum{s1<100 by 32x2}(p0[i0, s1] * p1[s1])\n\
@@ -403,7 +398,6 @@ fn sibling_contractions_with_a_gated_epilogue() {
     if !stdlib_matmul(&device) {
         return;
     }
-    // out = silu(W1 @ x) * (W3 @ x), where silu(g) = g / (1 + exp(-g)).
     let init = [
         Init::F32(TensorShape::matrix(ROWS, INNER), data(1, ROWS * INNER)),
         Init::F32(TensorShape::matrix(ROWS, INNER), data(5, ROWS * INNER)),
@@ -437,7 +431,6 @@ fn sibling_contractions_with_a_gated_epilogue() {
         structure.ends_with("shared rhs of p2 and rhs of p4\n"),
         "both products read the same input: {structure}"
     );
-    // Both products share one strided loop and one exchange, and stay exact.
     assert_eq!(schedule(&scheme), gemv_schedule(&device));
 }
 
@@ -445,7 +438,6 @@ fn sibling_contractions_with_a_gated_epilogue() {
 fn a_scale_updated_in_place() {
     let _gpu = gpu_lock();
     let device = runtime();
-    // out = x / sqrt(mean(x * x) + eps), the scale refined in place in one element.
     let n = 100;
     let init = [
         Init::F32(TensorShape::vector(n), data(4, n)),
@@ -475,8 +467,6 @@ fn a_scale_updated_in_place() {
 fn reductions_over_entries_that_hold_the_identity() {
     let _gpu = gpu_lock();
     let device = runtime();
-    // Each row's last columns hold -1e30, the identity of its max, so they weigh
-    // exp(-1e30 - max) = 0 in the row's sum: a fixed-width reduction over a padded axis.
     let (rows, cols, live) = (8, 12, 8);
     let mut x = data(9, rows * cols);
     for row in x.chunks_mut(cols as usize) {
@@ -522,7 +512,6 @@ fn an_integer_cast_fuses_as_the_value_it_reads() {
             Init::F32(TensorShape::matrix(rows, cols), vec![0.0; (rows * cols) as usize]),
         ]
     };
-    // The count is read when the kernel runs, so one region serves every value.
     for count in [0, 6, 1000, (1 << 24) + 1, i32::MAX as u32] {
         let scheme = fused_matches_unfused(
             &device,
@@ -603,8 +592,6 @@ fn products_of_different_rows_side_by_side() {
     if !stdlib_matmul(&device) {
         return;
     }
-    // q = Wq @ x and k = Wk @ x into disjoint ranges of one buffer, as a query and
-    // key projection: one dispatch runs both grids.
     let (q, k) = (48, 16);
     let init = [
         Init::F32(TensorShape::matrix(q, INNER), data(1, q * INNER)),
@@ -633,8 +620,6 @@ fn normalized_input_of_a_product() {
     if !stdlib_matmul(&device) {
         return;
     }
-    // y = W @ (x / sqrt(mean(x * x) + eps) * g): an RMSNorm prologue, whose scale
-    // every thread of the product computes once rather than once per term.
     let init = [
         Init::F32(TensorShape::matrix(ROWS, INNER), data(1, ROWS * INNER)),
         Init::F32(TensorShape::vector(INNER), data(2, INNER)),
@@ -699,7 +684,6 @@ fn matrix_product_with_an_epilogue_stays_exact_by_default() {
     let scheme = fused_matches_unfused(&device, &gemm_init(), gemm_relu, 5);
     assert_eq!(scheme.contraction_precision(), ContractionPrecision::Exact);
     if library_gemm(&device) {
-        // The library sums in its own order, which no exact fusion can reproduce.
         assert!(scheme.fusion_report().regions.is_empty());
         return;
     }
@@ -948,8 +932,6 @@ fn matrix_product_on_matrix_units_when_rounding_is_admitted() {
             from_rounded = from_rounded.max((f64::from(c) - rounded[e]).abs());
             from_exact = from_exact.max((f64::from(c) - exact[e]).abs());
         }
-        // Only f32 summation separates the fused result from the product of the rounded
-        // factors; rounding the factors moves it far more.
         let rounding = exact
             .iter()
             .zip(&rounded)
@@ -968,8 +950,6 @@ fn matrix_product_on_matrix_units_when_rounding_is_admitted() {
     assert_one_semantic_region(&scheme, 2);
     assert_eq!(schedule(&scheme), FusionSchedule::Matrix);
 
-    // Exact contractions again: the region replans onto the exact schedule, or, for a
-    // library product, runs as recorded.
     scheme.set_contraction_precision(ContractionPrecision::Exact);
     settle::settle(&mut scheme, 4);
     if library_gemm(&device) {
@@ -1011,8 +991,6 @@ fn a_product_the_library_runs_faster_stays_with_it() {
     let t = tensors(&device, &init);
     let (_relu, _) = gemm_relu(&mut kernels.recorder(&mut scheme), &t).expect("record");
     settle::settle(&mut scheme, 3);
-    // One tile a subgroup on matrix units is far slower than the library at this size,
-    // which saving the epilogue's dispatch does not repay.
     assert!(
         scheme.fusion_report().regions.is_empty(),
         "{:?}",
@@ -1022,7 +1000,6 @@ fn a_product_the_library_runs_faster_stays_with_it() {
     assert!(fused_ns > unfused_ns);
     assert_eq!(scheme.executed_node_count(), 2);
 
-    // A device model whose matrix units match the library's rate fuses it again.
     let mut model = scheme.fusion_cost_model();
     model.matrix_macs_per_ns = model.library_macs_per_ns;
     scheme.set_fusion_cost_model(model);
@@ -1044,8 +1021,6 @@ fn a_factor_recomputed_for_every_row_stays_unfused_when_it_costs_more() {
     if !stdlib_matmul(&device) {
         return;
     }
-    // Fused, every lane of every output row sums its own elements of `s`: `ROWS`
-    // times the work, and a longest thread `inner` times longer.
     let init = |inner: u32| {
         [
             Init::F32(TensorShape::matrix(INNER, inner), data(1, INNER * inner)),
@@ -1055,8 +1030,6 @@ fn a_factor_recomputed_for_every_row_stays_unfused_when_it_costs_more() {
     };
     let mut short = Twin::new(&device, &init(4), row_sums_then_product);
     if device.backend_type() == BackendType::Cuda {
-        // NVRTC contracts the product's multiply and add into an FMA only when one basic
-        // block holds both, and the recomputed sum's loop separates them.
         short.submit(3);
     } else {
         short.frames(3, "short rows");
@@ -1075,7 +1048,6 @@ fn contraction_relocated_into_a_selected_row() {
     if !stdlib_matmul(&device) {
         return;
     }
-    // cache[position] = W @ h, with the position read from a parcel on the device.
     let cache_rows = 6;
     let init = [
         Init::F32(TensorShape::matrix(ROWS, INNER), data(1, ROWS * INNER)),
@@ -1115,7 +1087,6 @@ fn pointwise_tensor_chain() {
         Init::F32(TensorShape::vector(n), vec![0.0; n as usize]),
         Init::F32(TensorShape::vector(n), vec![0.0; n as usize]),
     ];
-    // out = max(exp(-x) - x, 0.25), through an intermediate the chain overwrites.
     let scheme = fused_matches_unfused(
         &device,
         &init,
@@ -1153,7 +1124,6 @@ fn contraction_with_a_generated_epilogue() {
     if !stdlib_matmul(&device) {
         return;
     }
-    // out[..count] = max(W @ h, 0) * gain, where the epilogue is a generated kernel.
     let init = [
         Init::F32(TensorShape::matrix(ROWS, INNER), data(1, ROWS * INNER)),
         Init::F32(TensorShape::vector(INNER), data(2, INNER)),
@@ -1175,13 +1145,11 @@ fn contraction_with_a_generated_epilogue() {
     assert_one_semantic_region(twin.fused(), 2);
     let fallbacks = twin.fused().replay_stats().fusion_fallbacks;
 
-    // The gain binds a scalar parameter: the fused kernel reads the new value.
     twin.set_param(0, RECTIFY_GAIN, 0.75f32.to_bits());
     twin.frames(2, "after the gain changes");
     assert_one_semantic_region(twin.fused(), 2);
     assert_eq!(twin.fused().replay_stats().fusion_fallbacks, fallbacks);
 
-    // The count is the lifted extent: the region is planned again for the new value.
     twin.set_param(0, RECTIFY_COUNT, ROWS);
     twin.frames(5, "after the count changes");
     assert_one_semantic_region(twin.fused(), 2);
@@ -1270,8 +1238,6 @@ fn inexact_description_needs_reassociation() {
 fn relaxed_arithmetic_admits_an_inexact_description() {
     let _gpu = gpu_lock();
     let device = runtime();
-    // `Twin` compares bytes, which relaxed arithmetic does not promise; this chain
-    // (`(a + b + 1.5) * w * 0.5`) leaves a compiler nothing to reassociate or contract.
     let mut twin = Twin::new(&device, &described_init(), |rec, t| record_described(rec, t, false));
     for (scheme, _, _) in &mut twin.runs {
         scheme.set_arithmetic_policy(ArithmeticPolicy::Relaxed);
@@ -1509,7 +1475,6 @@ fn a_dropped_description_releases_its_scratch() {
         if fusing {
             promote(&mut scheme);
         }
-        // A grid change drops the description.
         scheme
             .set_node_dispatch(node, ROWS.div_ceil(64) + 1, 1, 1)
             .expect("dispatch");
@@ -1603,8 +1568,6 @@ fn fused_program_cache_is_keyed_by_arithmetic_policy() {
             rec.add_into("add", scaled.view(), a.view(), out.view()).unwrap();
             scaled
         };
-        // Changing policy after recording must switch recorded generated variants
-        // as well as re-key and rebuild any fused replacement.
         scheme.set_arithmetic_policy(arithmetic);
         assert_eq!(scheme.arithmetic_policy(), arithmetic);
         schemes.push((scheme, scaled, a, b, out));
@@ -1662,7 +1625,6 @@ fn indexed_gemv_scale_matches_unfused() {
     let scheme = fused_matches_unfused(&device, &init, indexed_record(slot), 4);
     assert_one_semantic_region(&scheme, 2);
 
-    // A second id, including u32::MAX, rewritten on the device without re-recording.
     ids = [u32::MAX, 1, 0];
     let mut twin = Twin::new(&device, &init, indexed_record(slot));
     twin.frames(2, "first ids");
@@ -2113,11 +2075,6 @@ fn eighteen_inputs_fuse_into_one_kernel() {
     let scheme = fused_matches_unfused(&device, &init, sum_inputs, 3);
     assert_eq!(scheme.executed_node_count(), 1, "{:?}", scheme.fusion_report());
 }
-
-// Shared workgroup reductions. Exact fusion stays bit-identical to the recorded
-// dispatches. Relaxed fusion may reassociate a scalar reduction across the workgroup,
-// so those runs are checked against an f64 value within the rounding bound of a sum,
-// not byte for byte.
 
 /// `γ_n` from Higham, with the same margin the chain model uses.
 fn shared_gamma(n: usize) -> f64 {

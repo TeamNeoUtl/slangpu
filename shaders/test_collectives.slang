@@ -1,11 +1,3 @@
-// Compile-only test for workgroup collective operations.
-//
-// Validates that workgroup_reduce, workgroup_inclusive_scan, workgroup_broadcast,
-// workgroup_upper_bound, IScannable, and mapped_workgroup_reduce compile with
-// IMonoid types (including uint) and representative multi-field struct monoids
-// across SPIRV, DXIL, and Metal.
-//
-// Run via: cargo test test_collectives_compiles
 
 import goldy_exp;
 
@@ -33,7 +25,6 @@ struct Bbox2D {
     float4 v;
 };
 
-// --- IMonoid conformance ---
 
 extension TagMonoid : IMonoid {
     static TagMonoid identity() {
@@ -89,7 +80,6 @@ extension Bbox2D : IMonoid {
     }
 }
 
-// --- IScannable conformance ---
 
 static const uint DRAWTAG_NOP = 0;
 static const uint DRAWTAG_FILL_COLOR = 0x44;
@@ -126,7 +116,6 @@ struct DrawTagScanner : IScannable<DrawMonoid> {
     static DrawMonoid map(uint raw_input) { return map_draw_tag(raw_input); }
 };
 
-// --- Test shader ---
 
 static const uint WG_SIZE = 256;
 static const uint LG_WG_SIZE = 8;
@@ -137,61 +126,48 @@ groupshared Bic        sh_bic[WG_SIZE];
 groupshared Bbox2D     sh_bbox[WG_SIZE];
 groupshared uint       sh_uint[WG_SIZE];
 groupshared uint       sh_broadcast[1];
-groupshared uint       sh_wave_scratch[32]; // for workgroup_inclusive_scan_wave_uint_sum
+groupshared uint       sh_wave_scratch[32];
 
 [goldy_compute]
 [numthreads(256, 1, 1)]
 void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
     uint ix = local_id.x;
 
-    // --- workgroup_reduce with TagMonoid ---
     TagMonoid t = TagMonoid.identity();
     t.trans_ix = ix;
     t = workgroup_reduce(t, ix, sh_tag);
 
-    // --- workgroup_reduce with DrawMonoid ---
     DrawMonoid d = DrawMonoid.identity();
     d.path_ix = ix;
     d = workgroup_reduce(d, ix, sh_draw);
 
-    // --- workgroup_reduce with Bic ---
     Bic b = Bic.identity();
     b.a = ix;
     b = workgroup_reduce(b, ix, sh_bic);
 
-    // --- workgroup_inclusive_scan with TagMonoid ---
     TagMonoid ts = TagMonoid.identity();
     ts.pathseg_ix = ix;
     ts = workgroup_inclusive_scan(ts, ix, sh_tag);
 
-    // --- workgroup_inclusive_scan with Bbox2D ---
     Bbox2D bbox;
     bbox.v = float4(float(ix), float(ix), float(ix + 1), float(ix + 1));
     bbox = workgroup_inclusive_scan(bbox, ix, sh_bbox);
 
-    // --- workgroup_inclusive_scan with uint ---
     uint count = ix + 1;
     count = workgroup_inclusive_scan(count, ix, sh_uint);
 
-    // --- workgroup_broadcast ---
     uint bcast = workgroup_broadcast(t.trans_ix, ix, sh_broadcast);
 
-    // --- workgroup_upper_bound ---
     GroupMemoryBarrierWithGroupSync();
     uint found = workgroup_upper_bound<LG_WG_SIZE>(ix * 2, sh_uint);
 
-    // --- mapped_workgroup_reduce with PathTagScanner (IScannable<TagMonoid>) ---
     TagMonoid mapped_tag = mapped_workgroup_reduce<TagMonoid, PathTagScanner>(ix, ix, sh_tag);
 
-    // --- mapped_workgroup_reduce with DrawTagScanner (IScannable<DrawMonoid>) ---
     DrawMonoid mapped_draw = mapped_workgroup_reduce<DrawMonoid, DrawTagScanner>(ix, ix, sh_draw);
 
-    // --- IScannable.map standalone ---
     TagMonoid from_scanner = PathTagScanner.map(0x01010101u);
     DrawMonoid from_draw_scanner = DrawTagScanner.map(DRAWTAG_FILL_COLOR);
 
-    // --- workgroup_inclusive_scan_wave_uint_sum ---
-    // Each thread contributes ix+1.  For thread 0 the inclusive sum equals 1.
     uint wave_sum = ix + 1;
     wave_sum = workgroup_inclusive_scan_wave_uint_sum<256>(wave_sum, ix, sh_wave_scratch);
 
@@ -208,6 +184,6 @@ void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
         OUT[9] = mapped_draw.path_ix;
         OUT[10] = from_scanner.path_ix;
         OUT[11] = from_draw_scanner.clip_ix;
-        OUT[12] = wave_sum; // inclusive sum for thread 0 = 1
+        OUT[12] = wave_sum;
     }
 }

@@ -204,7 +204,6 @@ pub(super) fn term() -> impl Strategy<Value = TermSpec> {
             2 => (reduce_op(), order(), short(), any::<u8>(), boxed()).prop_map(
                 |(op, order, extent, binder, body)| TermSpec::Reduce { op, order, extent, binder, body }
             ),
-            // A contraction: the product of two reads under one sum.
             2 => (order(), short(), any::<u8>(), read(), read()).prop_map(|(order, extent, binder, a, b)| {
                 TermSpec::Reduce {
                     op: ReduceOp::Sum,

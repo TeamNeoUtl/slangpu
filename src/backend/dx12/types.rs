@@ -32,9 +32,6 @@ use windows::Win32::Graphics::{Direct3D12, Dxgi};
 /// ABI artifact and is never dereferenced by user code.
 #[derive(Clone, Copy)]
 pub(crate) struct SendSyncHandle(pub HANDLE);
-// Safety: Win32 kernel handles identify kernel objects by integer value and
-// carry no thread-affinity; `WaitForSingleObject` / `CloseHandle` are safe to
-// call from any thread on the same handle.
 unsafe impl Send for SendSyncHandle {}
 unsafe impl Sync for SendSyncHandle {}
 
@@ -46,9 +43,6 @@ pub const MAX_BINDLESS_CBV_SRV_UAV: u32 = 16384;
 #[allow(dead_code)]
 pub const MAX_BINDLESS_SAMPLERS: u32 = 2048;
 
-// PushLayout and its constants live in the shared module so all three backends
-// use one definition. Re-export them here so internal code keeps using the
-// same unqualified names as before.
 pub use super::super::shared::{PushLayout, TOTAL_PUSH_BYTES};
 
 /// Registry for tracking bindless resource descriptor heap offsets.
@@ -745,10 +739,6 @@ fn slot_requirements_met(
     requirements: &[(super::ContextHandle, u64)],
     context_fences: &HashMap<super::ContextHandle, ContextFenceEntry>,
 ) -> bool {
-    // Missing context ⇒ already destroyed after its GPU drain wait, so requirements on it
-    // are satisfied. Callers must keep the fence entry in the map until that wait + local
-    // teardown finish (see `finish_destroy`); removing earlier lets concurrent drains free
-    // slots still referenced by the dying context.
     requirements.iter().all(|(ctx_id, required_seq)| {
         context_fences
             .get(ctx_id)
@@ -834,7 +824,6 @@ impl DeviceDeletionQueue {
     }
 
     pub(crate) fn drain_everything(&mut self) -> Vec<(Vec<(super::ContextHandle, u64)>, PendingDeletion)> {
-        // Teardown path: return original requirement keys (unused once the device is idle).
         self.inner.drain_where_with_keys(|_| true)
     }
 
@@ -922,8 +911,6 @@ impl DescriptorRegistry {
             .remove(&slot)
             .map(|m| m.iter().collect())
             .unwrap_or_default();
-        // Always defer: empty requirements may still be referenced by retained command lists
-        // on other live contexts (see `device_deletion_requirements_met`).
         self.pending_slot_reclamations
             .push(PendingSlotReclamation { slot, requirements });
     }
@@ -1163,7 +1150,6 @@ pub(crate) struct LogicalDevice {
     /// Minimum completed horizon after a context is destroyed (never lowers `device_retired`).
     pub retired_floor: AtomicU64,
 
-    // Bindless infrastructure
     /// `true` when adapter reports tiled resources tier >= 1 (buffer reserved resources).
     pub supports_reserved_buffers: bool,
     pub tile_heap_pool: Mutex<Option<super::tiles::TileHeapPool>>,
@@ -1244,9 +1230,6 @@ impl LogicalDevice {
             }
         }
 
-        // Take ready GPU releases under the fences + descriptors locks, then drop COM refs
-        // without holding them — reserved-tile teardown may Signal+wait and must not stall
-        // other contexts that need `context_fences`.
         let ready = {
             let fences = context_fences.read().unwrap();
             let registry = self.descriptors.lock().unwrap();
@@ -1295,12 +1278,6 @@ impl LogicalDevice {
     }
 
     pub(crate) fn flush_deletion_queue(&self, context_fences: &HashMap<super::ContextHandle, ContextFenceEntry>) {
-        // Called only at device teardown, after wait_for_gpu ensures all GPU work has
-        // completed. Slots queued here via reclaim_*_slots will have empty requirements
-        // (slot_last_seen was cleared as contexts were destroyed before the device) and
-        // are freed immediately in queue_slot_reclamation. Any slots that somehow still
-        // have requirements are just dropped with the LogicalDevice — the whole allocator
-        // is discarded at this point, so skipping drain_ready_slot_reclamations is safe.
         let batch = self.deletion_queue.lock().unwrap().drain_everything();
         if !batch.is_empty() {
             let descriptors_arc = Arc::clone(&self.descriptors);
@@ -1331,7 +1308,6 @@ fn release_buffer_gpu_resources(ld: &LogicalDevice, entry: PendingBufferGpuRelea
             let mut pool = ld.tile_heap_pool.lock().unwrap();
             super::tiles::teardown_reserved_mappings(&ld.command_queue, &mut pool, &resource, &tiles);
         }
-        // Flush the queue so the unmap is processed before releasing the resource.
         let fv = ld.timeline_next.fetch_add(1, Ordering::Relaxed);
         let signaled = super::utils::with_queue_lock(ld, || {
             unsafe { ld.command_queue.Signal(&ld.fence, fv) }
@@ -1367,9 +1343,6 @@ pub(crate) fn destroy_pending_deletion(
             coherent_readback,
             reserved_tiles,
         } => {
-            // Reclaim descriptor slots now (handle is already gone from the API). Keep the
-            // D3D12 resource alive until `queue_requirements` retire — do not replace that
-            // set with a fresh `slot_last_seen` snapshot.
             let retained_slots = registry.reclaim_buffer_slots(buffer_handle);
             let release = PendingBufferGpuRelease {
                 requirements: queue_requirements,
@@ -1389,7 +1362,6 @@ pub(crate) fn destroy_pending_deletion(
             upload_buffer,
             coherent_readback,
         } => {
-            // Requirements already met by the deletion-queue drain; drop without a new Signal.
             let _ = queue_requirements;
             drop(resource);
             drop(upload_buffer);
@@ -1406,8 +1378,6 @@ pub(crate) fn destroy_pending_deletion(
                 let mut pool = ld.tile_heap_pool.lock().unwrap();
                 super::tiles::teardown_reserved_mappings(&ld.command_queue, &mut pool, &resource, &tiles);
             }
-            // Flush the queue so the unmap is processed before releasing the resource.
-            // Without this, the driver can crash (device removal) on Release.
             let fv = ld.timeline_next.fetch_add(1, Ordering::Relaxed);
             let signaled = super::utils::with_queue_lock(ld, || {
                 unsafe { ld.command_queue.Signal(&ld.fence, fv) }
@@ -1563,7 +1533,7 @@ pub(crate) struct ComputePipelineState {
 }
 
 /// DXR state object + GPU shader-binding table.
-#[allow(dead_code)] // `sbt` / `device_handle` keep COM objects and identity; GPU uses VAs
+#[allow(dead_code)]
 pub(crate) struct RayTracingPipelineState {
     pub device_handle: DeviceHandle,
     pub state_object: Direct3D12::ID3D12StateObject,
@@ -1690,7 +1660,7 @@ pub(crate) struct SurfaceState {
     pub format: Dxgi::Common::DXGI_FORMAT,
     /// Depth buffer (optional)
     pub depth_format: Option<DepthFormat>,
-    #[allow(dead_code)] // Held for ownership; dropped when surface is destroyed
+    #[allow(dead_code)]
     pub depth_texture: Option<Direct3D12::ID3D12Resource>,
     pub dsv_offset: Option<u32>,
     /// Current frame index (0..MAX_FRAMES_IN_FLIGHT)

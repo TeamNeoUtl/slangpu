@@ -408,13 +408,12 @@ mod tests {
         assert_eq!(base_a, 0);
         assert_eq!(base_b, 5);
         assert_eq!(base_c, 8);
-        // Indices written for dispatch A must not overlap with dispatch B's region.
         s.write_dispatch_indices(base_a, &[10, 11, 12, 13, 14]);
         s.write_dispatch_indices(base_b, &[20, 21, 22]);
         assert_eq!(s.data[0], 10);
         assert_eq!(s.data[4], 14);
-        assert_eq!(s.data[5], 20); // base_b
+        assert_eq!(s.data[5], 20);
         assert_eq!(s.data[7], 22);
-        assert_eq!(s.data[8], 0); // base_c region untouched
+        assert_eq!(s.data[8], 0);
     }
 }

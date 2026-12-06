@@ -224,7 +224,6 @@ pub(super) fn encode_build(
                 let blas = state.accels.get(&inst.blas).context("invalid instance BLAS")?;
                 as_refs.push(blas.accel.clone());
                 let mut d = mtl::MTLAccelerationStructureUserIDInstanceDescriptor::default();
-                // Metal stores a 4×3 column-major packed matrix.
                 d.transformation_matrix = [
                     [inst.transform[0], inst.transform[4], inst.transform[8]],
                     [inst.transform[1], inst.transform[5], inst.transform[9]],
@@ -261,6 +260,5 @@ pub(super) fn encode_build(
     Ok(())
 }
 
-// Silence unused DeviceRef import if metal-rs sizes API takes DeviceRef.
 #[allow(dead_code)]
 fn _device_ref(_: &DeviceRef) {}

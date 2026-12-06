@@ -618,9 +618,6 @@ impl FusionPlanner {
     ///
     /// Returns the promoted plan, which the scheme must revert.
     pub(crate) fn reset(&mut self) -> Option<Plan> {
-        // A scheme that has never been submitted is still unsubmitted after its
-        // recording changes. Once a submit has run, a structural change waits out
-        // one submit before the next one plans.
         if self.phase != Phase::Unsubmitted {
             self.phase = Phase::Settling;
         }
@@ -907,8 +904,6 @@ impl FusionPlanner {
             .collect();
         let reassociates = self.precision != ContractionPrecision::Exact;
         let admitted = |s: &SemanticSite| s.exact || reassociates;
-        // An author states a description up to reassociation, which relaxed arithmetic
-        // permits; its sites follow the rule they would recorded on their own.
         let relaxed = self.arithmetic == ArithmeticPolicy::Relaxed;
         let mut contracted = HashSet::new();
         if !relaxed {
@@ -934,8 +929,6 @@ impl FusionPlanner {
         };
         let site = |i: usize| semantic(i).or_else(|| lifted.get(&i).map(|s| vec![s]));
         let recorded = |nodes: Range<usize>| nodes.into_iter().any(|i| semantic(i).is_some());
-        // Each node as recorded, priced once. The estimate prices the recorded kernel,
-        // so whether its compiler contracts does not bear on it.
         let mut alone: HashMap<usize, f64> = HashMap::new();
         let cost = self.cost;
         let resource_limit = self.resource_limit;
@@ -964,7 +957,6 @@ impl FusionPlanner {
                     .map(|p| p.lowered.estimate);
                 match s {
                     [s] => cost.site_ns(s, estimate.as_ref()),
-                    // An authored kernel runs the whole description as one dispatch.
                     _ => estimate.map_or(cost.dispatch_ns, |e| cost.kernel_ns(&e)),
                 }
             })
@@ -978,7 +970,6 @@ impl FusionPlanner {
             };
             let mut unfused_ns = alone_ns(start, &first);
             let mut run: Vec<(usize, &SemanticSite)> = first.into_iter().map(|s| (0, s)).collect();
-            // The prefix that saves the most, and the longest one, with their costs.
             let mut best: Option<(SemanticProgram, usize, FusionCost)> = None;
             let mut longest: Option<(usize, FusionCost)> = None;
             let mut end = start + 1;
@@ -1093,8 +1084,6 @@ impl FusionPlanner {
             let work = move || {
                 #[cfg(test)]
                 device.pass_compile_gate();
-                // Every scheme planning this region polls until an outcome lands, so even a
-                // panic must land one.
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     program
                         .compile(&device, id, policy)
@@ -1283,7 +1272,6 @@ fn fused_node(
                 .map(move |(i, _)| (k, i))
         });
         if param.category.is_resource() {
-            // A slot is an SRV or a UAV of its parcel; bind the view the fused signature asks for.
             let want = pipeline.slot_access.get(resource_slots.len()).copied().flatten();
             let chosen = uses.find_map(|(k, i)| match constituents[k].0.args[i] {
                 SiteArg::Resource {
@@ -1525,7 +1513,6 @@ fn assemble(ir: &GraphIR, mut fused: Vec<Built>, temporaries: &[TemporaryUse]) -
         fused: Vec::with_capacity(fused.len()),
         temporary_uses: Vec::new(),
     };
-    // Executed nodes created before each recorded node (and before the end).
     let mut before = vec![0usize; n + 1];
     let mut fused = fused.into_iter().peekable();
     let mut r = 0;

@@ -27,16 +27,13 @@ fn record_with_tables(
     device_handle: DeviceHandle,
     record: &Dx12RecordState<'_>,
 ) -> anyhow::Result<()> {
-    // COM: same pointer as ID3D12GraphicsCommandList for method calls.
     let cmd7 = cmd;
     let cmd: &ID3D12GraphicsCommandList = unsafe { std::mem::transmute(cmd7) };
-    let mut current_vertex_stride = 24u32; // Default stride
+    let mut current_vertex_stride = 24u32;
     let mut current_pipeline_handle: Option<super::PipelineHandle> = None;
     for command in commands {
         match command {
-            RenderCommand::ClearDepth(_) => {
-                // Depth clear is applied at pass begin.
-            }
+            RenderCommand::ClearDepth(_) => {}
             RenderCommand::SetPipeline(pipeline_handle) | RenderCommand::SetMeshPipeline(pipeline_handle) => {
                 let pipelines_read = record.pipelines.read().unwrap();
                 if let Some(pipeline) = pipelines_read.entries.get(pipeline_handle) {
@@ -156,7 +153,6 @@ fn record_with_tables(
                 first_vertex,
                 first_instance,
             } => unsafe {
-                // Topology is now set in SetPipeline, not hardcoded here
                 cmd.DrawInstanced(*vertex_count, *instance_count, *first_vertex, *first_instance);
             },
             RenderCommand::DrawIndexed {
@@ -166,7 +162,6 @@ fn record_with_tables(
                 base_vertex,
                 first_instance,
             } => unsafe {
-                // Topology is now set in SetPipeline, not hardcoded here
                 cmd.DrawIndexedInstanced(
                     *index_count,
                     *instance_count,

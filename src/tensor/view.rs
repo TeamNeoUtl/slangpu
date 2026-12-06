@@ -290,7 +290,6 @@ impl<'a> TensorView<'a> {
 
     pub(crate) fn site_parcel(self) -> Option<crate::semantic_fusion::SiteParcel> {
         match self.backing {
-            // Fused kernels bind a buffer's own descriptors, which cover only its first window.
             TensorBacking::Buffer(buffer) => match self.window() {
                 Ok(Some(window)) if window.base == 0 => crate::semantic_fusion::SiteParcel::of(buffer.whole()),
                 _ => None,

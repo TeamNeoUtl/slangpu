@@ -57,7 +57,6 @@ fn lane_order_is_the_gemv_kernel_association() {
         .with_parcel(ParcelId(1), h.clone())
         .with_parcel(ParcelId(2), vec![0.0; m as usize]);
     let got = run(&r, &env);
-    // `gemv_f32`, lane by lane: two strided accumulators, then a tree over 32 lanes.
     for row in 0..m as usize {
         let at = |j: usize| w[row * n as usize + j] * h[j];
         let mut partial: Vec<f32> = (0..32)
@@ -87,7 +86,6 @@ fn lane_order_is_the_gemv_kernel_association() {
             "row {row}"
         );
     }
-    // The sequential order is a different term.
     let sequential = gemv(m, n, [0, 1, 2], ReduceOrder::Sequential);
     assert!(!body(&r, ValueId(2)).alpha_eq(body(&sequential, ValueId(2))));
 }
@@ -97,7 +95,6 @@ fn composition_forwards_an_epilogue() {
     let m = 9;
     let mut fused = gemv(m, 40, [0, 1, 2], GEMV_LANES);
     let first = fused.clone();
-    // The residual reads `y` and updates `x` in place.
     let second = add(m, [3, 2, 3]);
     let appended = fused.then(&second).unwrap();
     assert_eq!((appended.forwards.len(), appended.covered.len()), (1, 0));
@@ -142,7 +139,6 @@ fn composition_forwards_an_epilogue() {
     let slang = crate::emit_canonical_compute_source(&lowered.kernel)
         .source
         .canonical_slang;
-    // One reduction feeds both outputs.
     assert_eq!(slang.matches("groupshared float").count(), 1, "{slang}");
 }
 
@@ -151,7 +147,6 @@ fn composition_relocates_into_a_selected_row() {
     let (d, rows) = (6u32, 5i64);
     let mut fused = gemv(d, 7, [0, 1, 2], GEMV_LANES);
     let first = fused.clone();
-    // cache[p, j] = v[0, j]: a one-row view of `y` stored into row `p`.
     let mut second = Region::new();
     let a = second.index("a");
     let j = second.index("j");
@@ -233,16 +228,13 @@ fn composition_rejects_partial_overlap() {
         r
     };
     let first = copy(4, window(0, 0), window(0, 1));
-    // Reads elements 2..6 of what `first` wrote as 0..4.
     let shifted_read = copy(4, window(2, 1), window(0, 2));
     assert!(matches!(
         first.clone().then(&shifted_read),
         Err(ComposeError::Unforwardable { .. })
     ));
-    // A read inside the written window forwards.
     let inside = copy(2, window(1, 1), window(0, 2));
     assert_eq!(first.clone().then(&inside).unwrap().forwards.len(), 1);
-    // Writes elements 2..6 of what `first` wrote as 0..4.
     let shifted_write = copy(4, window(0, 0), window(2, 1));
     assert!(matches!(
         first.clone().then(&shifted_write),
@@ -269,14 +261,12 @@ fn preimage_inverts_injective_storage() {
         rows.preimage(&[2, 4], &(Affine::from(j) + 8), &range),
         Some(vec![Affine::constant(0), Affine::from(j)])
     );
-    // Crosses from row 0 into row 1: not affine in `j`.
     assert_eq!(rows.preimage(&[2, 4], &(Affine::from(j) + 10), &range), None);
     assert!(!Storage::strided(ParcelId(0), 0, &[2, 1]).injective(&[2, 4]));
 }
 
 #[test]
 fn lowering_guards_an_output_spanning_part_of_the_domain() {
-    // A GEMV over 9 rows, then an epilogue over its first 6.
     let mut fused = gemv(9, 40, [0, 1, 2], GEMV_LANES);
     fused.then(&add(6, [2, 3, 4])).unwrap();
     let lowered = lower(&fused, &[]).unwrap();
@@ -287,17 +277,13 @@ fn lowering_guards_an_output_spanning_part_of_the_domain() {
         .iter()
         .filter(|s| matches!(s, Stmt::If { cond: Expr::Binary { op: BinOp::Lt, right, .. }, .. } if **right == Expr::LitI32(6)))
         .collect();
-    // The epilogue's value and its store, each within its six elements.
     assert_eq!(guarded.len(), 2, "{then_body:?}");
 
-    // A narrower product's own lane reduction would read past its rows on the
-    // epilogue's domain, so it runs beside it, on its own.
     let mut partial = add(9, [0, 1, 2]);
     partial.then(&gemv(6, 40, [3, 4, 5], GEMV_LANES)).unwrap();
     let siblings = lower(&partial, &[]).unwrap();
     assert_eq!(siblings.parts, 2);
     assert!(matches!(siblings.schedule, Schedule::Lanes { elements: 4, .. }));
-    // Nine elements a thread each, then six a lane group each: one workgroup and two.
     assert_eq!(siblings.groups, [3, 1, 1]);
 }
 
@@ -309,7 +295,6 @@ fn lowering_rejects_cross_thread_reads_and_runs_mixed_ranks_side_by_side() {
     let k = r.index("k");
     let w = r.input("W", &[m, m], Storage::packed(ParcelId(0), &[m, m]));
     let x = r.input("x", &[m], Storage::packed(ParcelId(1), &[m]));
-    // Each element reads all of `x` while other threads overwrite it.
     r.output(
         "x2",
         &[m],
@@ -334,8 +319,6 @@ fn lowering_rejects_cross_thread_reads_and_runs_mixed_ranks_side_by_side() {
     assert_eq!(siblings.parts, 2);
     assert_eq!(siblings.groups, [2, 1, 1]);
 
-    // The same storage read in place by its own thread in one part, and at the same
-    // index by a thread of another part, which cannot see it before it is overwritten.
     let copy_beside = |scale_in_place: bool| {
         let mut r = Region::new();
         let (i, j) = (r.index("i"), r.index("j"));

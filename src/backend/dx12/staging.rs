@@ -32,7 +32,6 @@ impl BeltChunkTrait for Dx12BeltChunk {
 
 impl Dx12BeltChunk {
     fn destroy(self) {
-        // Explicitly unmap before the COM smart pointer releases the resource.
         unsafe { self.resource.Unmap(0, None) };
     }
 }
@@ -138,8 +137,6 @@ fn allocate_chunk(logical_device: &LogicalDevice, size: u64) -> Result<Dx12BeltC
     })
 }
 
-// ── TextureStagingPool ────────────────────────────────────────────────────────
-
 /// A permanently-mapped, pre-allocated staging buffer for a single texture upload.
 ///
 /// Unlike `StagingBelt` chunks (bump-allocated), each entry corresponds to one
@@ -161,13 +158,10 @@ impl TextureStagingEntry {
     /// Destroy this entry's DX12 resources. Caller must ensure the GPU is idle
     /// with respect to any in-flight copy commands that referenced this buffer.
     pub(super) unsafe fn destroy(self) {
-        // Explicitly unmap before the COM smart pointer releases the resource.
         unsafe { self.resource.Unmap(0, None) };
     }
 }
 
-// SAFETY: the raw pointer in `mapped` is owned exclusively by this entry and
-// only accessed by the CPU owner between acquire and release.
 unsafe impl Send for TextureStagingEntry {}
 unsafe impl Sync for TextureStagingEntry {}
 
