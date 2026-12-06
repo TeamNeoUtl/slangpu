@@ -24,6 +24,13 @@ struct PlatformInfo {
     primary: String,
 }
 
+/// Cargo-provided directory named by `name`, as an I/O error when the variable is unset.
+fn cargo_dir(name: &str) -> io::Result<PathBuf> {
+    env::var_os(name)
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{name} is not set")))
+}
+
 /// `GOLDY_CACHE_VERSION` for on-disk shader bytecode cache invalidation.
 ///
 /// Intentionally omits the git hash: per-entry cache keys are already content-addressed
@@ -41,8 +48,8 @@ fn emit_goldy_cache_version(slang_semver_label: Option<&str>) {
 ///
 /// Kept as a free function in build.rs so it has no external dependencies.
 fn fnv1a_64(bytes: &[u8]) -> u64 {
-    const OFFSET: u64 = 14695981039346656037;
-    const PRIME: u64 = 1099511628211;
+    const OFFSET: u64 = 14_695_981_039_346_656_037;
+    const PRIME: u64 = 1_099_511_628_211;
     let mut h = OFFSET;
     for &b in bytes {
         h ^= u64::from(b);
@@ -62,14 +69,16 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 fn emit_goldy_exp_hash(manifest_dir: &Path) {
     let lib_dir = manifest_dir.join("shaders").join("goldy_exp");
 
-    let mut files: Vec<PathBuf> = match fs::read_dir(&lib_dir) {
-        Ok(entries) => entries
-            .filter_map(std::result::Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("slang"))
-            .collect(),
-        Err(_) => Vec::new(),
-    };
+    let mut files: Vec<PathBuf> = fs::read_dir(&lib_dir).map_or_else(
+        |_| Vec::new(),
+        |entries| {
+            entries
+                .filter_map(std::result::Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("slang"))
+                .collect()
+        },
+    );
     files.sort();
 
     let mut combined: u64 = fnv1a_64(b"goldy_exp_v1");
@@ -93,7 +102,7 @@ fn emit_goldy_exp_hash(manifest_dir: &Path) {
 
 /// Mix additional bytes into an existing FNV-1a state (chain hash).
 fn fnv1a_64_mix(mut h: u64, bytes: &[u8]) -> u64 {
-    const PRIME: u64 = 1099511628211;
+    const PRIME: u64 = 1_099_511_628_211;
     for &b in bytes {
         h ^= u64::from(b);
         h = h.wrapping_mul(PRIME);
@@ -101,11 +110,11 @@ fn fnv1a_64_mix(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
-fn main() {
+fn main() -> io::Result<()> {
     println!("cargo:rerun-if-env-changed=GOLDY_SLANG_PATH");
     println!("cargo:rerun-if-changed=slang/manifest.json");
 
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let manifest_dir = cargo_dir("CARGO_MANIFEST_DIR")?;
 
     emit_goldy_exp_hash(&manifest_dir);
 
@@ -115,31 +124,30 @@ fn main() {
         Ok(m) => m,
         Err(e) => {
             println!("cargo:warning=Failed to load slang/manifest.json: {}", e);
-            generate_empty_embedded_module("unknown");
+            generate_empty_embedded_module("unknown")?;
             emit_goldy_cache_version(None);
-            return;
+            return Ok(());
         }
     };
 
-    let platform_dir = get_platform_dir();
+    let platform_dir = get_platform_dir()?;
     println!("cargo:warning=Goldy Slang embed platform: {}", platform_dir);
-    let platform_info = if let Some(info) = manifest.platforms.get(&platform_dir) {
-        info
-    } else {
+    let Some(platform_info) = manifest.platforms.get(&platform_dir) else {
         println!("cargo:warning=Platform {} not in manifest", platform_dir);
-        generate_empty_embedded_module(&platform_dir);
+        generate_empty_embedded_module(&platform_dir)?;
         emit_goldy_cache_version(Some(manifest.version.as_str()));
-        return;
+        return Ok(());
     };
 
-    let Some(slang_bin_dir) = resolve_slang_bin_dir(&manifest_dir, &platform_dir, &manifest, platform_info) else {
-        generate_empty_embedded_module(&platform_dir);
+    let Some(slang_bin_dir) = resolve_slang_bin_dir(&manifest_dir, &platform_dir, &manifest, platform_info)? else {
+        generate_empty_embedded_module(&platform_dir)?;
         emit_goldy_cache_version(Some(manifest.version.as_str()));
-        return;
+        return Ok(());
     };
 
-    generate_embedded_module(&manifest.version, &slang_bin_dir, platform_info, &platform_dir);
+    generate_embedded_module(&manifest.version, &slang_bin_dir, platform_info, &platform_dir)?;
     emit_goldy_cache_version(Some(manifest.version.as_str()));
+    Ok(())
 }
 
 /// Locate Slang libraries, downloading once into the local gitignored cache when possible.
@@ -148,15 +156,13 @@ fn resolve_slang_bin_dir(
     platform_dir: &str,
     manifest: &SlangManifest,
     platform_info: &PlatformInfo,
-) -> Option<PathBuf> {
+) -> io::Result<Option<PathBuf>> {
     let vendored_dir = manifest_dir.join("slang").join("bin").join(platform_dir);
-    let out_bin_dir = PathBuf::from(env::var("OUT_DIR").unwrap())
-        .join("slang_bin")
-        .join(platform_dir);
+    let out_bin_dir = cargo_dir("OUT_DIR")?.join("slang_bin").join(platform_dir);
 
     if slang_binaries_present(&vendored_dir, platform_info) {
         emit_rerun_if_changed_existing(&vendored_dir, &platform_info.files);
-        return Some(vendored_dir);
+        return Ok(Some(vendored_dir));
     }
 
     if dir_is_writable(&vendored_dir) {
@@ -174,15 +180,15 @@ fn resolve_slang_bin_dir(
                 "cargo:rerun-if-changed={}",
                 vendored_dir.join(&platform_info.primary).display()
             );
-            return None;
+            return Ok(None);
         }
         emit_rerun_if_changed_existing(&vendored_dir, &platform_info.files);
-        return Some(vendored_dir);
+        return Ok(Some(vendored_dir));
     }
 
     if slang_binaries_present(&out_bin_dir, platform_info) {
         emit_rerun_if_changed_existing(&out_bin_dir, &platform_info.files);
-        return Some(out_bin_dir);
+        return Ok(Some(out_bin_dir));
     }
 
     println!(
@@ -197,10 +203,10 @@ fn resolve_slang_bin_dir(
             "cargo:rerun-if-changed={}",
             out_bin_dir.join(&platform_info.primary).display()
         );
-        return None;
+        return Ok(None);
     }
     emit_rerun_if_changed_existing(&out_bin_dir, &platform_info.files);
-    Some(out_bin_dir)
+    Ok(Some(out_bin_dir))
 }
 
 fn slang_binaries_present(dir: &Path, platform_info: &PlatformInfo) -> bool {
@@ -235,8 +241,8 @@ fn dir_is_writable(dir: &Path) -> bool {
 }
 
 /// Generate an empty embedded module (for unsupported platforms or missing binaries)
-fn generate_empty_embedded_module(platform_dir: &str) {
-    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+fn generate_empty_embedded_module(platform_dir: &str) -> io::Result<()> {
+    let out_dir = cargo_dir("OUT_DIR")?;
     let embedded_path = out_dir.join("slang_embedded.rs");
 
     let content = format!(
@@ -256,37 +262,31 @@ pub const SLANG_PRIMARY: &str = "";
 "#
     );
 
-    write_if_changed(&embedded_path, content);
+    write_if_changed(&embedded_path, content)
 }
 
 /// Generate the embedded module with `include_bytes`! for all Slang files
-fn generate_embedded_module(version: &str, vendored_dir: &Path, platform_info: &PlatformInfo, platform_dir: &str) {
-    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let embedded_path = out_dir.join("slang_embedded.rs");
+fn generate_embedded_module(
+    version: &str,
+    vendored_dir: &Path,
+    platform_info: &PlatformInfo,
+    platform_dir: &str,
+) -> io::Result<()> {
+    let embedded_path = cargo_dir("OUT_DIR")?.join("slang_embedded.rs");
 
-    let mut content = String::new();
-    content.push_str("// Auto-generated: Embedded Slang compiler binaries.\n");
-    content.push_str("// Do not edit manually - regenerated by build.rs\n\n");
-
-    content.push_str(&format!(
-        "/// Slang version embedded in this build\n\
-         pub const SLANG_VERSION: &str = \"{}\";\n\n",
-        version
-    ));
-    content.push_str(&format!(
-        "/// Cargo target platform this crate was built for (not the build-host).\n\
-         pub const SLANG_EMBED_PLATFORM: &str = \"{}\";\n\n",
-        platform_dir
-    ));
-
-    content.push_str(&format!(
-        "/// Primary Slang library filename\n\
-         pub const SLANG_PRIMARY: &str = \"{}\";\n\n",
-        platform_info.primary
-    ));
-
-    content.push_str("/// Embedded Slang library files (filename, bytes)\n");
-    content.push_str("pub const SLANG_FILES: &[(&str, &[u8])] = &[\n");
+    let mut parts = vec![
+        "// Auto-generated: Embedded Slang compiler binaries.\n// Do not edit manually - regenerated by build.rs\n\n"
+            .to_owned(),
+        format!("/// Slang version embedded in this build\npub const SLANG_VERSION: &str = \"{version}\";\n\n"),
+        format!(
+            "/// Cargo target platform this crate was built for (not the build-host).\npub const SLANG_EMBED_PLATFORM: &str = \"{platform_dir}\";\n\n"
+        ),
+        format!(
+            "/// Primary Slang library filename\npub const SLANG_PRIMARY: &str = \"{}\";\n\n",
+            platform_info.primary
+        ),
+        "/// Embedded Slang library files (filename, bytes)\npub const SLANG_FILES: &[(&str, &[u8])] = &[\n".to_owned(),
+    ];
 
     for file in &platform_info.files {
         let file_path = vendored_dir.join(file);
@@ -298,23 +298,23 @@ fn generate_embedded_module(version: &str, vendored_dir: &Path, platform_info: &
 
             let escaped_path = path_str.replace('\\', "/");
 
-            content.push_str(&format!("    (\"{}\", include_bytes!(\"{}\")),\n", file, escaped_path));
+            parts.push(format!("    (\"{file}\", include_bytes!(\"{escaped_path}\")),\n"));
         } else {
             println!("cargo:warning=Slang file not found: {}", file_path.display());
         }
     }
 
-    content.push_str("];\n");
+    parts.push("];\n".to_owned());
 
-    write_if_changed(&embedded_path, content);
+    write_if_changed(&embedded_path, parts.concat())
 }
 
-fn write_if_changed(path: &Path, content: impl AsRef<[u8]>) {
+fn write_if_changed(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
     let content = content.as_ref();
     if fs::read(path).ok().as_deref() == Some(content) {
-        return;
+        return Ok(());
     }
-    fs::write(path, content).expect("Failed to write slang_embedded.rs");
+    fs::write(path, content)
 }
 
 fn load_manifest(path: &Path) -> io::Result<SlangManifest> {
@@ -334,7 +334,7 @@ fn load_manifest(path: &Path) -> io::Result<SlangManifest> {
         "android-aarch64",
     ] {
         if let Some(info) = extract_platform_info(&content, platform) {
-            platforms.insert(platform.to_string(), info);
+            platforms.insert((*platform).to_owned(), info);
         }
     }
 
@@ -342,37 +342,26 @@ fn load_manifest(path: &Path) -> io::Result<SlangManifest> {
 }
 
 fn extract_json_string(json: &str, key: &str) -> Option<String> {
-    let pattern = format!("\"{}\"", key);
-    let start = json.find(&pattern)?;
-    let after_key = &json[start + pattern.len()..];
-    let colon = after_key.find(':')?;
-    let after_colon = &after_key[colon + 1..];
-    let quote_start = after_colon.find('"')?;
-    let value_start = &after_colon[quote_start + 1..];
-    let quote_end = value_start.find('"')?;
-    Some(value_start[..quote_end].to_string())
+    let (_, after_key) = json.split_once(&format!("\"{key}\""))?;
+    let (_, after_colon) = after_key.split_once(':')?;
+    let (_, value_start) = after_colon.split_once('"')?;
+    let (value, _) = value_start.split_once('"')?;
+    Some(value.to_owned())
 }
 
 fn extract_platform_info(json: &str, platform: &str) -> Option<PlatformInfo> {
-    let pattern = format!("\"{}\"", platform);
-    let start = json.find(&pattern)?;
-    let section = &json[start..];
-
-    let files_start = section.find("\"files\"")?;
-    let after_files = &section[files_start..];
-    let array_start = after_files.find('[')?;
-    let array_end = after_files.find(']')?;
-    let array_content = &after_files[array_start + 1..array_end];
+    let (_, section) = json.split_once(&format!("\"{platform}\""))?;
+    let (_, after_files) = section.split_once("\"files\"")?;
+    let (_, after_open) = after_files.split_once('[')?;
+    let (array_content, _) = after_open.split_once(']')?;
 
     let files: Vec<String> = array_content
         .split(',')
         .filter_map(|s| {
-            let s = s.trim();
-            if s.starts_with('"') && s.ends_with('"') {
-                Some(s[1..s.len() - 1].to_string())
-            } else {
-                None
-            }
+            s.trim()
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .map(str::to_owned)
         })
         .collect();
 
@@ -383,25 +372,30 @@ fn extract_platform_info(json: &str, platform: &str) -> Option<PlatformInfo> {
 
 /// Slang zip/platform folder for the **cargo target**, not the machine running build.rs.
 /// Cross-compiling linux-aarch64 on an `x86_64` runner must embed linux-aarch64 libraries.
-fn get_platform_dir() -> String {
+fn get_platform_dir() -> io::Result<String> {
     if let Ok(explicit) = env::var("GOLDY_SLANG_PLATFORM") {
         if !explicit.is_empty() {
-            return explicit;
+            return Ok(explicit);
         }
     }
-    let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_else(|_| env::consts::OS.to_string());
-    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| env::consts::ARCH.to_string());
-    match (os.as_str(), arch.as_str()) {
-        ("windows", "x86_64") => "windows-x86_64".into(),
-        ("windows", "aarch64") => "windows-aarch64".into(),
-        ("linux", "x86_64") => "linux-x86_64".into(),
-        ("linux", "aarch64") => "linux-aarch64".into(),
-        ("macos", "x86_64") => "macos-x86_64".into(),
-        ("macos", "aarch64") => "macos-aarch64".into(),
-        ("android", "aarch64") => "android-aarch64".into(),
-        ("ios", "aarch64") => "macos-aarch64".into(),
-        (os, arch) => panic!("Unsupported Slang target {os}-{arch} (set GOLDY_SLANG_PLATFORM to override)"),
-    }
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_else(|_| env::consts::OS.to_owned());
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| env::consts::ARCH.to_owned());
+    let dir = match (os.as_str(), arch.as_str()) {
+        ("windows", "x86_64") => "windows-x86_64",
+        ("windows", "aarch64") => "windows-aarch64",
+        ("linux", "x86_64") => "linux-x86_64",
+        ("linux", "aarch64") => "linux-aarch64",
+        ("macos", "x86_64") => "macos-x86_64",
+        ("macos" | "ios", "aarch64") => "macos-aarch64",
+        ("android", "aarch64") => "android-aarch64",
+        (os, arch) => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("Unsupported Slang target {os}-{arch} (set GOLDY_SLANG_PLATFORM to override)"),
+            ))
+        }
+    };
+    Ok(dir.to_owned())
 }
 
 fn slang_download_url(platform_dir: &str, version: &str) -> (String, String) {
@@ -424,7 +418,7 @@ fn download_slang_to_vendored(
 ) -> io::Result<()> {
     fs::create_dir_all(vendored_dir)?;
 
-    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let out_dir = cargo_dir("OUT_DIR")?;
     let (zip_name, url) = slang_download_url(platform_dir, version);
 
     let zip_path = out_dir.join(&zip_name);
@@ -512,25 +506,26 @@ fn download_slang_to_vendored(
     Ok(())
 }
 
-fn warn_extract_listing(dir: &Path) {
-    let mut shown = 0;
-    fn walk(dir: &Path, shown: &mut i32) {
-        let Ok(entries) = fs::read_dir(dir) else {
+fn walk_extract_listing(dir: &Path, shown: &mut i32) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(std::result::Result::ok) {
+        if *shown >= 12 {
             return;
-        };
-        for entry in entries.filter_map(std::result::Result::ok) {
-            if *shown >= 12 {
-                return;
-            }
-            let path = entry.path();
-            println!("cargo:warning=extracted {}", path.display());
-            *shown += 1;
-            if path.is_dir() {
-                walk(&path, shown);
-            }
+        }
+        let path = entry.path();
+        println!("cargo:warning=extracted {}", path.display());
+        *shown += 1;
+        if path.is_dir() {
+            walk_extract_listing(&path, shown);
         }
     }
-    walk(dir, &mut shown);
+}
+
+fn warn_extract_listing(dir: &Path) {
+    let mut shown = 0;
+    walk_extract_listing(dir, &mut shown);
     if shown == 0 {
         println!("cargo:warning=Slang extract directory is empty: {}", dir.display());
     }

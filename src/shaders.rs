@@ -138,9 +138,10 @@ mod tests {
 
         let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
 
-        #[goldy::gpu]
-        struct TimeUniforms {
-            time: f32,
+        crate::gpu_struct! {
+            struct TimeUniforms {
+                time: f32,
+            }
         }
         let source = format!("{}\n{}", TimeUniforms::GPU_TYPE.to_slang_source().unwrap(), PLASMA);
 
@@ -474,228 +475,23 @@ mod tests {
     /// compile across all backends. This is the gate for the goldy shader stdlib:
     /// if this fails, the generic workgroup collectives strategy needs a fallback.
     #[test]
-    fn test_algebra_compiles() {
-        use crate::slang::{ShaderTarget, SlangCompiler, SlangStage};
-
-        let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
-
-        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let shader_path = manifest_dir.join("shaders");
-        let shader_path_str = shader_path.to_string_lossy();
-
-        let test_shader =
-            std::fs::read_to_string(shader_path.join("test_algebra.slang")).expect("Failed to read test_algebra.slang");
-
-        let entry = &[("cs_main", SlangStage::Compute)];
-
-        let result = compiler.compile_bindless_with_reflection_and_defines(
-            &test_shader,
-            ShaderTarget::Spirv,
-            entry,
-            &[&shader_path_str],
-            &[],
-            &[],
-            OptimizationLevel::Default,
-        );
-        assert!(
-            result.is_ok(),
-            "test_algebra failed to compile for SPIRV: {:?}",
-            result.err()
-        );
-
-        #[cfg(windows)]
-        {
-            let result = compiler.compile_bindless_with_reflection_and_defines(
-                &test_shader,
-                ShaderTarget::Dxil,
-                entry,
-                &[&shader_path_str],
-                &[],
-                &[],
-                OptimizationLevel::Default,
-            );
-            assert!(
-                result.is_ok(),
-                "test_algebra failed to compile for DXIL: {:?}",
-                result.err()
-            );
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            let result = compiler.compile_bindless_with_reflection_and_defines(
-                &test_shader,
-                ShaderTarget::Metal,
-                entry,
-                &[&shader_path_str],
-                &[],
-                &[],
-                OptimizationLevel::Default,
-            );
-            assert!(
-                result.is_ok(),
-                "test_algebra failed to compile for Metal: {:?}",
-                result.err()
-            );
-        }
-    }
-
-    /// Test that workgroup collectives (reduce, inclusive_scan, broadcast, upper_bound)
-    /// compile with all IMonoid types across backends.
-    #[test]
-    fn test_collectives_compiles() {
-        use crate::slang::{ShaderTarget, SlangCompiler, SlangStage};
-
-        let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
-
-        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let goldy_shaders = manifest_dir.join("shaders");
-        let goldy_path = goldy_shaders.to_string_lossy();
-
-        let test_shader = std::fs::read_to_string(goldy_shaders.join("test_collectives.slang"))
-            .expect("Failed to read test_collectives.slang");
-
-        let entry = &[("cs_main", SlangStage::Compute)];
-        let search_paths: &[&str] = &[&goldy_path];
-
-        let result = compiler.compile_bindless_with_reflection_and_defines(
-            &test_shader,
-            ShaderTarget::Spirv,
-            entry,
-            search_paths,
-            &[],
-            &[],
-            OptimizationLevel::Default,
-        );
-        assert!(
-            result.is_ok(),
-            "test_collectives failed to compile for SPIRV: {:?}",
-            result.err()
-        );
-
-        #[cfg(windows)]
-        {
-            let result = compiler.compile_bindless_with_reflection_and_defines(
-                &test_shader,
-                ShaderTarget::Dxil,
-                entry,
-                search_paths,
-                &[],
-                &[],
-                OptimizationLevel::Default,
-            );
-            assert!(
-                result.is_ok(),
-                "test_collectives failed to compile for DXIL: {:?}",
-                result.err()
-            );
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            let result = compiler.compile_bindless_with_reflection_and_defines(
-                &test_shader,
-                ShaderTarget::Metal,
-                entry,
-                search_paths,
-                &[],
-                &[],
-                OptimizationLevel::Default,
-            );
-            assert!(
-                result.is_ok(),
-                "test_collectives failed to compile for Metal: {:?}",
-                result.err()
-            );
-        }
-    }
-
-    /// Test that IMonoid conformance extensions on representative GPU types
-    /// compile and work with generic groupshared functions across backends.
-    #[test]
-    fn test_monoids_compiles() {
-        use crate::slang::{ShaderTarget, SlangCompiler, SlangStage};
-
-        let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
-
-        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let goldy_shaders = manifest_dir.join("shaders");
-        let goldy_path = goldy_shaders.to_string_lossy();
-
-        let test_shader = std::fs::read_to_string(goldy_shaders.join("test_monoids.slang"))
-            .expect("Failed to read test_monoids.slang");
-
-        let entry = &[("cs_main", SlangStage::Compute)];
-        let search_paths: &[&str] = &[&goldy_path];
-
-        let result = compiler.compile_bindless_with_reflection_and_defines(
-            &test_shader,
-            ShaderTarget::Spirv,
-            entry,
-            search_paths,
-            &[],
-            &[],
-            OptimizationLevel::Default,
-        );
-        assert!(
-            result.is_ok(),
-            "test_monoids failed to compile for SPIRV: {:?}",
-            result.err()
-        );
-
-        #[cfg(windows)]
-        {
-            let result = compiler.compile_bindless_with_reflection_and_defines(
-                &test_shader,
-                ShaderTarget::Dxil,
-                entry,
-                search_paths,
-                &[],
-                &[],
-                OptimizationLevel::Default,
-            );
-            assert!(
-                result.is_ok(),
-                "test_monoids failed to compile for DXIL: {:?}",
-                result.err()
-            );
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            let result = compiler.compile_bindless_with_reflection_and_defines(
-                &test_shader,
-                ShaderTarget::Metal,
-                entry,
-                search_paths,
-                &[],
-                &[],
-                OptimizationLevel::Default,
-            );
-            assert!(
-                result.is_ok(),
-                "test_monoids failed to compile for Metal: {:?}",
-                result.err()
-            );
-        }
-    }
-
-    #[test]
     fn test_rain_snow_compiles() {
         use crate::slang::{ShaderTarget, SlangCompiler, SlangStage};
 
         let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
 
-        #[goldy::gpu]
-        struct Particle {
-            position: [f32; 2],
-            velocity: [f32; 2],
-            size: f32,
+        crate::gpu_struct! {
+            struct Particle {
+                position: [f32; 2],
+                velocity: [f32; 2],
+                size: f32,
+            }
         }
-        #[goldy::gpu]
-        struct ParticleParams {
-            is_snow: f32,
-            frame: f32,
+        crate::gpu_struct! {
+            struct ParticleParams {
+                is_snow: f32,
+                frame: f32,
+            }
         }
         let test_shader = format!(
             "{}{}\n{}",

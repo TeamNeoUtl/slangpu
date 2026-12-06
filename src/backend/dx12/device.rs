@@ -163,10 +163,6 @@ pub(super) fn adapter_capabilities(
     caps.mesh_shaders = adapter.mesh_shaders;
     caps.amplification_shaders = adapter.amplification_shaders;
     caps.subgroup_width = adapter.subgroup_width;
-    caps.fp_contraction = match utils::device_type_from_flags(DXGI_ADAPTER_FLAG(adapter.desc.Flags as i32)) {
-        crate::types::DeviceType::Cpu => crate::FpContraction::Never,
-        _ => crate::FpContraction::Unmarked,
-    };
     caps
 }
 

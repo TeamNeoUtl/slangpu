@@ -65,11 +65,6 @@ pub struct ComputePipeline {
     /// pick the correct SRV/UAV descriptor independent of the graph access (which
     /// only drives barriers). Empty when the backend reports no reflection.
     pub(crate) slot_access: Vec<Option<crate::types::ResourceAccess>>,
-    /// Compile inputs of the shader this pipeline was built from, so a scheme can compile
-    /// specialized variants of it without the caller keeping the [`ShaderModule`] alive.
-    pub(crate) provenance: Arc<crate::shader::ShaderProvenance>,
-    /// Continuation pipelines when the shader is a yielding script (see [`crate::petition`]).
-    pub(crate) yielding: Option<Arc<crate::petition::YieldPipelines>>,
     gpu: Arc<ComputePipelineGpu>,
 }
 
@@ -124,42 +119,15 @@ impl ComputePipeline {
         let slot_access = backend.compute_pipeline_slot_access(handle);
         drop(backend);
 
-        let yielding = match compute_shader.provenance().yielding() {
-            Some(script) => {
-                let mut continuations = Vec::with_capacity(script.reflection.continuations.len());
-                for c in &script.reflection.continuations {
-                    let module = compute_shader.continuation_module(&c.fn_name)?;
-                    let raw = format!("{}_{}", label.unwrap_or("yield"), c.fn_name);
-                    let sub_label: String = raw
-                        .chars()
-                        .map(|ch| if matches!(ch, ':' | '/' | '\\') { '_' } else { ch })
-                        .collect();
-                    continuations.push(Arc::new(Self::new_with_label(device, &module, Some(&sub_label))?));
-                }
-                Some(Arc::new(crate::petition::YieldPipelines {
-                    script: Arc::clone(script),
-                    continuations,
-                }))
-            }
-            None => None,
-        };
-
         Ok(Self {
             _device: device.clone(),
             handle,
             slot_access,
-            provenance: Arc::clone(compute_shader.provenance()),
-            yielding,
             gpu: Arc::new(ComputePipelineGpu {
                 backend: Arc::clone(&device.inner.backend),
                 handle,
             }),
         })
-    }
-
-    /// Whether this pipeline was built from a yielding script (`$yield` / `[goldy_resume]`).
-    pub fn is_yielding(&self) -> bool {
-        self.yielding.is_some()
     }
 
     pub(crate) fn intern_gpu(&self) -> Arc<ComputePipelineGpu> {

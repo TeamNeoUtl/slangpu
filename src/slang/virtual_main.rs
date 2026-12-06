@@ -42,98 +42,47 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use goldy_shader_ir::{
-    specialization_macro_stem, tensor_offset_macro, AccessKind, BuiltinMask, ElementType, KernelDef, KernelParam,
-    ParamCategory, ScalarType, SourceMap, TENSOR_LAUNCH_WORDS, TENSOR_META_PARAM,
-};
+use crate::cpu_shaders::CpuParamSlot;
+
+/// Launch words a dispatch carries after the three frame-table routing words.
+const TENSOR_LAUNCH_WORDS: usize = 13;
+/// Metadata parameter name that supplies tensor layouts.
+const TENSOR_META_PARAM: &str = "_goldy_tensor_meta";
+
+fn tensor_offset_macro(slot: u32) -> String {
+    format!("_GOLDY_TENSOR_OFF{slot}")
+}
+
+fn specialization_macro_stem(entry: &str) -> String {
+    entry
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
 
 // ---------------------------------------------------------------------------
 // Public API — structured KernelAbi bridge
 // ---------------------------------------------------------------------------
 
-/// Build an [`EntryDef`] for wrapper emission from structured [`KernelDef`] metadata.
-///
-/// The Rust frontend and raw Slang parser both converge here so native PushLayout /
-/// frame-table wrappers stay shared.
-pub fn entry_def_from_kernel_def(def: &KernelDef) -> EntryDef {
-    let mut params: Vec<ParamItem> = def
-        .params
-        .iter()
-        .map(|p| {
-            let (kind, ty) = match p.category {
-                ParamCategory::BufferRead => (ParamKind::Resource, p.slang_param_type()),
-                ParamCategory::BufferReadWrite | ParamCategory::BufferWrite => {
-                    (ParamKind::Resource, p.slang_param_type())
-                }
-                ParamCategory::Uniform => (ParamKind::Broadcast, p.slang_type.clone()),
-                ParamCategory::StorageImage => (ParamKind::Resource, p.slang_param_type()),
-                ParamCategory::Scalar => (ParamKind::Scalar, p.slang_type.clone()),
-            };
-            ParamItem::Single(Param {
-                name: p.name.clone(),
-                ty,
-                kind,
-                qualifier: String::new(),
-                array_suffix: String::new(),
-            })
-        })
-        .collect();
-
-    if def.builtins.global_id {
-        params.push(ParamItem::Single(Param {
-            name: "_goldy_gid".into(),
-            ty: "ThreadId".into(),
-            kind: ParamKind::SystemValue(SvKind::DispatchThreadId),
-            qualifier: String::new(),
-            array_suffix: String::new(),
-        }));
-    }
-    if def.builtins.local_id {
-        params.push(ParamItem::Single(Param {
-            name: "_goldy_lid".into(),
-            ty: "GroupThreadId".into(),
-            kind: ParamKind::SystemValue(SvKind::GroupThreadId),
-            qualifier: String::new(),
-            array_suffix: String::new(),
-        }));
-    }
-    if def.builtins.workgroup_id {
-        params.push(ParamItem::Single(Param {
-            name: "_goldy_wid".into(),
-            ty: "GroupId".into(),
-            kind: ParamKind::SystemValue(SvKind::GroupId),
-            qualifier: String::new(),
-            array_suffix: String::new(),
-        }));
-    }
-
-    let [x, y, z] = def.workgroup_size;
-    EntryDef {
-        stage: Stage::Compute,
-        fn_name: def.entry.clone(),
-        return_type: "void".into(),
-        return_semantic: None,
-        params,
-        numthreads: Some((x, y, z)),
-        outputtopology: None,
-        goldy_attr_range: 0..0,
-        numthreads_attr_range: None,
-        outputtopology_attr_range: None,
-        fn_name_range: 0..0,
-        return_semantic_range: None,
-    }
+/// Entry name, workgroup size, and host-callable slot layout of a CPU kernel.
+pub(crate) struct CpuSignature {
+    pub(crate) entry: String,
+    pub(crate) workgroup_size: [u32; 3],
+    pub(crate) layout: Vec<CpuParamSlot>,
 }
 
-/// Emit the native `[shader("compute")]` wrapper from structured ABI metadata.
-pub fn emit_wrapper_from_kernel_def(def: &KernelDef) -> String {
-    emit_wrapper(&entry_def_from_kernel_def(def), None)
-}
-
-/// Extract a structured [`KernelDef`] from a simple `[goldy_compute]` source unit.
+/// Extract the CPU signature of a simple single-entry `[goldy_compute]` source unit.
 ///
-/// Returns `None` when the source has no compute entry, multiple entries, or
-/// preprocessor-conditional parameter lists (those stay on the string parser path).
-pub fn try_kernel_def_from_source(source: &str) -> Option<KernelDef> {
+/// `None` when the source has no compute entry, several entries, preprocessor-conditional
+/// parameters, or a parameter the single-word ABI cannot express. `Some(Err(_))` when the
+/// parameter kind does not lower to the CPU path.
+pub(crate) fn cpu_signature_from_source(source: &str) -> Option<Result<CpuSignature, String>> {
     let entries = find_all_entries(source);
     if entries.len() != 1 || entries[0].stage != Stage::Compute {
         return None;
@@ -142,89 +91,50 @@ pub fn try_kernel_def_from_source(source: &str) -> Option<KernelDef> {
     if entries_have_conditionals(entry) {
         return None;
     }
-    let (params, builtins) = params_from_entry(entry)?;
-    let workgroup_size = entry.numthreads.map(|(x, y, z)| [x, y, z]).unwrap_or([64, 1, 1]);
-    Some(KernelDef::new(
-        source.to_string(),
-        entry.fn_name.clone(),
-        workgroup_size,
-        params,
-        builtins,
-        SourceMap::default(),
-    ))
-}
-
-fn entries_have_conditionals(entry: &EntryDef) -> bool {
-    entry.params.iter().any(|p| matches!(p, ParamItem::Conditional { .. }))
-}
-
-fn params_from_entry(entry: &EntryDef) -> Option<(Vec<KernelParam>, BuiltinMask)> {
-    let mut params = Vec::new();
-    let mut builtins = BuiltinMask::NONE;
+    let mut layout = Vec::new();
     for item in &entry.params {
         let ParamItem::Single(p) = item else {
             return None;
         };
         match &p.kind {
-            ParamKind::SystemValue(SvKind::DispatchThreadId) => builtins.global_id = true,
-            ParamKind::SystemValue(SvKind::GroupThreadId) => builtins.local_id = true,
-            ParamKind::SystemValue(SvKind::GroupId) => builtins.workgroup_id = true,
             ParamKind::SystemValue(_) => {}
             ParamKind::PassThrough => return None,
             ParamKind::Resource => {
                 let ty = p.ty.trim();
-                if let Some(inner) = strip_wrapper(ty, "BufRO<") {
-                    params.push(KernelParam {
-                        name: p.name.clone(),
-                        category: ParamCategory::BufferRead,
-                        access: Some(AccessKind::Read),
-                        scalar: None,
-                        slang_type: inner.to_string(),
-                        stride_bytes: element_stride(inner),
-                        is_tensor: false,
-                        shape_spec: None,
-                    });
-                } else if let Some(inner) = strip_wrapper(ty, "DirectSpatial<") {
-                    params.push(KernelParam::storage_image(p.name.clone(), inner));
-                } else {
-                    let inner = strip_wrapper(ty, "Scattered<")?;
-                    params.push(KernelParam {
-                        name: p.name.clone(),
-                        category: ParamCategory::BufferReadWrite,
-                        access: Some(AccessKind::ReadWrite),
-                        scalar: None,
-                        slang_type: inner.to_string(),
-                        stride_bytes: element_stride(inner),
-                        is_tensor: false,
-                        shape_spec: None,
-                    });
+                if strip_wrapper(ty, "DirectSpatial<").is_some() {
+                    return Some(Err(format!(
+                        "CPU host-callable: storage image param `{}` does not lower yet",
+                        p.name
+                    )));
                 }
-            }
-            ParamKind::Broadcast => {
-                params.push(KernelParam {
-                    name: p.name.clone(),
-                    category: ParamCategory::Uniform,
-                    access: Some(AccessKind::Read),
-                    scalar: None,
-                    slang_type: p.ty.clone(),
-                    stride_bytes: None,
-                    is_tensor: false,
-                    shape_spec: None,
+                let inner = strip_wrapper(ty, "BufRO<").or_else(|| strip_wrapper(ty, "Scattered<"))?;
+                layout.push(CpuParamSlot::Buffer {
+                    stride: element_stride(inner).unwrap_or(4),
                 });
             }
+            ParamKind::Broadcast => {
+                return Some(Err(format!(
+                    "CPU host-callable: uniform/broadcast param `{}` does not lower yet",
+                    p.name
+                )));
+            }
             ParamKind::Scalar => {
-                let scalar = match p.ty.as_str() {
-                    "uint" => ScalarType::U32,
-                    "int" => ScalarType::I32,
-                    "float" => ScalarType::F32,
-                    "bool" => ScalarType::Bool,
-                    _ => return None, // vectors / double not a sound single-word ABI yet
-                };
-                params.push(KernelParam::scalar_param(p.name.clone(), scalar));
+                if !matches!(p.ty.as_str(), "uint" | "int" | "float" | "bool") {
+                    return None;
+                }
+                layout.push(CpuParamSlot::Scalar);
             }
         }
     }
-    Some((params, builtins))
+    Some(Ok(CpuSignature {
+        entry: entry.fn_name.clone(),
+        workgroup_size: entry.numthreads.map(|(x, y, z)| [x, y, z]).unwrap_or([64, 1, 1]),
+        layout,
+    }))
+}
+
+fn entries_have_conditionals(entry: &EntryDef) -> bool {
+    entry.params.iter().any(|p| matches!(p, ParamItem::Conditional { .. }))
 }
 
 fn strip_wrapper<'a>(ty: &'a str, prefix: &str) -> Option<&'a str> {
@@ -238,17 +148,6 @@ fn strip_wrapper<'a>(ty: &'a str, prefix: &str) -> Option<&'a str> {
 fn element_stride(slang_ty: &str) -> Option<u32> {
     match slang_ty {
         "uint" | "int" | "float" | "bool" => Some(4),
-        _ => None,
-    }
-}
-
-#[allow(dead_code)] // used by docs / future GpuType lowering
-fn element_type_from_slang(slang_ty: &str) -> Option<ElementType> {
-    match slang_ty {
-        "uint" => Some(ElementType::U32),
-        "int" => Some(ElementType::I32),
-        "float" => Some(ElementType::F32),
-        "bool" => Some(ElementType::Bool),
         _ => None,
     }
 }

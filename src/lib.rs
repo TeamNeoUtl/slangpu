@@ -20,12 +20,9 @@ pub mod buffer;
 pub mod compute;
 pub mod context;
 pub mod error;
-pub mod frame_orchestrator;
 pub(crate) mod frame_table;
 pub(crate) mod handles;
-pub mod kernel;
 pub(crate) mod observer;
-pub mod ops;
 #[cfg(feature = "graphics")]
 pub mod pipeline;
 #[cfg(feature = "graphics")]
@@ -38,8 +35,6 @@ pub mod shaders;
 #[cfg(feature = "graphics")]
 pub(crate) mod surface;
 pub mod task_graph;
-#[cfg(feature = "tensor")]
-pub mod tensor;
 pub mod texture;
 pub mod types;
 
@@ -54,7 +49,6 @@ pub(crate) mod shader_timing;
 pub mod slang;
 pub mod validation_env;
 
-// Structured instrumentation for debugging and profiling
 pub(crate) mod gpu_profiler;
 pub(crate) mod instrumentation;
 pub mod tracy;
@@ -66,19 +60,14 @@ pub(crate) mod allocation_policy;
 #[cfg(test)]
 mod buffer_alloc_tests;
 pub mod exchange;
-pub(crate) mod fusion_cost;
-pub(crate) mod fusion_plan;
 #[cfg(test)]
 mod heap_tests;
 pub mod parcel;
-pub mod petition;
 pub(crate) mod retained_pool;
 pub mod rt_pipeline;
 pub mod scheme;
 pub mod scheme_label;
-pub(crate) mod semantic_fusion;
 pub mod signal;
-pub(crate) mod specialization;
 #[cfg(feature = "graphics")]
 pub mod swapchain_pool;
 pub(crate) mod temporary;
@@ -91,19 +80,8 @@ pub use error::GoldyError;
 #[cfg(feature = "graphics")]
 pub use exchange::{Claim, PendingClaim, SurfaceExchange};
 pub use exchange::{DepositTarget, DepositTransaction, HostSink, MemoryExchange};
-pub use frame_orchestrator::{FrameHandle, FrameOrchestrator};
-pub use fusion_cost::FusionCostModel;
-#[allow(deprecated)]
-pub use fusion_plan::{
-    ArithmeticPolicy, FusionArithmetic, FusionCost, FusionRegion, FusionRegionStatus, FusionReport, FusionSchedule,
-    FusionTier, RejectedFusion,
-};
-pub use goldy_shader_ir::algebra::ContractionPrecision;
-pub use goldy_shader_ir::algebra::Estimate as FusionEstimate;
-pub use goldy_shader_ir::algebra::FpContraction;
 pub use host_claim::{HostView, PendingHostRead, PendingHostSinkRead};
 pub use parcel::{field, ordinal, Buffer, Init, Parcel, RecordField, Texture};
-pub use petition::{Backpressure, Petition, Promised, YieldPoint, YieldStats};
 pub use scheme::{
     GroupBuilder, GroupId, Lease, LeaseBuffer, LeaseTexture, NodeId, ReplayStats, Scheme, SchemeCpuNodeBuilder,
     SchemeNodeBuilder, Submission,
@@ -120,18 +98,12 @@ pub use task_graph::PRESENT_LEASE_SLOT_PLACEHOLDER;
 pub use temporary::Temporary;
 pub use vram_allocator::DeferredPayload;
 
-// Re-export main types
 pub use accel::{AccelInstance, AccelKind, AccelerationStructure};
 pub use buffer::StructuredBufferElement;
 pub use compute::ComputePipeline;
 pub use context::Context;
 pub use cpu_dispatch::{CpuArg, CpuMain};
 pub use cpu_shaders::{CpuBinding, CpuComputeKernel};
-pub use goldy_derive::compute;
-pub use goldy_derive::gpu;
-pub use goldy_derive::GpuType;
-pub use goldy_derive::LayoutCheckable;
-pub use goldy_derive::StructuredBufferElement;
 pub use runtime::{
     Adapter, AdapterInfo, BufferHeapStats, ComputePartitionSplit, Instance, PowerPreference, RequestAdapterOptions,
     Runtime, RuntimeCapabilities, RuntimeDescriptor, TextureHeapStats, VideoMemoryInfo,
@@ -141,15 +113,6 @@ pub use runtime::{
 pub mod __private {
     pub use bytemuck::{Pod, Zeroable};
 }
-pub use kernel::gpu;
-pub use kernel::{
-    prepare_kernel, prepare_kernel_for_policy, AccessKind, BoundTensorDim, BuiltinMask, DispatchBuilder, ElementType,
-    FusedKernel, FusionError, FusionRejection, Invocation, InvocationBuilder, KernelBindable, KernelDef, KernelId,
-    KernelParam, KernelSource, ParamCategory, PreparedKernel, RecordedDispatch, ScalarOrigin, ScalarType, SourceMap,
-    TensorDimSpec, TensorShapeEnv, TensorShapeSpec, KERNEL_ABI_VERSION, TENSOR_LAYOUT_SLANG,
-    TENSOR_LAYOUT_STRIDE_BYTES, TENSOR_META_PARAM, TENSOR_SHAPE_SPEC_MAX_RANK,
-};
-pub use ops::{MatMulBuilder, MatMulDType, MatMulDesc, MatMulView};
 #[cfg(feature = "graphics")]
 pub use pipeline::{
     MeshPipeline, MeshPipelineBuilder, MeshPipelineDesc, RenderPipeline, RenderPipelineBuilder, RenderPipelineDesc,
@@ -160,16 +123,11 @@ pub use shader::{builtins, ShaderModule};
 pub use shader_library::ShaderLibrary;
 pub use signal::{OversubscribedReason, Signal};
 pub use slang::{
-    GpuField, GpuFieldType, GpuType, GraphicsPipelineInterface, InterpolationMode, LayoutCheck, PackedGpuField,
-    PackedGpuLayout, PipelineResource, PipelineResourceContract, StageInterface, StageIoField, StructFieldLayout,
-    StructLayout,
+    GpuField, GpuFieldKind, GpuFieldType, GpuType, GraphicsPipelineInterface, InterpolationMode, LayoutCheck,
+    PackedGpuField, PackedGpuLayout, PipelineResource, PipelineResourceContract, StageInterface, StageIoField,
+    StructFieldLayout, StructLayout,
 };
 pub use task_graph::NodeAccess;
-#[cfg(feature = "tensor")]
-pub use tensor::{
-    BlockScaled, GoldyTensorLayout, ScatterMode, Tensor, TensorDType, TensorKernels, TensorLayout, TensorRecorder,
-    TensorScalar, TensorShape, TensorView, MAX_TENSOR_RANK,
-};
 pub use texture::TextureCopyFootprint;
 pub use validation_env::Validation;
 
@@ -180,9 +138,6 @@ pub use types::{PresentMode, SurfaceConfig};
 
 #[cfg(feature = "graphics")]
 pub use raw_window_handle;
-
-#[cfg(test)]
-mod boundary_reclamation;
 
 #[cfg(all(feature = "dx12", target_os = "windows"))]
 pub use backend::dx12::WARP_ADAPTER_ID;
@@ -212,32 +167,8 @@ pub mod test_support {
     use std::ops::Deref;
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-    pub use crate::fusion_plan::SemanticRegionModel;
-
-    /// The operations each promoted semantic region of `scheme` fuses, with each parcel
-    /// located among `buffers`, so a test can evaluate a fused kernel's region in the
-    /// interpreter and compare it with what the kernel stored.
-    pub fn semantic_region_models(scheme: &crate::Scheme, buffers: &[&crate::Parcel]) -> Vec<SemanticRegionModel> {
-        scheme.semantic_region_models(buffers)
-    }
-
-    /// How many fused kernels the live contexts on this runtime have started
-    /// compiling. A cache hit does not increment it.
-    pub fn fusion_compiles_started(runtime: &Runtime) -> u64 {
-        runtime.shared_kernels().fusion_compiles.lock().started()
-    }
-
     pub fn mock_runtime() -> Arc<Runtime> {
         Arc::new(Runtime::from_backend(Box::new(MockBackend::new())).expect("mock device"))
-    }
-
-    /// [`mock_runtime`] reporting `contraction` as its
-    /// [`crate::RuntimeCapabilities::fp_contraction`], so planning can be checked
-    /// against any device's compilers.
-    pub fn mock_runtime_contracting(contraction: crate::FpContraction) -> Arc<Runtime> {
-        let mut backend = MockBackend::new();
-        backend.fp_contraction = contraction;
-        Arc::new(Runtime::from_backend(Box::new(backend)).expect("mock device"))
     }
 
     /// Realize a host claim as `u32` elements (test helper replacing withdraw consume).
@@ -412,7 +343,7 @@ pub mod test_support {
         }
     }
 
-    #[allow(dead_code)] // held for RAII lock lifetime
+    #[allow(dead_code)]
     enum SerialGuard {
         None,
         Warp(MutexGuard<'static, ()>),
@@ -473,7 +404,6 @@ pub mod test_support {
             let instance = Instance::new().expect("Instance::new");
             let adapter = select(&instance);
 
-            // WARP: lock before `request_runtime` — adapter selection is cheap/non-racy.
             let _guard = if is_dx12_warp_adapter(&instance, &adapter) {
                 SerialGuard::Warp(warp_lib_test_serial().lock().unwrap_or_else(|e| e.into_inner()))
             } else {
@@ -521,52 +451,6 @@ pub mod test_support {
     impl Drop for CbReuseOverride {
         fn drop(&mut self) {
             crate::validation_env::clear_cb_reuse_override();
-        }
-    }
-
-    /// Thread-local pin for retained-scheme shader specialization (`GOLDY_SPECIALIZATION`).
-    ///
-    /// Tests that count records across many frames force it off so an automatic
-    /// promotion re-record cannot perturb them; tests of the predictor force it on.
-    pub struct SpecializationOverride {
-        _private: (),
-    }
-
-    impl SpecializationOverride {
-        /// Force specialization on for this thread (ignores the environment).
-        pub fn force_enabled() -> Self {
-            crate::validation_env::set_specialization_override(true);
-            Self { _private: () }
-        }
-
-        /// Force specialization off for this thread (ignores the environment).
-        pub fn force_disabled() -> Self {
-            crate::validation_env::set_specialization_override(false);
-            Self { _private: () }
-        }
-    }
-
-    impl Drop for SpecializationOverride {
-        fn drop(&mut self) {
-            crate::validation_env::clear_specialization_override();
-        }
-    }
-
-    /// Make every fused compile a scheme starts on this thread fail until dropped.
-    pub struct FusionCompileFault {
-        _private: (),
-    }
-
-    impl FusionCompileFault {
-        pub fn install() -> Self {
-            crate::validation_env::set_fusion_compile_fault(true);
-            Self { _private: () }
-        }
-    }
-
-    impl Drop for FusionCompileFault {
-        fn drop(&mut self) {
-            crate::validation_env::set_fusion_compile_fault(false);
         }
     }
 

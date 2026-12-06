@@ -24,15 +24,17 @@ use common::CaptureDump;
 
 const NUM_PARTICLES: u32 = 1024;
 
-#[goldy::gpu]
-struct Particle {
-    position: [f32; 2],
-    velocity: [f32; 2],
+goldy::gpu_struct! {
+    struct Particle {
+        position: [f32; 2],
+        velocity: [f32; 2],
+    }
 }
 
-#[goldy::gpu]
-struct SimParams {
-    delta_time: f32,
+goldy::gpu_struct! {
+    struct SimParams {
+        delta_time: f32,
+    }
 }
 
 fn main() -> Result<()> {

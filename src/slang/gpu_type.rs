@@ -387,6 +387,147 @@ fn emit_padding(
     Ok(())
 }
 
+/// Host field type with a portable GPU representation.
+///
+/// Implemented for `f32`, `u32`, `i32`, `[T; 2..=4]` of those, and square `[[f32; N]; N]`.
+pub trait GpuFieldKind: bytemuck::Pod {
+    /// Matching [`GpuFieldType`].
+    const FIELD_TYPE: GpuFieldType;
+}
+
+macro_rules! impl_gpu_field_kind {
+    ($($ty:ty => $variant:ident),+ $(,)?) => {
+        $(impl GpuFieldKind for $ty {
+            const FIELD_TYPE: GpuFieldType = GpuFieldType::$variant;
+        })+
+    };
+}
+
+impl_gpu_field_kind!(
+    f32 => F32, u32 => U32, i32 => I32,
+    [f32; 2] => F32x2, [f32; 3] => F32x3, [f32; 4] => F32x4,
+    [u32; 2] => U32x2, [u32; 3] => U32x3, [u32; 4] => U32x4,
+    [i32; 2] => I32x2, [i32; 3] => I32x3, [i32; 4] => I32x4,
+    [[f32; 2]; 2] => F32x2x2, [[f32; 3]; 3] => F32x3x3, [[f32; 4]; 4] => F32x4x4,
+);
+
+/// Whether `name` uses the prefix reserved for generated Slang padding.
+#[doc(hidden)]
+pub const fn has_reserved_field_prefix(name: &str) -> bool {
+    const PREFIX: &[u8] = b"__goldy_pad";
+    let bytes = name.as_bytes();
+    if bytes.len() < PREFIX.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < PREFIX.len() {
+        if bytes[i] != PREFIX[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Declare a `#[repr(C)]` host struct with GPU metadata.
+///
+/// Supplies `repr(C)`, `Clone`, `Copy`, `Pod`, `Zeroable`, `Self::GPU_TYPE`, and
+/// [`StructuredBufferElement`](crate::StructuredBufferElement). Fields use the types of
+/// [`GpuFieldKind`]; the host layout must have no padding.
+///
+/// ```rust,ignore
+/// goldy::gpu_struct! {
+///     struct Uniforms {
+///         width: u32,
+///         height: u32,
+///         time: f32,
+///     }
+/// }
+/// ```
+#[macro_export]
+macro_rules! gpu_struct {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident {
+            $($(#[$fmeta:meta])* $fvis:vis $field:ident : $ty:ty),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        $vis struct $name {
+            $($(#[$fmeta])* $fvis $field: $ty),*
+        }
+
+        const _: () = {
+            ::core::assert!(
+                ::core::mem::size_of::<$name>() == 0 $(+ ::core::mem::size_of::<$ty>())*,
+                "gpu_struct host layout has padding; use only 4-byte-aligned fields"
+            );
+            $(::core::assert!(
+                !$crate::slang::has_reserved_field_prefix(::core::stringify!($field)),
+                "field names beginning with `__goldy_pad` are reserved"
+            );)*
+        };
+
+        unsafe impl $crate::__private::Zeroable for $name {}
+        unsafe impl $crate::__private::Pod for $name {}
+
+        impl $name {
+            /// Rust-authored GPU type descriptor used to generate the matching Slang struct.
+            pub const GPU_TYPE: $crate::GpuType<'static> = $crate::GpuType {
+                type_name: ::core::stringify!($name),
+                rust_size: ::core::mem::size_of::<$name>(),
+                fields: &[$($crate::GpuField {
+                    name: ::core::stringify!($field),
+                    offset: ::core::mem::offset_of!($name, $field),
+                    size: ::core::mem::size_of::<$ty>(),
+                    ty: <$ty as $crate::GpuFieldKind>::FIELD_TYPE,
+                }),*],
+            };
+        }
+
+        impl $crate::StructuredBufferElement for $name {
+            fn gpu_element_stride() -> usize {
+                $name::GPU_TYPE.storage_stride().expect("GpuType storage stride")
+            }
+
+            fn gpu_encode_slice(items: &[Self]) -> ::std::borrow::Cow<'_, [u8]> {
+                if items.is_empty() {
+                    return ::std::borrow::Cow::Borrowed(&[]);
+                }
+                match $name::GPU_TYPE.encode_pod_slice(items) {
+                    Ok(bytes) => ::std::borrow::Cow::Owned(bytes),
+                    Err(err) => panic!("{err}"),
+                }
+            }
+        }
+    };
+}
+
+/// Define `Self::LAYOUT_CHECK` for an existing `#[repr(C)]` struct.
+///
+/// ```rust,ignore
+/// goldy::layout_check!(SceneUniforms { projection: [[f32; 4]; 4], time: f32 });
+/// ```
+#[macro_export]
+macro_rules! layout_check {
+    ($name:ident { $($field:ident : $ty:ty),* $(,)? }) => {
+        impl $name {
+            /// Struct layout descriptor for Slang reflection validation.
+            pub const LAYOUT_CHECK: $crate::LayoutCheck<'static> = $crate::LayoutCheck {
+                type_name: ::core::stringify!($name),
+                rust_size: ::core::mem::size_of::<$name>(),
+                rust_fields: &[$((
+                    ::core::stringify!($field),
+                    ::core::mem::offset_of!($name, $field),
+                    ::core::mem::size_of::<$ty>(),
+                )),*],
+            };
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,13 +623,13 @@ mod tests {
 
     #[test]
     fn scalar_triple_needs_no_author_padding() {
-        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, goldy_derive::GpuType)]
-        #[repr(C)]
-        struct Uniforms {
-            width: u32,
-            height: u32,
-            time: f32,
+        crate::gpu_struct! {
+                    struct Uniforms {
+                    width: u32,
+                    height: u32,
+                    time: f32,
         }
+                }
 
         assert_eq!(std::mem::size_of::<Uniforms>(), 12);
         assert_eq!(Uniforms::GPU_TYPE.storage_stride().unwrap(), 12);
@@ -516,11 +657,12 @@ mod tests {
 
     #[test]
     fn gpu_attr_supplies_pod_without_direct_bytemuck_derive() {
-        #[goldy::gpu]
-        struct Uniforms {
-            width: u32,
-            height: u32,
-            time: f32,
+        crate::gpu_struct! {
+            struct Uniforms {
+                width: u32,
+                height: u32,
+                time: f32,
+            }
         }
 
         fn assert_pod<T: crate::__private::Pod>() {}
@@ -539,12 +681,12 @@ mod tests {
 
     #[test]
     fn encode_copies_logical_fields_into_storage_gaps() {
-        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, goldy_derive::GpuType)]
-        #[repr(C)]
-        struct TightVertex {
-            position: [f32; 3],
-            uv: [f32; 2],
+        crate::gpu_struct! {
+                    struct TightVertex {
+                    position: [f32; 3],
+                    uv: [f32; 2],
         }
+                }
 
         let host = TightVertex {
             position: [1.0, 2.0, 3.0],
@@ -565,13 +707,13 @@ mod tests {
         use crate::slang::{ShaderTarget, SlangCompiler, SlangStage};
         use crate::types::OptimizationLevel;
 
-        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, goldy_derive::GpuType)]
-        #[repr(C)]
-        struct TightVertex {
-            position: [f32; 3],
-            uv: [f32; 2],
-            light: u32,
+        crate::gpu_struct! {
+                    struct TightVertex {
+                    position: [f32; 3],
+                    uv: [f32; 2],
+                    light: u32,
         }
+                }
 
         let generated = TightVertex::GPU_TYPE.generate().unwrap();
         assert!(
@@ -641,12 +783,12 @@ mod tests {
 
     #[test]
     fn matrix_after_float3_gets_storage_padding() {
-        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, goldy_derive::GpuType)]
-        #[repr(C)]
-        struct Camera {
-            origin: [f32; 3],
-            transform: [[f32; 4]; 4],
+        crate::gpu_struct! {
+                    struct Camera {
+                    origin: [f32; 3],
+                    transform: [[f32; 4]; 4],
         }
+                }
 
         let packed = Camera::GPU_TYPE.packed().unwrap();
         assert_eq!(packed.fields[0].storage_offset, 0);
@@ -660,13 +802,13 @@ mod tests {
     fn vertex_buffer_layout_uses_storage_offsets_not_host() {
         use crate::StructuredBufferElement;
 
-        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, goldy_derive::GpuType)]
-        #[repr(C)]
-        struct MeshVertex {
-            pos: [f32; 3],
-            uv: [f32; 2],
-            extra: u32,
+        crate::gpu_struct! {
+                    struct MeshVertex {
+                    pos: [f32; 3],
+                    uv: [f32; 2],
+                    extra: u32,
         }
+                }
 
         assert_eq!(std::mem::size_of::<MeshVertex>(), 24);
         assert_eq!(MeshVertex::GPU_TYPE.fields[1].offset, 12);
@@ -693,19 +835,19 @@ mod tests {
         use crate::slang::{ShaderTarget, SlangCompiler, SlangStage};
         use crate::types::OptimizationLevel;
 
-        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, goldy_derive::GpuType)]
-        #[repr(C)]
-        struct StaticVertex {
-            pos: [f32; 3],
-            atlas_uv: [f32; 2],
-            tile_uv: [f32; 2],
-            tile_size: [f32; 2],
-            scroll_rate: f32,
-            row_height: f32,
-            num_frames: u32,
-            light: u32,
-            use_flat_atlas: u32,
+        crate::gpu_struct! {
+                    struct StaticVertex {
+                    pos: [f32; 3],
+                    atlas_uv: [f32; 2],
+                    tile_uv: [f32; 2],
+                    tile_size: [f32; 2],
+                    scroll_rate: f32,
+                    row_height: f32,
+                    num_frames: u32,
+                    light: u32,
+                    use_flat_atlas: u32,
         }
+                }
 
         assert_eq!(StaticVertex::GPU_TYPE.storage_stride().unwrap(), 64);
         let generated = StaticVertex::GPU_TYPE.generate().unwrap();

@@ -2,12 +2,13 @@
 
 use goldy::types::Color;
 
-/// Vertex with 2D position and RGBA color.
-#[goldy::gpu]
-#[derive(Debug)]
-pub struct ClockVertex {
-    pub position: [f32; 2],
-    pub color: [f32; 4],
+goldy::gpu_struct! {
+    /// Vertex with 2D position and RGBA color.
+    #[derive(Debug)]
+    pub struct ClockVertex {
+        pub position: [f32; 2],
+        pub color: [f32; 4],
+    }
 }
 
 impl ClockVertex {

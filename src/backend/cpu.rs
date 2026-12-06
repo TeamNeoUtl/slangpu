@@ -626,9 +626,6 @@ impl CpuBackend {
                 | GpuCommand::CopyToCpuReadableTwin { .. } => {
                     cpu_graphics_unsupported()?;
                 }
-                GpuCommand::MatMul { .. } => {
-                    anyhow::bail!("CPU backend expected MatMul to be lowered to a stdlib dispatch");
-                }
             }
         }
         Ok(())
@@ -802,7 +799,6 @@ impl GpuBackend for CpuBackend {
     fn adapter_capabilities(&self, _adapter_id: u32) -> crate::runtime::RuntimeCapabilities {
         crate::runtime::RuntimeCapabilities {
             host_sidecar_on_submit_worker: true,
-            fp_contraction: crate::FpContraction::Expression,
             ..crate::runtime::RuntimeCapabilities::default()
         }
     }

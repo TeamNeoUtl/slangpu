@@ -20,10 +20,11 @@ use winit::{
 mod common;
 use common::CaptureDump;
 
-#[goldy::gpu]
-struct ViewUniforms {
-    center: [f32; 2],
-    zoom: f32,
+goldy::gpu_struct! {
+    struct ViewUniforms {
+        center: [f32; 2],
+        zoom: f32,
+    }
 }
 
 struct App {

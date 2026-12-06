@@ -58,11 +58,12 @@ void cs_main(BufRO<Uniforms> uniforms_buf, Accel scene, DirectSpatial<float4> ou
 }
 ";
 
-#[goldy::gpu]
-struct Uniforms {
-    width: u32,
-    height: u32,
-    time: f32,
+goldy::gpu_struct! {
+    struct Uniforms {
+        width: u32,
+        height: u32,
+        time: f32,
+    }
 }
 
 const INITIAL_WIDTH: u32 = 800;

@@ -22,10 +22,11 @@ use winit::{
 mod common;
 use common::CaptureDump;
 
-#[goldy::gpu]
-struct DepthVertex {
-    position: [f32; 3],
-    color: [f32; 4],
+goldy::gpu_struct! {
+    struct DepthVertex {
+        position: [f32; 3],
+        color: [f32; 4],
+    }
 }
 
 impl DepthVertex {

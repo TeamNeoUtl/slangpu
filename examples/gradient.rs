@@ -24,9 +24,10 @@ use winit::{
 mod common;
 use common::CaptureDump;
 
-#[goldy::gpu]
-struct TimeUniforms {
-    time: f32,
+goldy::gpu_struct! {
+    struct TimeUniforms {
+        time: f32,
+    }
 }
 
 struct App {

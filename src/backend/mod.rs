@@ -22,22 +22,16 @@
 #[cfg(feature = "vulkan")]
 pub(crate) mod vulkan;
 
-// DX12 backend for Windows
 #[cfg(all(feature = "dx12", target_os = "windows"))]
 pub(crate) mod dx12;
 
-// Mock backend for testing (always available)
 pub(crate) mod mock;
 
-// Host-callable CPU compute backend (always available; `GOLDY_BACKEND=cpu`)
 pub(crate) mod cpu;
 
-// Metal backend for macOS / iOS (native Metal, not MoltenVK)
 #[cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
 pub(crate) mod metal;
 
-// Heap / host-visible storage selection for Metal. Pure (no `metal` crate) so
-// the Intel vs Apple silicon decision is tested on every host. See issue #330.
 #[cfg(any(test, all(feature = "metal", any(target_os = "macos", target_os = "ios"))))]
 #[cfg_attr(
     not(all(feature = "metal", any(target_os = "macos", target_os = "ios"))),
@@ -377,7 +371,7 @@ pub(crate) struct FrameToken {
 }
 
 /// Render command for command buffer recording.
-#[allow(dead_code)] // fields matched by GPU backends behind feature flags
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) enum RenderCommand {
     /// Clear the depth buffer.
@@ -714,21 +708,10 @@ pub(crate) enum GpuCommand {
         height: u32,
         depth: u32,
     },
-    /// Backend-selected matrix multiply (cuBLAS / MPS / equivalent).
-    ///
-    /// Fallback backends never see this variant: the emitter lowers MatMul nodes
-    /// to an ordinary stdlib dispatch instead.
-    MatMul {
-        label: Option<crate::SchemeLabel>,
-        desc: crate::ops::MatMulDesc,
-        a: crate::ops::matmul::MatMulOperand,
-        b: crate::ops::matmul::MatMulOperand,
-        c: crate::ops::matmul::MatMulOperand,
-    },
 }
 
 /// Create-time sizing for [`GpuBackend::create_acceleration_structure`].
-#[allow(dead_code)] // fields matched by GPU backends behind feature flags
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum GpuAccelCreate {
     BlasTriangles {
@@ -770,7 +753,7 @@ pub(crate) enum AccelBuildCommand {
 }
 
 /// Shader modules for a triangle-hit RT pipeline (one raygen, one miss, one closest-hit).
-#[allow(dead_code)] // fields read by GPU backends behind feature flags
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GpuRayTracingPipelineDesc {
     pub raygen: ShaderHandle,
@@ -779,7 +762,7 @@ pub(crate) struct GpuRayTracingPipelineDesc {
 }
 
 /// Mesh (+ optional amplification) graphics pipeline.
-#[allow(dead_code)] // constructed by mesh pipeline backends behind feature flags
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GpuMeshPipelineDesc {
     pub mesh: ShaderHandle,
@@ -892,7 +875,7 @@ impl ContextDeferredDeletionFlush for NoOpDeferredDeletionFlush {
 
 /// Bookkeeping applied after [`PresentGpuWork::run`] completes without the global lock.
 #[cfg(feature = "graphics")]
-#[allow(dead_code)] // fields read by present-split impls behind backend feature flags
+#[allow(dead_code)]
 pub(crate) struct PresentFinishState {
     pub frame: FrameToken,
     /// Fence/timeline guarding swapchain image return (0 when immediate return).
@@ -1163,7 +1146,6 @@ pub(crate) trait GpuBackend:
         crate::runtime::RuntimeCapabilities::default()
     }
 
-    // Runtime management
     fn create_device(&mut self, adapter_id: u32) -> Result<DeviceHandle>;
     fn destroy_device(&mut self, device: DeviceHandle);
     fn is_device_valid(&self, device: DeviceHandle) -> bool;
@@ -1171,7 +1153,6 @@ pub(crate) trait GpuBackend:
     /// Block until all GPU work on this device has completed (teardown primitive).
     fn device_wait_idle(&mut self, device: DeviceHandle) -> Result<()>;
 
-    // Submission context (timeline / submit / reclaim API is keyed by context)
     fn create_context(&mut self, device: DeviceHandle) -> Result<ContextHandle>;
 
     /// Detach `ctx` from live lookup tables under a brief global-backend lock.
@@ -1227,7 +1208,6 @@ pub(crate) trait GpuBackend:
         None
     }
 
-    // Buffer management
     fn create_buffer(
         &mut self,
         device: DeviceHandle,
@@ -1394,7 +1374,6 @@ pub(crate) trait GpuBackend:
         preserve_contents: bool,
     ) -> Result<()>;
 
-    // Shader management
     fn create_shader_with_paths(
         &mut self,
         device: DeviceHandle,
@@ -1426,7 +1405,6 @@ pub(crate) trait GpuBackend:
 
     fn destroy_shader(&mut self, shader: ShaderHandle);
 
-    // Pipeline management
     #[cfg(feature = "graphics")]
     fn create_pipeline(
         &mut self,
@@ -1440,7 +1418,6 @@ pub(crate) trait GpuBackend:
     #[cfg(feature = "graphics")]
     fn destroy_pipeline(&mut self, pipeline: PipelineHandle);
 
-    // Pipeline with depth stencil state
     #[cfg(feature = "graphics")]
     #[allow(clippy::too_many_arguments)]
     fn create_pipeline_with_depth(
@@ -1454,7 +1431,6 @@ pub(crate) trait GpuBackend:
         depth_stencil: Option<&DepthStencilState>,
     ) -> Result<PipelineHandle>;
 
-    // RenderTarget API - GPU-only; no CPU readback
     /// Create a render target with an optional depth buffer.
     #[cfg(feature = "graphics")]
     fn create_render_target_with_depth(
@@ -1480,7 +1456,6 @@ pub(crate) trait GpuBackend:
         commands: &[RenderCommand],
     ) -> Result<()>;
 
-    // Texture management
     fn create_texture(
         &mut self,
         device: DeviceHandle,
@@ -1521,7 +1496,6 @@ pub(crate) trait GpuBackend:
     /// (SRV) bindless index.  Returns `None` for textures without a secondary SRV slot.
     fn texture_bindless_sampled_index(&self, texture: TextureHandle) -> Option<u32>;
 
-    // Sampler management
     fn create_sampler(&mut self, device: DeviceHandle, desc: &SamplerDesc) -> Result<SamplerHandle>;
     fn destroy_sampler(&mut self, sampler: SamplerHandle);
     /// Get the sampler's index in the global bindless descriptor set.
@@ -1547,7 +1521,6 @@ pub(crate) trait GpuBackend:
         None
     }
 
-    // Surface API - zero-copy presentation to window
     /// Create a surface for presenting to a window.
     /// The window handle is platform-specific (HWND on Windows, wl_surface on Wayland, NSView on macOS).
     /// When `depth_format` is `Some`, a depth buffer is created for depth testing (e.g. 3D rendering).
@@ -1583,8 +1556,6 @@ pub(crate) trait GpuBackend:
     fn surface_set_present_mode(&mut self, _surface: SurfaceHandle, _mode: PresentMode) -> Result<()> {
         Ok(())
     }
-
-    // --- Timeline + explicit frame bracket ---
 
     /// Latest GPU completion point on this context's timeline (`value` is done when
     /// `gpu_progress() >= value`).
@@ -1740,7 +1711,6 @@ pub(crate) trait GpuBackend:
     #[cfg(feature = "graphics")]
     fn submit_frame(&mut self, frame: &FrameToken) -> Result<crate::timeline::TimelineValue>;
 
-    // Compute pipeline management
     /// Create a compute pipeline from a compute shader.
     ///
     /// `debug_name` is an optional human-readable label (e.g. `"fine_area"`) used for
@@ -2008,7 +1978,6 @@ pub(crate) trait GpuBackend:
 ///
 /// CPU is **not** a platform default. Use `GOLDY_BACKEND=cpu` to opt in.
 pub(crate) fn create_default_backend(validation: crate::Validation) -> Result<Box<dyn GpuBackend>> {
-    // Check for runtime override via environment variable
     if let Ok(backend_str) = std::env::var("GOLDY_BACKEND") {
         let backend_type = match backend_str.to_lowercase().as_str() {
             "vulkan" | "vk" => BackendType::Vulkan,
@@ -2024,14 +1993,12 @@ pub(crate) fn create_default_backend(validation: crate::Validation) -> Result<Bo
         return create_backend(backend_type, validation);
     }
 
-    // On macOS / iOS with metal feature, prefer Metal
     #[cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
     {
         tracing::info!("Creating Metal backend");
         Ok(Box::new(metal::MetalBackend::with_validation(validation)?))
     }
 
-    // On Windows with dx12 feature, prefer DX12
     #[cfg(all(
         feature = "dx12",
         target_os = "windows",
@@ -2042,7 +2009,6 @@ pub(crate) fn create_default_backend(validation: crate::Validation) -> Result<Bo
         Ok(Box::new(dx12::Dx12Backend::with_validation(validation)?))
     }
 
-    // Vulkan fallback on non-DX12/non-Metal platforms
     #[cfg(all(
         feature = "vulkan",
         not(all(feature = "dx12", target_os = "windows")),
@@ -2053,7 +2019,6 @@ pub(crate) fn create_default_backend(validation: crate::Validation) -> Result<Bo
         Ok(Box::new(vulkan::VulkanBackend::with_validation(validation)?))
     }
 
-    // No backend available
     #[cfg(not(any(
         all(feature = "metal", any(target_os = "macos", target_os = "ios")),
         all(feature = "dx12", target_os = "windows"),
@@ -2077,7 +2042,7 @@ pub(crate) fn create_shared_backend(
     {
         let wants_dx12 = match std::env::var("GOLDY_BACKEND") {
             Ok(v) => matches!(v.to_lowercase().as_str(), "dx12" | "d3d12" | "directx"),
-            Err(_) => true, // DX12 is the Windows default
+            Err(_) => true,
         };
         if wants_dx12 {
             return dx12::shared_backend(validation);
@@ -2287,8 +2252,6 @@ mod binding_stride_validation_tests {
         assert!(err.contains("slot 1"), "should report slot 1: {err}");
     }
 
-    // ----- GOLDY_VALIDATION=all: improved hint + missing-index detection -----
-
     /// The hint message must mention both Scattered and Broadcast so developers
     /// understand why a constant-buffer parameter can fail stride validation.
     #[test]
@@ -2314,12 +2277,8 @@ mod binding_stride_validation_tests {
         use super::validate_raw_binding_strides;
         use crate::types::ResourceCategory;
 
-        // Shader has 2 Scattered slots but caller only provides 1 index.
-        let indices = vec![42u32]; // only slot 0 provided
-        let categories = vec![
-            Some(ResourceCategory::Scattered), // slot 0 — has index
-            Some(ResourceCategory::Scattered), // slot 1 — missing
-        ];
+        let indices = vec![42u32];
+        let categories = vec![Some(ResourceCategory::Scattered), Some(ResourceCategory::Scattered)];
         let expected = vec![Some(16u32), Some(16u32)];
 
         let err = validate_raw_binding_strides(

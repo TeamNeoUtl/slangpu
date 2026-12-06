@@ -24,17 +24,19 @@ use common::CaptureDump;
 
 const NUM_PARTICLES: u32 = 1000;
 
-#[goldy::gpu]
-struct Particle {
-    position: [f32; 2],
-    velocity: [f32; 2],
-    size: f32,
+goldy::gpu_struct! {
+    struct Particle {
+        position: [f32; 2],
+        velocity: [f32; 2],
+        size: f32,
+    }
 }
 
-#[goldy::gpu]
-struct ParticleParams {
-    is_snow: f32,
-    frame: f32,
+goldy::gpu_struct! {
+    struct ParticleParams {
+        is_snow: f32,
+        frame: f32,
+    }
 }
 
 static mut SEED: u32 = 42;

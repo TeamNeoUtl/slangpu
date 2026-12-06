@@ -30,11 +30,12 @@ const GRID_SIZE: u32 = 20;
 const QUAD_SIZE: f32 = 0.03;
 const NUM_QUADS: u32 = GRID_SIZE * GRID_SIZE;
 
-#[goldy::gpu]
-struct AnimParams {
-    time: f32,
-    delta_time: f32,
-    total_instances: u32,
+goldy::gpu_struct! {
+    struct AnimParams {
+        time: f32,
+        delta_time: f32,
+        total_instances: u32,
+    }
 }
 
 fn main() -> Result<()> {

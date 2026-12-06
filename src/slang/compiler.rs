@@ -418,19 +418,6 @@ pub struct SlangCompiler {
     library: Arc<SlangLibrary>,
     global_session: *mut IGlobalSession,
     shader_disk_cache: std::sync::Mutex<crate::shader_cache::ShaderBytecodeDiskCache>,
-    /// Compile keys already run through the opt-in static shader checks (one report per shader).
-    shader_validated: std::sync::Mutex<std::collections::HashSet<u64>>,
-    /// IR containers of imported library modules, keyed by module name, source and defines.
-    ir_library_cache: std::sync::Mutex<std::collections::HashMap<u64, Arc<Vec<u8>>>>,
-}
-
-/// What a Slang compile request is asked to produce.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RequestOutput {
-    /// Target code for the requested [`ShaderTarget`].
-    Code,
-    /// The front-end IR container (`.slang-module`) with standard debug info; no target code.
-    IrContainer,
 }
 
 // SlangCompiler is Send + Sync because each compilation creates its own request
@@ -471,8 +458,6 @@ impl SlangCompiler {
             library,
             global_session,
             shader_disk_cache: std::sync::Mutex::new(crate::shader_cache::ShaderBytecodeDiskCache::new_load_or_empty()),
-            shader_validated: std::sync::Mutex::new(std::collections::HashSet::new()),
-            ir_library_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -555,7 +540,7 @@ impl SlangCompiler {
     /// `source` must be the effective Slang translation-unit text (after
     /// [`super::virtual_main::effective_slang_source_for_compile`] when applicable). Virtual-main
     /// rewriting is not applied here so it runs once per logical compile.
-    #[allow(clippy::too_many_arguments)] // mirrors public compile entry points
+    #[allow(clippy::too_many_arguments)]
     fn with_compiled_request<R>(
         &self,
         source: &str,
@@ -566,36 +551,6 @@ impl SlangCompiler {
         optimization_level: OptimizationLevel,
         f: impl FnOnce(&Self, *mut SlangCompileRequest, i32) -> Result<R>,
     ) -> Result<R> {
-        self.with_compiled_request_opts(
-            source,
-            target,
-            entry_points,
-            search_paths,
-            defines,
-            optimization_level,
-            RequestOutput::Code,
-            f,
-        )
-    }
-
-    /// [`Self::with_compiled_request`] with an explicit choice of request output.
-    ///
-    /// [`RequestOutput::IrContainer`] requests `SLANG_DEBUG_INFO_LEVEL_STANDARD` so the
-    /// serialized IR carries source locations, and adds no code-generation target; `target`
-    /// then only selects the preprocessor defines.
-    #[allow(clippy::too_many_arguments)]
-    fn with_compiled_request_opts<R>(
-        &self,
-        source: &str,
-        target: ShaderTarget,
-        entry_points: &[(&str, SlangStage)],
-        search_paths: &[&str],
-        defines: &[(&str, &str)],
-        optimization_level: OptimizationLevel,
-        output: RequestOutput,
-        f: impl FnOnce(&Self, *mut SlangCompileRequest, i32) -> Result<R>,
-    ) -> Result<R> {
-        let debug_info = output == RequestOutput::IrContainer;
         let _guard = SLANG_PROCESS_LOCK.lock().unwrap();
 
         // Create session with session-level preprocessor macros.
@@ -622,21 +577,6 @@ impl SlangCompiler {
             session_desc.preprocessor_macros = macro_descs.as_ptr();
             session_desc.preprocessor_macro_count = macro_descs.len() as i64;
         }
-        // Debug info has to be a *session* option: request-level `spSetDebugInfoLevel` is not
-        // honored for requests created from `ISession::createCompileRequest`.
-        let option_entries: Vec<CompilerOptionEntry> = if debug_info {
-            vec![CompilerOptionEntry::int(
-                COMPILER_OPTION_DEBUG_INFORMATION,
-                SLANG_DEBUG_INFO_LEVEL_STANDARD,
-            )]
-        } else {
-            Vec::new()
-        };
-        if !option_entries.is_empty() {
-            session_desc.compiler_option_entries = option_entries.as_ptr().cast();
-            session_desc.compiler_option_entry_count = option_entries.len() as u32;
-        }
-
         tracing::debug!(
             "Creating session with {} macros, SessionDesc size: {}",
             macro_descs.len(),
@@ -673,18 +613,12 @@ impl SlangCompiler {
             unsafe { (library.destroy_compile_request)(req) };
         });
 
-        let target_index = if output == RequestOutput::IrContainer {
-            unsafe { (self.library.set_output_container_format)(request, SLANG_CONTAINER_FORMAT_SLANG_MODULE) };
-            -1
-        } else {
-            let target_index = unsafe { (self.library.add_code_gen_target)(request, target.to_slang_target() as i32) };
-            if target_index < 0 {
-                anyhow::bail!("Failed to add code generation target");
-            }
-            target_index
-        };
+        let target_index = unsafe { (self.library.add_code_gen_target)(request, target.to_slang_target() as i32) };
+        if target_index < 0 {
+            anyhow::bail!("Failed to add code generation target");
+        }
 
-        if output == RequestOutput::Code && target == ShaderTarget::Dxil {
+        if target == ShaderTarget::Dxil {
             let profile_name = CString::new("sm_6_6").unwrap();
             let profile_id = unsafe { global_session_find_profile(self.global_session, profile_name.as_ptr()) };
             if profile_id > 0 {
@@ -736,16 +670,6 @@ impl SlangCompiler {
             };
             unsafe { (self.library.set_optimization_level)(request, ffi_level) };
             tracing::info!("Slang optimization level set to {:?}", optimization_level);
-        }
-
-        if output == RequestOutput::IrContainer {
-            // Slang only emits the IR container when its option parser ran and saw neither a
-            // code-gen target nor an output path (`slangc -emit-ir` behavior); an empty
-            // argument list is enough to trigger that.
-            let result = unsafe { (self.library.process_command_line_arguments)(request, ptr::null(), 0) };
-            if !slang_succeeded(result) {
-                anyhow::bail!("Failed to configure Slang request for IR output (result={result})");
-            }
         }
 
         let result = unsafe { (self.library.compile)(request) };
@@ -900,19 +824,6 @@ impl SlangCompiler {
             if let Some(hit) = disk.get(cache_key) {
                 crate::shader_timing::record("slang.disk_hit", "", t2.elapsed());
                 drop(disk);
-                // Diagnostics are opt-in and independent of the cached bytecode, so a cache
-                // hit must still surface them.
-                let checks = crate::validation_env::shader_validation_checks();
-                if !checks.is_empty() {
-                    self.report_shader_validation(
-                        effective_source,
-                        target,
-                        entry_points,
-                        search_paths,
-                        defines,
-                        checks,
-                    );
-                }
                 return hit.with_context(|| "decode shader disk cache");
             }
             crate::shader_timing::record("slang.disk_miss_lookup", "", t2.elapsed());
@@ -972,201 +883,7 @@ impl SlangCompiler {
             }
         }
 
-        let checks = crate::validation_env::shader_validation_checks();
-        if !checks.is_empty() {
-            self.report_shader_validation(effective_source, target, entry_points, search_paths, defines, checks);
-        }
-
         Ok(out)
-    }
-
-    /// Compile `source` to Slang's front-end IR container (`.slang-module` bytes) with standard
-    /// debug info. No target code is generated; `target` only selects the preprocessor defines.
-    pub(super) fn compile_ir_container(
-        &self,
-        source: &str,
-        entry_points: &[(&str, SlangStage)],
-        search_paths: &[&str],
-        defines: &[(&str, &str)],
-    ) -> Result<Vec<u8>> {
-        self.with_compiled_request_opts(
-            source,
-            ShaderTarget::Spirv,
-            entry_points,
-            search_paths,
-            defines,
-            OptimizationLevel::Default,
-            RequestOutput::IrContainer,
-            |slf, request, _| {
-                let mut blob: *mut ISlangBlob = ptr::null_mut();
-                let result = unsafe { (slf.library.get_container_code)(request, &mut blob) };
-                if !slang_succeeded(result) || blob.is_null() {
-                    anyhow::bail!("Slang produced no IR container (result={result})");
-                }
-                let (data_ptr, data_size) = unsafe { blob_get_data(blob) };
-                let data = unsafe { std::slice::from_raw_parts(data_ptr, data_size) }.to_vec();
-                unsafe { blob_release(blob) };
-                Ok(data)
-            },
-        )
-    }
-
-    /// IR containers of the modules `container` imports (transitively), compiled from
-    /// `<name>.slang` on `search_paths` with the same defines and cached by source content.
-    /// Modules that cannot be found or compiled are skipped with a debug log; the analysis
-    /// then treats calls into them as unknown.
-    pub(super) fn imported_library_containers(
-        &self,
-        container: &[u8],
-        search_paths: &[&str],
-        defines: &[(&str, &str)],
-    ) -> Vec<Arc<Vec<u8>>> {
-        let mut out: Vec<Arc<Vec<u8>>> = Vec::new();
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut pending = match super::ir::imported_modules(container) {
-            Ok(names) => names,
-            Err(e) => {
-                tracing::debug!(?e, "could not list imported modules");
-                return out;
-            }
-        };
-        while let Some(name) = pending.pop() {
-            if !seen.insert(name.clone()) {
-                continue;
-            }
-            let Some((path, source)) = search_paths.iter().find_map(|sp| {
-                let path = std::path::Path::new(sp).join(format!("{name}.slang"));
-                std::fs::read_to_string(&path).ok().map(|src| (path, src))
-            }) else {
-                tracing::debug!(module = %name, "imported module not found on search paths");
-                continue;
-            };
-            let mut key = crate::shader_cache::compile_cache_key(
-                &source,
-                ShaderTarget::Spirv,
-                &[],
-                search_paths,
-                defines,
-                &[],
-                OptimizationLevel::Default,
-            );
-            for b in name.bytes() {
-                key = key.wrapping_mul(0x0100_0000_01b3) ^ u64::from(b);
-            }
-            let cached = {
-                let cache = self.ir_library_cache.lock().unwrap_or_else(|p| p.into_inner());
-                cache.get(&key).cloned()
-            };
-            let lib = match cached {
-                Some(lib) => lib,
-                None => match self.compile_ir_container(&source, &[], search_paths, defines) {
-                    Ok(bytes) => {
-                        let lib = Arc::new(bytes);
-                        let mut cache = self.ir_library_cache.lock().unwrap_or_else(|p| p.into_inner());
-                        cache.insert(key, Arc::clone(&lib));
-                        lib
-                    }
-                    Err(e) => {
-                        tracing::debug!(module = %name, path = %path.display(), ?e, "imported module failed to compile for analysis");
-                        continue;
-                    }
-                },
-            };
-            if let Ok(more) = super::ir::imported_modules(&lib) {
-                pending.extend(more);
-            }
-            out.push(lib);
-        }
-        out
-    }
-
-    /// Compile `source` to Slang IR (with standard debug info) and run the selected static
-    /// `checks` over it and the modules it imports.
-    ///
-    /// This is a separate Slang request from the production compile so the bytecode handed
-    /// to the driver is unchanged; the IR build only feeds the checks. `target` selects the
-    /// preprocessor defines the shader is analyzed under. Returns the report, or the
-    /// compile/analysis error.
-    pub fn validate_shader(
-        &self,
-        source: &str,
-        entry_points: &[(&str, SlangStage)],
-        search_paths: &[&str],
-        defines: &[(&str, &str)],
-        target: ShaderTarget,
-        checks: super::ShaderChecks,
-    ) -> Result<super::ShaderValidationReport> {
-        if checks.is_empty() {
-            return Ok(super::ShaderValidationReport::default());
-        }
-        let mut all_defines = Self::bindless_defines_for_target(target);
-        for d in defines {
-            if !all_defines.contains(d) {
-                all_defines.push(*d);
-            }
-        }
-        let effective = effective_slang_source_for_compile(source);
-        let container = self.compile_ir_container(effective.as_ref(), entry_points, search_paths, &all_defines)?;
-        if let Ok(dump_dir) = std::env::var("GOLDY_DUMP_SHADERS") {
-            let dir = std::path::Path::new(&dump_dir);
-            let _ = std::fs::create_dir_all(dir);
-            let name = entry_points.first().map(|(n, _)| *n).unwrap_or("shader");
-            let path = dir.join(format!("{name}_ir.slang-module"));
-            if std::fs::write(&path, &container).is_ok() {
-                tracing::info!("Dumped Slang IR container for shader validation to {}", path.display());
-            }
-        }
-        let libraries = self.imported_library_containers(&container, search_paths, &all_defines);
-        let library_refs: Vec<&[u8]> = libraries.iter().map(|l| l.as_slice()).collect();
-        Ok(super::shader_validation::validate(&container, &library_refs, checks)?)
-    }
-
-    /// Opt-in (`GOLDY_SHADER_VALIDATION`) hook: run the checks once per distinct compile and
-    /// log every finding as a warning. Never fails the compile.
-    fn report_shader_validation(
-        &self,
-        effective_source: &str,
-        target: ShaderTarget,
-        entry_points: &[(&str, SlangStage)],
-        search_paths: &[&str],
-        defines: &[(&str, &str)],
-        checks: super::ShaderChecks,
-    ) {
-        let key = crate::shader_cache::compile_cache_key(
-            effective_source,
-            target,
-            entry_points,
-            search_paths,
-            defines,
-            &[],
-            OptimizationLevel::Default,
-        );
-        {
-            let mut seen = self.shader_validated.lock().unwrap_or_else(|p| p.into_inner());
-            if !seen.insert(key) {
-                return;
-            }
-        }
-        let t0 = std::time::Instant::now();
-        // `validate_shader` re-applies the virtual-main rewrite; on already-effective source
-        // that is a no-op, so pass it straight through.
-        match self.validate_shader(effective_source, entry_points, search_paths, defines, target, checks) {
-            Ok(report) => {
-                crate::shader_timing::record("slang.shader_validation", "", t0.elapsed());
-                if let Some(b) = &report.bounds {
-                    tracing::debug!(
-                        checked = b.checked_accesses,
-                        proven_safe = b.proven_safe,
-                        unproven = b.diagnostics.len(),
-                        "shader validation: bounds"
-                    );
-                }
-                for (check, finding) in report.findings() {
-                    tracing::warn!("shader validation ({check}): {finding}");
-                }
-            }
-            Err(e) => tracing::debug!(?e, "shader validation skipped"),
-        }
     }
 
     fn validate_owned_layout_checks(
@@ -2403,13 +2120,16 @@ mod struct_layout_validate_tests {
     }
 
     #[test]
-    fn layout_checkable_derive_generates_correct_const() {
-        #[derive(goldy_derive::LayoutCheckable)]
+    fn layout_check_macro_generates_correct_const() {
         #[repr(C)]
         struct TestStruct {
             pos: [f32; 2],
             color: [f32; 4],
         }
+        crate::layout_check!(TestStruct {
+            pos: [f32; 2],
+            color: [f32; 4]
+        });
 
         let check = TestStruct::LAYOUT_CHECK;
         assert_eq!(check.type_name, "TestStruct");
@@ -2428,13 +2148,13 @@ mod struct_layout_validate_tests {
     }
 
     #[test]
-    fn gpu_type_derive_generates_portable_field_metadata() {
-        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, goldy_derive::GpuType)]
-        #[repr(C)]
-        struct GeneratedVertex {
-            pos: [f32; 3],
-            uv: [f32; 2],
-            light: u32,
+    fn gpu_struct_generates_portable_field_metadata() {
+        crate::gpu_struct! {
+            struct GeneratedVertex {
+                pos: [f32; 3],
+                uv: [f32; 2],
+                light: u32,
+            }
         }
 
         let ty = GeneratedVertex::GPU_TYPE;
@@ -2451,12 +2171,12 @@ mod struct_layout_validate_tests {
 
     #[test]
     fn layout_check_validates_against_matching_slang_layout() {
-        #[derive(goldy_derive::LayoutCheckable)]
         #[repr(C)]
         struct Uniforms {
             x: f32,
             y: f32,
         }
+        crate::layout_check!(Uniforms { x: f32, y: f32 });
 
         let slang = StructLayout {
             name: "Uniforms".into(),
@@ -2484,12 +2204,12 @@ mod struct_layout_validate_tests {
 
     #[test]
     fn layout_check_detects_mismatch_against_slang_layout() {
-        #[derive(goldy_derive::LayoutCheckable)]
         #[repr(C)]
         struct Uniforms {
             x: f32,
             y: f32,
         }
+        crate::layout_check!(Uniforms { x: f32, y: f32 });
 
         let slang_with_wrong_offset = StructLayout {
             name: "Uniforms".into(),
@@ -2525,7 +2245,7 @@ mod struct_layout_validate_tests {
     /// actionable (contains the struct name and "offset").
     ///
     /// This is the path an agent hits when `GOLDY_VALIDATE_LAYOUTS=1` is set
-    /// and a `#[derive(LayoutCheckable)]` struct drifts from its Slang counterpart.
+    /// and a [`layout_check!`](crate::layout_check) struct drifts from its Slang counterpart.
     #[test]
     fn layout_validation_end_to_end_catches_mismatch() {
         use super::{OwnedLayoutCheck, ShaderTarget, SlangCompiler, SlangStage};

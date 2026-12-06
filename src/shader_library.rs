@@ -94,7 +94,7 @@ impl ShaderLibrary {
     /// Create a library after injecting Slang declarations generated from Rust GPU types.
     ///
     /// Use this when a shared module references a type whose ABI is owned by Rust
-    /// (`#[goldy::gpu]` / `#[derive(GpuType)]`). The generated structs are prepended before `source`.
+    /// ([`gpu_struct!`](crate::gpu_struct)). The generated structs are prepended before `source`.
     pub fn from_source_with_gpu_types(name: &str, source: &str, gpu_types: &[GpuType<'_>]) -> Result<Self> {
         let mut generated = String::new();
         let mut seen = std::collections::HashSet::with_capacity(gpu_types.len());
@@ -251,11 +251,6 @@ impl ShaderLibrary {
             &[
                 ("goldy_exp", include_str!("../shaders/goldy_exp.slang")),
                 ("goldy_exp/math", include_str!("../shaders/goldy_exp/math.slang")),
-                ("goldy_exp/algebra", include_str!("../shaders/goldy_exp/algebra.slang")),
-                (
-                    "goldy_exp/collectives",
-                    include_str!("../shaders/goldy_exp/collectives.slang"),
-                ),
                 ("goldy_exp/color", include_str!("../shaders/goldy_exp/color.slang")),
                 ("goldy_exp/vertex", include_str!("../shaders/goldy_exp/vertex.slang")),
                 ("goldy_exp/types", include_str!("../shaders/goldy_exp/types.slang")),
@@ -280,10 +275,6 @@ impl ShaderLibrary {
                     include_str!("../shaders/goldy_exp/bindless_resources.slang"),
                 ),
                 ("goldy_exp/access", include_str!("../shaders/goldy_exp/access.slang")),
-                (
-                    "goldy_exp/petition",
-                    include_str!("../shaders/goldy_exp/petition.slang"),
-                ),
             ],
         )
     }
@@ -338,7 +329,6 @@ mod tests {
         assert_eq!(lib.name(), "goldy_exp");
         assert!(lib.has_module("goldy_exp"));
         assert!(lib.has_module("goldy_exp/math"));
-        assert!(lib.has_module("goldy_exp/algebra"));
         assert!(lib.has_module("goldy_exp/color"));
         assert!(lib.has_module("goldy_exp/vertex"));
         assert!(lib.has_module("goldy_exp/types"));

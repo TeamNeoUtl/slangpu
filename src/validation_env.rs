@@ -1,5 +1,5 @@
 //! Validation settings and the environment switches that default them (`GOLDY_VALIDATION`,
-//! `GOLDY_VALIDATE_LAYOUTS`, `GOLDY_SHADER_VALIDATION`).
+//! `GOLDY_VALIDATE_LAYOUTS`).
 //!
 //! [`Validation`] is the API: an instance or backend is created with one, and every check
 //! reads that value rather than the environment. `GOLDY_VALIDATION` and
@@ -26,11 +26,6 @@
 //! - `GOLDY_VALIDATION=1|true|yes` (no list) — **GPU API only** (does not turn on layout checks,
 //!   so hot-path layout validation stays opt-in). For everything, use **`GOLDY_VALIDATION=all`**
 //!   or **`GOLDY_VALIDATION=layout,api`**.
-//! - `GOLDY_SHADER_VALIDATION` — static checks over Slang IR at shader compile time
-//!   (`all`, `bounds`, `-bounds`; see [`crate::slang::shader_validation`]). Separate from
-//!   `GOLDY_VALIDATION` and **not** implied by `GOLDY_VALIDATION=all`: these cost a second
-//!   compile plus a whole-program analysis per shader and report "not proven" rather than
-//!   invariant violations.
 //! - `GOLDY_DISABLE_CB_REUSE=1|true|yes` — disable the CB-retention facility entirely:
 //!   no retention fingerprints, no backend CB store/resubmit, no retained-allocator
 //!   retire waits, no topology-dirty registration for replay. Each submit re-records
@@ -148,81 +143,10 @@ fn parse_validation_list(raw: &str) -> Validation {
     out
 }
 
-/// Static checks to run over Slang IR at shader compile time (`GOLDY_SHADER_VALIDATION`).
-///
-/// Empty unless the variable is set; `GOLDY_VALIDATION` never turns these on. Findings are
-/// warnings and never fail a compile.
-#[must_use]
-pub fn shader_validation_checks() -> crate::slang::ShaderChecks {
-    std::env::var("GOLDY_SHADER_VALIDATION")
-        .map(|s| crate::slang::ShaderChecks::parse(&s))
-        .unwrap_or_default()
-}
-
 use std::cell::Cell;
 
 thread_local! {
     static TEST_CB_REUSE_DISABLED_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
-    static TEST_SPECIALIZATION_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
-    static TEST_FUSION_COMPILE_FAULT: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Make fused compiles started on this thread fail (tests of the unfused fallback).
-#[doc(hidden)]
-pub fn set_fusion_compile_fault(fail: bool) {
-    TEST_FUSION_COMPILE_FAULT.with(|c| c.set(fail));
-}
-
-pub(crate) fn fusion_compile_fault() -> bool {
-    TEST_FUSION_COMPILE_FAULT.with(|c| c.get())
-}
-
-/// Default for [`crate::Scheme::automatic_fusion`] on schemes that never called
-/// [`crate::Scheme::set_automatic_fusion`].
-///
-/// Off unless `GOLDY_FUSION=1` (or `true` / `yes` / `on`); see
-/// `docs/src/programming-model/rust-kernels.md`.
-#[must_use]
-pub(crate) fn fusion_enabled() -> bool {
-    match std::env::var("GOLDY_FUSION") {
-        Ok(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"),
-        Err(_) => false,
-    }
-}
-
-/// Install a thread-local override for [`specialization_enabled`].
-///
-/// Prefer [`crate::test_support::SpecializationOverride`] — it clears on drop.
-#[doc(hidden)]
-pub fn set_specialization_override(enabled: bool) {
-    TEST_SPECIALIZATION_OVERRIDE.with(|c| c.set(Some(enabled)));
-}
-
-/// Clear the override installed by [`set_specialization_override`].
-#[doc(hidden)]
-pub fn clear_specialization_override() {
-    TEST_SPECIALIZATION_OVERRIDE.with(|c| c.set(None));
-}
-
-/// Whether retained schemes may predict and swap in specialized compute pipelines.
-///
-/// On by default. Set `GOLDY_SPECIALIZATION=0` (or `false` / `no` / `off`) to keep every
-/// dispatch on the pipeline the caller bound; the predictor then records no history and
-/// compiles nothing. Backends whose pipeline layouts do not follow the shader signature
-/// (WebGPU today) are excluded regardless of this variable — see
-/// `docs/src/design/shader-specialization.md`.
-///
-/// Tests that assert exact record counts across many frames pin this with
-/// [`crate::test_support::SpecializationOverride`] so a developer shell cannot flip them.
-#[must_use]
-pub(crate) fn specialization_enabled() -> bool {
-    if let Some(enabled) = TEST_SPECIALIZATION_OVERRIDE.with(|c| c.get()) {
-        return enabled;
-    }
-    match std::env::var("GOLDY_SPECIALIZATION") {
-        Ok(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"),
-        Err(_) => true,
-    }
 }
 
 /// Install a thread-local override for CB reuse (see [`retained_cb_reuse_disabled`]).

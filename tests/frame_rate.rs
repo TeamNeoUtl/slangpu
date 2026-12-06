@@ -103,7 +103,6 @@ fn percentile(mut samples: Vec<f64>, p: f64) -> f64 {
 #[test]
 fn retained_worker_wait_every_frame_stays_under_a_millisecond() {
     let _serial = serialize_frame_rate_test();
-    let _spec = goldy::test_support::SpecializationOverride::force_disabled();
     let _cb = goldy::test_support::CbReuseOverride::force_enabled();
     let device = device();
     if !supports_frame_rate_test(&device) {
@@ -138,7 +137,6 @@ fn retained_worker_wait_every_frame_stays_under_a_millisecond() {
 #[test]
 fn retained_worker_two_in_flight_keeps_its_rate() {
     let _serial = serialize_frame_rate_test();
-    let _spec = goldy::test_support::SpecializationOverride::force_disabled();
     let _cb = goldy::test_support::CbReuseOverride::force_enabled();
     let device = device();
     if !supports_frame_rate_test(&device) {
@@ -169,7 +167,6 @@ fn retained_worker_two_in_flight_keeps_its_rate() {
 #[test]
 fn new_scheme_every_frame_stays_under_five_milliseconds() {
     let _serial = serialize_frame_rate_test();
-    let _spec = goldy::test_support::SpecializationOverride::force_disabled();
     let _cb = goldy::test_support::CbReuseOverride::force_enabled();
     let device = device();
     if !supports_frame_rate_test(&device) {
@@ -197,7 +194,6 @@ fn new_scheme_every_frame_stays_under_five_milliseconds() {
 #[test]
 fn changing_dispatch_size_does_not_stall_on_row_eviction() {
     let _serial = serialize_frame_rate_test();
-    let _spec = goldy::test_support::SpecializationOverride::force_disabled();
     let _cb = goldy::test_support::CbReuseOverride::force_enabled();
     let device = device();
     if !supports_frame_rate_test(&device) {

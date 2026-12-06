@@ -431,9 +431,8 @@ fn claim_present_easement_promises(
 ///
 /// Nodes are only ever appended to a scheme, so an id stays valid — and keeps pointing at
 /// the same dispatch site — for the life of the scheme it came from. That makes it usable
-/// as a key for per-site history across frames (see
-/// [Shader Specialization Prediction](https://koubaa.github.io/goldy/design/shader-specialization.html)),
-/// not just as an argument to [`Scheme::set_node_pipeline`] and its siblings.
+/// as a key for per-site history across frames, not just as an argument to
+/// [`Scheme::set_node_pipeline`] and its siblings.
 ///
 /// Ids carry the originating scheme's identity, so passing one to a different scheme is
 /// rejected instead of silently addressing an unrelated node.
@@ -651,21 +650,6 @@ pub struct ReplayStats {
     /// every frame) as it does on Vulkan and DX12. That makes it the portable signal for
     /// per-site history across frames.
     pub clean_submits: u64,
-    /// Specialized-variant compiles the predictor started (one per warm; cache hits do not count).
-    pub specialization_warms: u64,
-    /// Dispatch sites switched from the caller's pipeline to a variant with stable scalar
-    /// params baked in (each is a params-only re-record of that partition).
-    pub specialization_promotions: u64,
-    /// Promoted sites switched back to the caller's pipeline because a baked param changed
-    /// (or specialization was turned off).
-    pub specialization_demotions: u64,
-    /// Automatic fusion plans promoted (each is one structural re-record).
-    pub fusion_promotions: u64,
-    /// Promoted fusion plans dropped because the recorded structure changed (or automatic
-    /// fusion was turned off); the scheme ran the recorded IR on its next submit.
-    pub fusion_fallbacks: u64,
-    /// Fused programs that failed to compile or bind; their regions run unfused.
-    pub fusion_compile_failures: u64,
     /// Retained command buffers this scheme dropped: it replaced a key, or its
     /// ledger was invalidated. Another scheme's eviction is not counted here.
     pub retained_evictions: u64,
@@ -733,8 +717,8 @@ struct IrSubmitStatic {
 
 /// Recorded work: graph IR, keepalives, and topology side tables.
 ///
-/// Distinct from [`Scheme`]'s per-Context instance state (retention, dirty flags,
-/// specialization predictor). [`Scheme::include`] copies this description.
+/// Distinct from [`Scheme`]'s per-Context instance state (retention, dirty flags).
+/// [`Scheme::include`] copies this description.
 pub(crate) struct SchemeDesc {
     pub ir: GraphIR,
     interned_leases: Vec<Arc<LeaseInner>>,
@@ -750,14 +734,6 @@ pub(crate) struct SchemeDesc {
     present_bindings: Vec<PresentBinding>,
     #[cfg(feature = "graphics")]
     present_transactions: Vec<PresentTransactionInfo>,
-    /// Generated-kernel dispatches automatic fusion may fuse, keyed by node index.
-    kernel_sites: HashMap<u32, crate::fusion_plan::KernelSite>,
-    /// Arithmetic pipeline variants of every generated-kernel dispatch.
-    arithmetic_sites: HashMap<u32, crate::fusion_plan::ArithmeticSite>,
-    /// What recorded nodes compute in index notation, keyed by node index.
-    semantic_sites: HashMap<u32, crate::semantic_fusion::SemanticSite>,
-    /// Authored dispatches stated as tensor operations, keyed by node index.
-    descriptions: HashMap<u32, crate::semantic_fusion::Description>,
     /// Temporaries declared by [`Scheme::temporary_buffer`], indexed by id.
     temporaries: Vec<TemporaryDecl>,
     /// Every recorded binding of a temporary. Lowering patches these positions of the
@@ -768,10 +744,6 @@ pub(crate) struct SchemeDesc {
 impl SchemeDesc {
     fn new() -> Self {
         Self {
-            kernel_sites: HashMap::new(),
-            arithmetic_sites: HashMap::new(),
-            semantic_sites: HashMap::new(),
-            descriptions: HashMap::new(),
             temporaries: Vec::new(),
             temporary_uses: Vec::new(),
             ir: GraphIR::default(),
@@ -831,7 +803,6 @@ impl SchemeDesc {
             .nodes
             .iter()
             .flat_map(|n| &n.bindings)
-            .chain(self.descriptions.values().flat_map(|d| &d.bindings))
             .any(|b| b.resource == resource)
     }
 
@@ -946,34 +917,10 @@ pub struct Scheme {
     scheme_id: u64,
     /// Record-time diagnostics flushed on [`Self::submit`].
     record_errors: Vec<String>,
-    /// Per-dispatch-site shader specialization predictor (see `specialization.rs`).
-    ///
-    /// Sites are keyed by node index in the executed IR ([`executed_ir`]).
-    specialization: crate::specialization::SchemePredictor,
-    /// Automatic fusion planner and its promoted execution plan (see `fusion_plan.rs`).
-    fusion: crate::fusion_plan::FusionPlanner,
-    /// [`Self::set_automatic_fusion`]; `None` follows `GOLDY_FUSION`.
-    automatic_fusion: Option<bool>,
     /// Cached topology-only analysis for the submit hot path.
     submit_static: Option<IrSubmitStatic>,
-    /// Counters of yielding nodes, keyed by node index.
-    yield_stats: HashMap<u32, Arc<Mutex<crate::petition::YieldStats>>>,
     /// Pool buffers the executed IR's temporaries are lowered onto.
     temporary_storage: TemporaryStorage,
-    /// Parameter buffers for gathered GEMVs. The node only stores the resource id.
-    matmul_param_buffers: Vec<crate::Buffer>,
-}
-
-/// The IR a scheme submits: its promoted fusion plan, else what was recorded.
-fn executed_ir<'a>(desc: &'a SchemeDesc, fusion: &'a crate::fusion_plan::FusionPlanner) -> &'a GraphIR {
-    fusion.plan().map_or(&desc.ir, |plan| &plan.ir)
-}
-
-fn executed_ir_mut<'a>(desc: &'a mut SchemeDesc, fusion: &'a mut crate::fusion_plan::FusionPlanner) -> &'a mut GraphIR {
-    match fusion.plan_mut() {
-        Some(plan) => &mut plan.ir,
-        None => &mut desc.ir,
-    }
 }
 
 fn parcel_gpu_buffer(parcel: &Parcel) -> Result<(BufferHandle, u64), GoldyError> {
@@ -995,10 +942,6 @@ fn parcel_has_accel_input(parcel: &Parcel) -> bool {
 
 impl Scheme {
     /// Create a scheme bound to `ctx`.
-    pub(crate) fn fusion_resource_limit(&self) -> usize {
-        self.fusion.resource_limit()
-    }
-
     pub fn new(ctx: &Context) -> Self {
         Self {
             desc: SchemeDesc::new(),
@@ -1008,18 +951,10 @@ impl Scheme {
             topology_dirty: Arc::new(AtomicBool::new(false)),
             prev_topology_parcels: Vec::new(),
             stats: ReplayStats::default(),
-            specialization: crate::specialization::SchemePredictor::new(),
-            fusion: crate::fusion_plan::FusionPlanner::new(
-                Arc::clone(&ctx.shared_kernels().fusion_compiles),
-                ctx.runtime().fusion_resource_limit(),
-            ),
-            automatic_fusion: None,
             submit_static: None,
             scheme_id: NEXT_SCHEME_ID.fetch_add(1, Ordering::Relaxed),
             record_errors: Vec::new(),
-            yield_stats: HashMap::new(),
             temporary_storage: TemporaryStorage::default(),
-            matmul_param_buffers: Vec::new(),
         }
     }
 
@@ -1059,49 +994,11 @@ impl Scheme {
         self.scheme_id
     }
 
-    /// Declare a scheme-local temporary tensor of `shape` and `dtype`.
-    ///
-    /// Like [`Self::temporary_buffer`], declaring a temporary tensor does not allocate:
-    /// fused regions whose constituents are its only users elide it into registers, and
-    /// any surviving uses pack onto buffers from the context's transient pool across
-    /// non-overlapping waves.
-    #[cfg(feature = "tensor")]
-    pub fn temporary_tensor(
-        &mut self,
-        shape: crate::tensor::TensorShape,
-        dtype: crate::tensor::TensorDType,
-    ) -> Result<crate::tensor::TensorView<'static>, GoldyError> {
-        let layout = crate::tensor::TensorLayout::packed(dtype, shape, 0)?;
-        let n = layout.numel()?;
-        let elem = dtype.size_bytes() as u64;
-        let mut bytes = n
-            .checked_mul(elem)
-            .ok_or_else(|| GoldyError::Validation("temporary_tensor: byte size overflow".into()))?;
-        if elem < 4 {
-            bytes = bytes.next_multiple_of(4);
-        }
-        let bytes = bytes.max(elem);
-        let stride = dtype.size_bytes() as u32;
-        let temporary = self.temporary_raw(bytes / u64::from(stride), stride)?;
-        crate::tensor::TensorView::from_temporary(temporary, layout)
-    }
-
     /// Number of pool buffers backing this scheme's temporaries after its last
     /// structural submission.
     #[doc(hidden)]
     pub fn temporary_storage_count(&self) -> usize {
         self.temporary_storage.backing_count()
-    }
-
-    /// Counters from the last submission of a yielding node (see [`crate::petition`]).
-    ///
-    /// `None` when `node` is not a yielding dispatch of this scheme. Zeroed until the
-    /// scheme has been submitted.
-    pub fn yield_stats(&self, node: NodeId) -> Option<crate::petition::YieldStats> {
-        if node.scheme_id != self.scheme_id {
-            return None;
-        }
-        self.yield_stats.get(&node.index).map(|s| *s.lock().unwrap())
     }
 
     /// Context this scheme submits on.
@@ -1131,13 +1028,6 @@ impl Scheme {
                 "include: child scheme has a pending record error: {msg}"
             )));
         }
-        if !child.yield_stats.is_empty() {
-            return Err(GoldyError::Validation(
-                "include: child scheme contains a yielding dispatch. \
-                 hint: yielding nodes are host-driven instance state and cannot be snapshotted"
-                    .into(),
-            ));
-        }
         child.desc.validate_for_include(false)?;
         self.mark_structure_dirty();
         let id = self.copy_child_desc(label.into(), child);
@@ -1145,9 +1035,6 @@ impl Scheme {
     }
 
     /// Record `f` onto a temporary child on this context and [`Self::include`] it.
-    ///
-    /// The child reports this scheme's [`Self::automatic_fusion`], so a recorder that
-    /// picks a composable form when the scheme fuses sees the scheme it records for.
     pub fn group(
         &mut self,
         label: impl Into<crate::SchemeLabel>,
@@ -1155,25 +1042,15 @@ impl Scheme {
     ) -> Result<GroupId, GoldyError> {
         let mut child = Scheme::new(&self.ctx);
         child.scheme_id = self.scheme_id;
-        child.automatic_fusion = self.automatic_fusion;
-        child.fusion.set_arithmetic(self.fusion.arithmetic());
         child.desc.temporaries = std::mem::take(&mut self.desc.temporaries);
         let outcome = f(&mut child);
         self.desc.temporaries = std::mem::take(&mut child.desc.temporaries);
         outcome?;
-        let params = std::mem::take(&mut child.matmul_param_buffers);
         let child_uses = std::mem::take(&mut child.desc.temporary_uses);
         if let Some(msg) = child.record_errors.first() {
             return Err(GoldyError::Validation(format!(
                 "include: child scheme has a pending record error: {msg}"
             )));
-        }
-        if !child.yield_stats.is_empty() {
-            return Err(GoldyError::Validation(
-                "include: child scheme contains a yielding dispatch. \
-                 hint: yielding nodes are host-driven instance state and cannot be snapshotted"
-                    .into(),
-            ));
         }
         child.desc.validate_for_include(true)?;
         self.mark_structure_dirty();
@@ -1185,7 +1062,6 @@ impl Scheme {
                 node: u.node + node_offset,
                 ..u
             }));
-        self.matmul_param_buffers.extend(params);
         Ok(id)
     }
 
@@ -1258,250 +1134,7 @@ impl Scheme {
         self.desc
             .prior_built_accels
             .extend(child.desc.prior_built_accels.iter().copied());
-        for (&node, site) in &child.desc.kernel_sites {
-            self.desc.kernel_sites.insert(node + node_offset as u32, site.clone());
-        }
-        for (&node, site) in &child.desc.arithmetic_sites {
-            self.desc
-                .arithmetic_sites
-                .insert(node + node_offset as u32, site.clone());
-        }
-        for (&node, site) in &child.desc.semantic_sites {
-            self.desc.semantic_sites.insert(node + node_offset as u32, site.clone());
-        }
-        for (&node, description) in &child.desc.descriptions {
-            self.desc
-                .descriptions
-                .insert(node + node_offset as u32, description.clone());
-        }
-        let offset = node_offset as u32;
-        match child.fusion.plan() {
-            None => self
-                .specialization
-                .copy_sites_mapped(&child.specialization, |node| Some(node + offset)),
-            Some(plan) => {
-                self.specialization
-                    .copy_sites_mapped(&child.specialization, |exec| Some(plan.recorded_of(exec)? + offset));
-                for c in plan.fused.iter().flat_map(|f| f.nodes.clone()) {
-                    self.register_constituent_site(c + node_offset);
-                }
-            }
-        }
-        if child.fusion.arithmetic() != self.fusion.arithmetic() {
-            let policy = self.fusion.arithmetic();
-            for node in &mut self.desc.ir.nodes[node_offset..] {
-                if let NodeKind::MatMul(matmul) = &mut node.kind {
-                    matmul.fallback_pipeline = None;
-                }
-            }
-            for &node in child.desc.arithmetic_sites.keys() {
-                let node = node as usize + node_offset;
-                let site = &self.desc.arithmetic_sites[&(node as u32)];
-                let pipelines = site.pipelines.clone();
-                let tensor_facts = site.tensor_facts.clone();
-                let variant = match pipelines.select(policy) {
-                    Ok(variant) => variant,
-                    Err(error) => {
-                        self.record_errors.push(error);
-                        continue;
-                    }
-                };
-                let recorded = &mut self.desc.ir.nodes[node];
-                if let NodeKind::Dispatch {
-                    pipeline, user_slots, ..
-                } = &mut recorded.kind
-                {
-                    *pipeline = variant.universal;
-                    self.specialization.register_site(
-                        node as u32,
-                        variant.universal,
-                        &variant.provenance,
-                        recorded.label.clone(),
-                        user_slots,
-                        &tensor_facts,
-                    );
-                }
-            }
-        }
         wrapper
-    }
-
-    /// Give recorded constituent `node` its own predictor site again.
-    fn register_constituent_site(&mut self, node: usize) {
-        let Some(site) = self.desc.kernel_sites.get(&(node as u32)) else {
-            return;
-        };
-        let pipelines = site.pipelines.clone();
-        let pipeline = match pipelines.select(self.fusion.arithmetic()) {
-            Ok(pipeline) => pipeline,
-            Err(error) => {
-                self.record_errors.push(error);
-                return;
-            }
-        };
-        let facts = self
-            .desc
-            .arithmetic_sites
-            .get(&(node as u32))
-            .map_or(&[][..], |site| site.tensor_facts.as_slice());
-        let recorded = &self.desc.ir.nodes[node];
-        if let NodeKind::Dispatch { user_slots, .. } = &recorded.kind {
-            self.specialization.register_site(
-                node as u32,
-                pipeline.universal,
-                &pipeline.provenance,
-                recorded.label.clone(),
-                user_slots,
-                facts,
-            );
-        }
-    }
-
-    /// Run the recorded IR again: move predictor sites back and forget the plan.
-    ///
-    /// Callers mark the scheme structurally dirty.
-    fn revert_fusion_plan(&mut self, plan: crate::fusion_plan::Plan) {
-        for f in &plan.fused {
-            self.specialization.remove_site(f.exec);
-        }
-        for (exec, node) in plan.ir.nodes.iter().enumerate() {
-            let Some(recorded) = plan.recorded_of(exec as u32) else {
-                continue;
-            };
-            if let (NodeKind::Dispatch { pipeline: ran, .. }, NodeKind::Dispatch { pipeline, .. }) =
-                (&node.kind, &mut self.desc.ir.nodes[recorded as usize].kind)
-            {
-                *pipeline = *ran;
-            }
-        }
-        self.specialization.rekey(|exec| plan.recorded_of(exec));
-        for c in plan.fused.iter().flat_map(|f| f.nodes.clone()) {
-            self.register_constituent_site(c);
-        }
-        tracing::debug!(scheme_id = self.scheme_id, "kernel fusion: plan dropped");
-    }
-
-    /// Switch to `plan`: constituents leave the predictor, fused nodes join it.
-    fn promote_fusion_plan(&mut self, plan: crate::fusion_plan::Plan) {
-        for c in plan.fused.iter().flat_map(|f| f.nodes.clone()) {
-            self.specialization.remove_site(c as u32);
-            let variant = self
-                .desc
-                .kernel_sites
-                .get(&(c as u32))
-                .map(|site| site.pipelines.clone())
-                .and_then(|pipelines| match pipelines.select(self.fusion.arithmetic()) {
-                    Ok(variant) => Some(variant),
-                    Err(error) => {
-                        self.record_errors.push(error);
-                        None
-                    }
-                });
-            if let (Some(variant), NodeKind::Dispatch { pipeline, .. }) = (variant, &mut self.desc.ir.nodes[c].kind) {
-                *pipeline = variant.universal;
-            }
-        }
-        self.specialization.rekey(|node| plan.exec_of(node as usize));
-        for f in &plan.fused {
-            let node = &plan.ir.nodes[f.exec as usize];
-            if let NodeKind::Dispatch { user_slots, .. } = &node.kind {
-                let pipeline = match f.kernel.pipeline_for(self.fusion.arithmetic()) {
-                    Ok(pipeline) => pipeline,
-                    Err(error) => {
-                        self.record_errors.push(error);
-                        continue;
-                    }
-                };
-                self.specialization.register_site(
-                    f.exec,
-                    pipeline.handle,
-                    &pipeline.provenance,
-                    node.label.clone(),
-                    user_slots,
-                    &[],
-                );
-            }
-        }
-        self.fusion.install(plan);
-        self.dirty = SchemeDirty::Structure;
-        self.submit_static = None;
-    }
-
-    /// Plan, compile or promote automatic fusion at the top of a submit.
-    fn step_fusion(&mut self) {
-        if !self.automatic_fusion() {
-            self.replan_fusion();
-            return;
-        }
-        if !self.record_errors.is_empty() {
-            return;
-        }
-        let device = self.ctx.runtime().clone();
-        if let Some(plan) = self.fusion.step(
-            &device,
-            &self.desc.ir,
-            &self.desc.kernel_sites,
-            &self.desc.semantic_sites,
-            &self.desc.descriptions,
-            &self.desc.temporary_uses,
-        ) {
-            self.promote_fusion_plan(plan);
-        }
-    }
-
-    /// Drop a promoted plan and plan again once the structure settles.
-    fn replan_fusion(&mut self) {
-        if let Some(plan) = self.fusion.reset() {
-            self.revert_fusion_plan(plan);
-            self.dirty = SchemeDirty::Structure;
-            self.submit_static = None;
-        }
-    }
-
-    /// Select the recorded pipeline variant for every generated dispatch.
-    fn apply_arithmetic_policy(&mut self) {
-        let policy = self.fusion.arithmetic();
-        let variants: Vec<_> = self
-            .desc
-            .arithmetic_sites
-            .iter()
-            .map(|(&node, site)| (node as usize, site.pipelines.select(policy), site.tensor_facts.clone()))
-            .collect();
-        let mut changed = false;
-        for (node, variant, facts) in variants {
-            let variant = match variant {
-                Ok(variant) => variant,
-                Err(error) => {
-                    self.record_errors.push(error);
-                    continue;
-                }
-            };
-            let recorded = &mut self.desc.ir.nodes[node];
-            let NodeKind::Dispatch {
-                pipeline, user_slots, ..
-            } = &mut recorded.kind
-            else {
-                continue;
-            };
-            changed |= *pipeline != variant.universal;
-            *pipeline = variant.universal;
-            self.specialization.register_site(
-                node as u32,
-                variant.universal,
-                &variant.provenance,
-                recorded.label.clone(),
-                user_slots,
-                &facts,
-            );
-        }
-        for node in &mut self.desc.ir.nodes {
-            if let NodeKind::MatMul(matmul) = &mut node.kind {
-                changed |= matmul.fallback_pipeline.take().is_some();
-            }
-        }
-        if changed {
-            self.mark_params_dirty();
-        }
     }
 
     /// True when the next [`Self::submit`] must re-record at least one partition.
@@ -1510,7 +1143,6 @@ impl Scheme {
     }
 
     fn mark_structure_dirty(&mut self) {
-        self.replan_fusion();
         self.dirty = SchemeDirty::Structure;
         self.submit_static = None;
     }
@@ -1529,17 +1161,7 @@ impl Scheme {
 
     /// Submission outcome counters.
     pub fn replay_stats(&self) -> ReplayStats {
-        let spec = self.specialization.events();
-        let fusion = self.fusion.events();
-        ReplayStats {
-            specialization_warms: spec.warms,
-            specialization_promotions: spec.promotions,
-            specialization_demotions: spec.demotions,
-            fusion_promotions: fusion.promotions,
-            fusion_fallbacks: fusion.fallbacks,
-            fusion_compile_failures: fusion.compile_failures,
-            ..self.stats
-        }
+        self.stats
     }
 
     /// Per-partition timeline values from the most recent successful submit (diagnostics/tests).
@@ -2122,7 +1744,6 @@ impl Scheme {
         &mut self,
         label: impl Into<crate::SchemeLabel>,
         pipeline: crate::backend::ComputePipelineHandle,
-        provenance: &Arc<crate::shader::ShaderProvenance>,
         bindings: Vec<ResourceBinding>,
         resource_slots: Vec<u32>,
         user_slots: Vec<u32>,
@@ -2130,14 +1751,6 @@ impl Scheme {
     ) {
         let label = label.into();
         self.mark_structure_dirty();
-        self.specialization.register_site(
-            self.desc.ir.nodes.len() as u32,
-            pipeline,
-            provenance,
-            label.clone(),
-            &user_slots,
-            &[],
-        );
         self.desc.ir.nodes.push(TaskNode {
             group: None,
             label,
@@ -2193,21 +1806,6 @@ impl Scheme {
         self.desc.interned_leases.push(Arc::clone(inner));
     }
 
-    /// Intern a record-time constant buffer so it outlives IR nodes that bind it.
-    #[cfg(feature = "tensor")]
-    pub(crate) fn intern_record_buffer_arc(&mut self, buf: crate::Buffer) -> Arc<crate::Buffer> {
-        let arc = Arc::new(buf);
-        self.desc.record_constants.push(Arc::clone(&arc));
-        arc
-    }
-
-    /// Intern a record-time constant buffer so it outlives IR nodes that bind it.
-    #[cfg(feature = "tensor")]
-    pub(crate) fn intern_record_buffer(&mut self, buf: crate::Buffer) -> crate::parcel::Parcel {
-        let arc = self.intern_record_buffer_arc(buf);
-        arc.whole().clone()
-    }
-
     /// Intern the compute PSO so GraphIR handles stay valid after the caller drops the pipeline.
     pub(crate) fn intern_compute_pipeline(&mut self, pipeline: &crate::compute::ComputePipeline) {
         let gpu = pipeline.intern_gpu();
@@ -2232,38 +1830,16 @@ impl Scheme {
         pipeline: &crate::compute::ComputePipeline,
     ) -> SchemeNodeBuilder<'a> {
         self.intern_compute_pipeline(pipeline);
-        let mut builder = self.node_from_parts(label, &PipelineParts::of(pipeline));
-        builder.yielding = pipeline.yielding.clone();
-        builder
-    }
-
-    /// [`Self::node`] over a pipeline's copied parts (handle, slot access, provenance).
-    ///
-    /// Used by the yielding-script driver, which records sub-scheme nodes for pipelines
-    /// it does not own. The resulting node is never itself a yielding dispatch.
-    pub(crate) fn node_from_parts<'a>(
-        &'a mut self,
-        label: impl Into<crate::SchemeLabel>,
-        parts: &PipelineParts,
-    ) -> SchemeNodeBuilder<'a> {
         self.mark_structure_dirty();
         SchemeNodeBuilder {
             scheme: self,
             label: label.into(),
-            pipeline: parts.handle,
+            pipeline: pipeline.handle,
             rt_pipeline: None,
             bindings: Vec::new(),
             resource_slots: Vec::new(),
             user_slots: Vec::new(),
-            launch_words: Vec::new(),
-            tensor_facts: Vec::new(),
-            slot_access: parts.slot_access.clone(),
-            provenance: Some(std::sync::Arc::clone(&parts.provenance)),
-            yielding: None,
-            yield_parcels: Vec::new(),
-            yield_points: Vec::new(),
-            arithmetic_site: None,
-            kernel_site: None,
+            slot_access: pipeline.slot_access.clone(),
             temporary_uses: Vec::new(),
         }
     }
@@ -2287,129 +1863,13 @@ impl Scheme {
             bindings: Vec::new(),
             resource_slots: Vec::new(),
             user_slots: Vec::new(),
-            launch_words: Vec::new(),
-            tensor_facts: Vec::new(),
             slot_access: pipeline.slot_access.clone(),
-            provenance: None,
-            yielding: None,
-            yield_parcels: Vec::new(),
-            yield_points: Vec::new(),
-            arithmetic_site: None,
-            kernel_site: None,
             temporary_uses: Vec::new(),
         }
     }
 
-    /// Record a semantic matrix multiply. The backend chooses cuBLAS, MPS, or a
-    /// Goldy stdlib kernel on first submit (see `docs/src/compute/matmul.md`).
-    pub fn matmul<'a>(
-        &'a mut self,
-        label: impl Into<crate::SchemeLabel>,
-        desc: crate::ops::MatMulDesc,
-    ) -> crate::ops::MatMulBuilder<'a> {
-        crate::ops::MatMulBuilder::new(self, label.into(), desc)
-    }
-
-    pub(crate) fn alloc_matmul_params(&self, words: &[u32]) -> Result<crate::Buffer, GoldyError> {
-        self.ctx
-            .runtime()
-            .acquire_buffer_with_data(words, crate::types::BufferKind::Scattered)
-            .map_err(GoldyError::Backend)
-    }
-
-    pub(crate) fn retain_matmul_params(&mut self, buf: crate::Buffer) {
-        self.matmul_param_buffers.push(buf);
-    }
-
     pub(crate) fn push_record_error(&mut self, msg: String) {
         self.record_errors.push(msg);
-    }
-
-    /// Record what `node` computes, for semantic fusion.
-    #[cfg(feature = "tensor")]
-    pub(crate) fn record_semantic_site(&mut self, node: NodeId, site: Option<crate::semantic_fusion::SemanticSite>) {
-        if let Some(site) = site {
-            if node.scheme_id == self.scheme_id {
-                self.desc.semantic_sites.insert(node.index, site);
-            }
-        }
-    }
-
-    /// State dispatch `node` as the operations recorded on `sketch`; see
-    /// [`crate::tensor::TensorRecorder::describe`].
-    #[cfg(feature = "tensor")]
-    pub(crate) fn describe_node(&mut self, node: NodeId, sketch: &Scheme, exact: bool) -> Result<(), GoldyError> {
-        if node.scheme_id != self.scheme_id {
-            return Err(GoldyError::Validation(
-                "describe: node belongs to another scheme".into(),
-            ));
-        }
-        if !matches!(
-            self.desc.ir.nodes.get(node.index()).map(|n| &n.kind),
-            Some(NodeKind::Dispatch { .. })
-        ) {
-            return Err(GoldyError::Validation("describe: node is not a dispatch".into()));
-        }
-        if let Some(msg) = sketch.record_errors.first() {
-            return Err(GoldyError::Validation(format!("describe: {msg}")));
-        }
-        let description = crate::semantic_fusion::Description::of(
-            &self.desc.ir.nodes[node.index()],
-            &sketch.desc.ir,
-            &sketch.desc.semantic_sites,
-            exact,
-        )
-        .map_err(|label| {
-            GoldyError::Validation(format!("describe: `{label}` has no form automatic fusion can compose"))
-        })?;
-        self.forget_description(node.index);
-        for binding in &description.bindings {
-            let Some(key) = ResourceKey::from_resource_id(binding.resource) else {
-                continue;
-            };
-            if self.desc.resource_stamps.contains_key(&key) {
-                continue;
-            }
-            if let Some(stamp) = sketch.desc.resource_stamps.get(&key) {
-                self.desc.register_stamp_parts(binding.resource, Arc::clone(stamp));
-            }
-        }
-        self.desc.descriptions.insert(node.index, description);
-        self.mark_structure_dirty();
-        Ok(())
-    }
-
-    /// Drop the description of recorded node `node`, and the stamps of buffers only it
-    /// bound.
-    fn forget_description(&mut self, node: u32) {
-        let Some(description) = self.desc.descriptions.remove(&node) else {
-            return;
-        };
-        for binding in &description.bindings {
-            if !self.desc.binds(binding.resource) {
-                self.desc.forget_stamp(binding.resource);
-            }
-        }
-    }
-
-    /// A scheme on this scheme's context that records as this one does, for operations
-    /// that describe a node rather than run.
-    #[cfg(feature = "tensor")]
-    pub(crate) fn describe_with_sketch(
-        &mut self,
-        node: NodeId,
-        exact: bool,
-        describe: impl FnOnce(&mut Scheme) -> Result<(), GoldyError>,
-    ) -> Result<(), GoldyError> {
-        let mut sketch = Scheme::new(&self.ctx);
-        sketch.scheme_id = self.scheme_id;
-        sketch.automatic_fusion = self.automatic_fusion;
-        sketch.fusion.set_arithmetic(self.fusion.arithmetic());
-        sketch.desc.temporaries = std::mem::take(&mut self.desc.temporaries);
-        let outcome = describe(&mut sketch);
-        self.desc.temporaries = std::mem::take(&mut sketch.desc.temporaries);
-        outcome?;
-        self.describe_node(node, &sketch, exact)
     }
 
     pub(crate) fn backend_type(&self) -> crate::types::BackendType {
@@ -2422,87 +1882,6 @@ impl Scheme {
 
     pub(crate) fn register_stamp(&mut self, resource: ResourceId, stamp: std::sync::Arc<crate::parcel::ParcelStamp>) {
         self.desc.register_stamp_parts(resource, stamp);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn push_matmul_node(
-        &mut self,
-        label: crate::SchemeLabel,
-        desc: crate::ops::MatMulDesc,
-        a: crate::ops::matmul::BoundOperand,
-        b: crate::ops::matmul::BoundOperand,
-        c: crate::ops::matmul::BoundOperand,
-        extras: Vec<crate::ops::matmul::BoundOperand>,
-        c_access: NodeAccess,
-        native: bool,
-        fallback: crate::ops::matmul::MatMulFallback,
-        site: Option<crate::semantic_fusion::SemanticSite>,
-    ) {
-        self.mark_structure_dirty();
-        let node_idx = self.desc.ir.nodes.len() as u32;
-        if let Some(site) = site {
-            self.desc.semantic_sites.insert(node_idx, site);
-        }
-        let mut bindings = vec![
-            ResourceBinding {
-                resource: a.resource,
-                access: NodeAccess::Read,
-            },
-            ResourceBinding {
-                resource: b.resource,
-                access: NodeAccess::Read,
-            },
-            ResourceBinding {
-                resource: c.resource,
-                access: c_access,
-            },
-        ];
-        let mut resource_slots = vec![a.slot, b.slot, c.slot];
-        for (idx, temp) in [a.temporary, b.temporary, c.temporary].into_iter().enumerate() {
-            if let Some(temp) = temp {
-                self.desc.temporary_uses.push(TemporaryUse {
-                    node: node_idx,
-                    binding: idx as u32,
-                    slot: idx as u32,
-                    descriptor: temp.descriptor,
-                    temporary: temp.temporary,
-                    byte_range: temp.byte_range,
-                });
-            }
-        }
-        for extra in extras {
-            let idx = bindings.len() as u32;
-            if let Some(temp) = extra.temporary {
-                self.desc.temporary_uses.push(TemporaryUse {
-                    node: node_idx,
-                    binding: idx,
-                    slot: resource_slots.len() as u32,
-                    descriptor: temp.descriptor,
-                    temporary: temp.temporary,
-                    byte_range: temp.byte_range,
-                });
-            }
-            bindings.push(ResourceBinding {
-                resource: extra.resource,
-                access: NodeAccess::Read,
-            });
-            resource_slots.push(extra.slot);
-        }
-        self.desc.ir.nodes.push(TaskNode {
-            group: None,
-            label,
-            bindings,
-            kind: NodeKind::MatMul(crate::ops::matmul::MatMulNode {
-                desc,
-                a: a.operand,
-                b: b.operand,
-                c: c.operand,
-                resource_slots,
-                native,
-                fallback,
-                fallback_pipeline: None,
-            }),
-        });
     }
 
     /// Identity of the node appended most recently. Call sites push first, then ask.
@@ -2546,217 +1925,31 @@ impl Scheme {
     /// Bindings stay as recorded. Marks the scheme params-dirty: the next submit
     /// recomputes partition fingerprints and re-records only partitions whose baked
     /// pipeline (or other payload) changed. Other retained partitions resubmit.
-    ///
-    /// The new pipeline becomes the node's universal pipeline: any specialized variant the
-    /// predictor had swapped in is dropped and the site's history starts over.
     pub fn set_node_pipeline(
         &mut self,
         node: NodeId,
         pipeline: &crate::compute::ComputePipeline,
     ) -> Result<(), GoldyError> {
         self.intern_compute_pipeline(pipeline);
-        self.dispatch_node_mut(node, "set_node_pipeline")?;
-        if self.fusion.involves(node.index()) {
-            self.replan_fusion();
-        }
-        self.desc.kernel_sites.remove(&(node.index() as u32));
-        self.desc.arithmetic_sites.remove(&(node.index() as u32));
-        self.desc.semantic_sites.remove(&(node.index() as u32));
-        self.forget_description(node.index);
-        let (changed, slots) = match self.dispatch_node_mut(node, "set_node_pipeline")? {
-            NodeKind::Dispatch {
-                pipeline: slot,
-                user_slots,
-                ..
-            } => {
+        let changed = match self.dispatch_node_mut(node, "set_node_pipeline")? {
+            NodeKind::Dispatch { pipeline: slot, .. } => {
                 let changed = *slot != pipeline.handle;
                 *slot = pipeline.handle;
-                (changed, user_slots.clone())
+                changed
             }
-            _ => (false, Vec::new()),
+            _ => false,
         };
-        let exec = self.executed_node(node.index());
-        if let Some(plan) = self.fusion.plan_mut() {
-            if let NodeKind::Dispatch { pipeline: slot, .. } = &mut plan.ir.nodes[exec].kind {
-                *slot = pipeline.handle;
-            }
-        }
-        let label = self.desc.ir.nodes[node.index()].label.clone();
-        let facts = self.specialization.tensor_facts(exec as u32);
-        self.specialization.register_site(
-            exec as u32,
-            pipeline.handle,
-            &pipeline.provenance,
-            label,
-            &slots,
-            &facts,
-        );
         if changed {
             self.mark_params_dirty();
         }
         Ok(())
     }
 
-    /// Executed node recorded `node` runs as (itself unless a fusion plan is promoted).
-    fn executed_node(&self, node: usize) -> usize {
-        self.fusion
-            .plan()
-            .and_then(|plan| plan.exec_of(node))
-            .map_or(node, |exec| exec as usize)
-    }
-
-    /// Whether the predictor currently runs `node` on a specialized variant rather than the
-    /// pipeline the caller bound. Observable only through stats and this query; the dispatch
-    /// computes the same thing either way.
-    pub fn node_is_specialized(&self, node: NodeId) -> bool {
-        node.scheme_id == self.scheme_id && self.specialization.is_promoted(self.executed_node(node.index()) as u32)
-    }
-
-    /// Whether a later submit may still change what this scheme runs with nothing else
-    /// changing: a specialized variant or fused kernel is compiling or waiting to be
-    /// swapped in, or this scheme has been submitted and its fusion plan is not made yet.
-    ///
-    /// A scheme that has never been submitted has no fusion work outstanding, and neither
-    /// does one whose recorded structure changed and has not survived a submit since.
-    /// Submits never wait for these compiles. Each submit runs what the scheme recorded
-    /// until a compile lands, and the first submit after it lands swaps the result in. A
-    /// caller that wants the steady state keeps submitting until this returns `false`;
-    /// from then on submits swap nothing in until the caller records, includes or sets a
-    /// param. How many submits that takes depends on how fast compiles run.
-    pub fn compiles_pending(&self) -> bool {
-        let fusion = self.automatic_fusion() && self.record_errors.is_empty() && self.fusion.is_settling();
-        self.specialization.has_pending() || fusion
-    }
-
-    /// Turn automatic fusion on or off for this scheme, whatever `GOLDY_FUSION` says.
-    ///
-    /// When on, the scheme fuses each run of adjacent generated-kernel dispatches that
-    /// [`crate::kernel::FusedKernel`] admission accepts, once its structure has survived a
-    /// submit. Turning it off returns to the recorded dispatches on the next submit.
-    pub fn set_automatic_fusion(&mut self, enabled: bool) {
-        self.automatic_fusion = Some(enabled);
-    }
-
-    /// Whether this scheme fuses automatically: [`Self::set_automatic_fusion`] if it was
-    /// called, else `GOLDY_FUSION` (off by default).
-    pub fn automatic_fusion(&self) -> bool {
-        self.automatic_fusion
-            .unwrap_or_else(crate::validation_env::fusion_enabled)
-    }
-
-    /// The rounding automatic fusion may add to matrix products and other contractions.
-    ///
-    /// [`ContractionPrecision::Exact`] (the default) keeps fused results bit-identical to
-    /// the recorded dispatches when [`Self::arithmetic_policy`] is
-    /// [`crate::ArithmeticPolicy::MatchRecorded`]. [`ContractionPrecision::F16Factors`] lets a
-    /// semantic region run its two-dimensional contractions on matrix units where the
-    /// device has them ([`crate::RuntimeCapabilities::matrix_multiply`]): each factor
-    /// rounded to f16, the products summed in f32 in the hardware's order. A change
-    /// replans.
-    ///
-    /// [`ContractionPrecision::Exact`]: crate::ContractionPrecision::Exact
-    /// [`ContractionPrecision::F16Factors`]: crate::ContractionPrecision::F16Factors
-    pub fn set_contraction_precision(&mut self, precision: crate::ContractionPrecision) {
-        if self.fusion.precision() != precision {
-            self.fusion.set_precision(precision);
-            self.replan_fusion();
-        }
-    }
-
-    /// See [`Self::set_contraction_precision`].
-    pub fn contraction_precision(&self) -> crate::ContractionPrecision {
-        self.fusion.precision()
-    }
-
-    /// Floating-point policy for generated kernels and their fused replacements.
-    ///
-    /// [`ArithmeticPolicy::MatchRecorded`] (the default) compiles generated kernels
-    /// conservatively and keeps operation boundaries removed by fusion as observable
-    /// rounding points. [`ArithmeticPolicy::Relaxed`] lets the compiler reassociate,
-    /// contract and replace division with reciprocal multiplication both within generated
-    /// kernels and across removed dispatch boundaries.
-    ///
-    /// This is separate from deterministic algorithm selection: either policy can
-    /// produce repeatable results, but `Relaxed` need not match the recorded dispatches.
-    ///
-    /// [`ArithmeticPolicy::MatchRecorded`]: crate::ArithmeticPolicy::MatchRecorded
-    /// [`ArithmeticPolicy::Relaxed`]: crate::ArithmeticPolicy::Relaxed
-    pub fn set_arithmetic_policy(&mut self, policy: crate::ArithmeticPolicy) {
-        if self.fusion.arithmetic() == policy {
-            return;
-        }
-        self.fusion.set_arithmetic(policy);
-        self.replan_fusion();
-        self.apply_arithmetic_policy();
-    }
-
-    /// See [`Self::set_arithmetic_policy`].
-    pub fn arithmetic_policy(&self) -> crate::ArithmeticPolicy {
-        self.fusion.arithmetic()
-    }
-
-    /// Deprecated name for [`Self::set_arithmetic_policy`].
-    #[deprecated(since = "0.3.0", note = "use set_arithmetic_policy")]
-    pub fn set_fusion_arithmetic(&mut self, arithmetic: crate::ArithmeticPolicy) {
-        self.set_arithmetic_policy(arithmetic);
-    }
-
-    /// Deprecated name for [`Self::arithmetic_policy`].
-    #[deprecated(since = "0.3.0", note = "use arithmetic_policy")]
-    pub fn fusion_arithmetic(&self) -> crate::ArithmeticPolicy {
-        self.arithmetic_policy()
-    }
-
-    /// How automatic fusion prices a semantic region against the dispatches it
-    /// replaces. The planner fuses the prefix of a run that saves the most estimated
-    /// time and leaves a run that saves none unfused
-    /// ([`goldy_shader_ir::FusionRejection::Cost`]), such as a product the native
-    /// library runs faster. The default models a discrete desktop GPU. A change replans.
-    pub fn set_fusion_cost_model(&mut self, model: crate::FusionCostModel) {
-        if self.fusion.cost_model() != model {
-            self.fusion.set_cost_model(model);
-            self.replan_fusion();
-        }
-    }
-
-    /// See [`Self::set_fusion_cost_model`].
-    pub fn fusion_cost_model(&self) -> crate::FusionCostModel {
-        self.fusion.cost_model()
-    }
-
-    /// Which recorded dispatches automatic fusion runs, or tried to run, as one dispatch.
-    ///
-    /// Empty unless [`Self::automatic_fusion`] is on and the scheme's structure has
-    /// survived a submit. A region stays unfused until its fused pipeline compiles;
-    /// the report says why a region or neighbouring dispatches are not fused.
-    pub fn fusion_report(&self) -> crate::fusion_plan::FusionReport {
-        let scheme_id = self.scheme_id;
-        self.fusion.report(&self.desc.ir, |index| NodeId {
-            scheme_id,
-            index: index as u32,
-        })
-    }
-
-    /// [`crate::test_support::semantic_region_models`].
-    pub(crate) fn semantic_region_models(
-        &self,
-        buffers: &[&crate::Parcel],
-    ) -> Vec<crate::fusion_plan::SemanticRegionModel> {
-        let handles: Vec<_> = buffers.iter().filter_map(|b| b.buffer_handle()).collect();
-        assert_eq!(handles.len(), buffers.len(), "every parcel asked about is a buffer");
-        self.fusion.semantic_models(&self.desc.ir, &handles)
-    }
-
-    /// Number of nodes the next submit executes: recorded nodes, less those fused away.
-    #[doc(hidden)]
-    pub fn executed_node_count(&self) -> usize {
-        executed_ir(&self.desc, &self.fusion).nodes.len()
-    }
-
     /// Whether an executed node binds `buffer`.
     pub(crate) fn executed_binds(&self, buffer: &crate::Buffer) -> bool {
         let handle = buffer.buffer_handle();
-        executed_ir(&self.desc, &self.fusion)
+        self.desc
+            .ir
             .nodes
             .iter()
             .flat_map(|n| &n.bindings)
@@ -2764,11 +1957,6 @@ impl Scheme {
                 ResourceId::Buffer(h) | ResourceId::BufferRange { parent: h, .. } => Some(h) == handle,
                 _ => false,
             })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn specialization(&self) -> &crate::specialization::SchemePredictor {
-        &self.specialization
     }
 
     /// Replace the direct dispatch dimensions on an existing dispatch node.
@@ -2784,17 +1972,6 @@ impl Scheme {
             _ => false,
         };
         if changed {
-            if self.fusion.involves(node.index()) {
-                self.replan_fusion();
-            }
-            self.desc.semantic_sites.remove(&(node.index() as u32));
-            self.forget_description(node.index);
-            let exec = self.executed_node(node.index());
-            if let Some(plan) = self.fusion.plan_mut() {
-                if let NodeKind::Dispatch { dispatch, .. } = &mut plan.ir.nodes[exec].kind {
-                    *dispatch = next;
-                }
-            }
             self.mark_params_dirty();
         }
         Ok(())
@@ -2807,10 +1984,6 @@ impl Scheme {
     /// Scalar params are baked into the emitted command list, so a value that changes every
     /// frame re-records its partition every frame. Facts that flip often belong in a bound
     /// parcel instead.
-    ///
-    /// If the predictor had specialized this node on the old value of `param_index`, the
-    /// node returns to the caller's pipeline in the same call, so the next submit runs the
-    /// new value through the universal shader. That is what keeps specialization invisible.
     pub fn set_node_param(&mut self, node: NodeId, param_index: usize, value: u32) -> Result<(), GoldyError> {
         let changed = match self.dispatch_node_mut(node, "set_node_param")? {
             NodeKind::Dispatch { user_slots, .. } => {
@@ -2827,25 +2000,6 @@ impl Scheme {
             _ => false,
         };
         if changed {
-            if self.fusion.bakes(node.index(), param_index) {
-                self.replan_fusion();
-            }
-            let executed = match self.fusion.plan() {
-                Some(plan) => plan.executed_param(node.index(), param_index),
-                None => Some((node.index(), param_index)),
-            };
-            if let Some((exec, slot)) = executed {
-                let ir = executed_ir_mut(&mut self.desc, &mut self.fusion);
-                if let NodeKind::Dispatch { user_slots, .. } = &mut ir.nodes[exec].kind {
-                    user_slots[slot] = value;
-                }
-                if let Some(universal) = self.specialization.on_param_changed(exec as u32, slot, value) {
-                    let ir = executed_ir_mut(&mut self.desc, &mut self.fusion);
-                    if let NodeKind::Dispatch { pipeline, .. } = &mut ir.nodes[exec].kind {
-                        *pipeline = universal;
-                    }
-                }
-            }
             self.mark_params_dirty();
         }
         Ok(())
@@ -2914,7 +2068,7 @@ impl Scheme {
     }
 
     fn ensure_submit_static(&mut self) -> &IrSubmitStatic {
-        let ir = executed_ir(&self.desc, &self.fusion);
+        let ir = &self.desc.ir;
         self.submit_static.get_or_insert_with(|| {
             let mut deposit_ids: Vec<u32> = ir
                 .nodes
@@ -2940,8 +2094,6 @@ impl Scheme {
             return Err(GoldyError::StaleResource);
         }
 
-        self.realize_matmul_nodes()?;
-        self.step_fusion();
         if self.dirty == SchemeDirty::Structure {
             let hold_until = self.submit_state.partition_last_tvs().iter().flatten().copied().max();
             self.submit_state.release_backend_retained_graphs(&self.ctx);
@@ -2949,14 +2101,6 @@ impl Scheme {
         }
 
         let topo_dirty = self.topology_dirty.load(Ordering::Acquire);
-        {
-            let _tz = crate::tracy_zone!("scheme.submit.specialization");
-            let device = self.ctx.runtime().clone();
-            let ir = executed_ir_mut(&mut self.desc, &mut self.fusion);
-            if self.specialization.begin_submit(&device, ir) {
-                self.mark_params_dirty();
-            }
-        }
         let structurally_dirty = self.dirty == SchemeDirty::Structure;
         let params_dirty = self.dirty == SchemeDirty::Params;
         {
@@ -3000,10 +2144,7 @@ impl Scheme {
 
     /// Place the executed IR's temporaries on pool storage and track what it binds.
     fn lower_temporaries(&mut self, hold_until: Option<crate::timeline::TimelineValue>) -> Result<(), GoldyError> {
-        let (ir, uses) = match self.fusion.plan_mut() {
-            Some(plan) => (&mut plan.ir, &plan.temporary_uses),
-            None => (&mut self.desc.ir, &self.desc.temporary_uses),
-        };
+        let (ir, uses) = (&mut self.desc.ir, &self.desc.temporary_uses);
         if uses.is_empty() && self.temporary_storage.backing_count() == 0 {
             return Ok(());
         }
@@ -3015,45 +2156,6 @@ impl Scheme {
         }
         for (resource, stamp) in lowered.bound {
             self.desc.register_stamp_parts(resource, stamp);
-        }
-        Ok(())
-    }
-
-    fn realize_matmul_nodes(&mut self) -> Result<(), GoldyError> {
-        use crate::ops::matmul::MatMulFallback;
-        for kind in [
-            MatMulFallback::Gemm,
-            MatMulFallback::Gemv,
-            MatMulFallback::GemvPanel,
-            MatMulFallback::GemmRowPanel,
-            MatMulFallback::GemvBf16,
-            MatMulFallback::GemmBf16,
-            MatMulFallback::GemvIndexed,
-            MatMulFallback::GemvBlock,
-        ] {
-            let pending = |n: &TaskNode| {
-                matches!(
-                    &n.kind,
-                    NodeKind::MatMul(node)
-                        if !node.native && node.fallback == kind && node.fallback_pipeline.is_none()
-                )
-            };
-            if !self.desc.ir.nodes.iter().any(pending) {
-                continue;
-            }
-            let pipeline =
-                self.ctx
-                    .shared_kernels()
-                    .stdlib_matmul_f32(self.ctx.runtime(), kind, self.arithmetic_policy())?;
-            let handle = pipeline.handle;
-            self.intern_compute_pipeline(&pipeline);
-            for node in &mut self.desc.ir.nodes {
-                if pending(node) {
-                    if let NodeKind::MatMul(matmul) = &mut node.kind {
-                        matmul.fallback_pipeline = Some(handle);
-                    }
-                }
-            }
         }
         Ok(())
     }
@@ -3108,8 +2210,6 @@ impl Scheme {
         if prep.ir_clean {
             self.stats.clean_submits += 1;
         }
-        self.specialization.end_submit();
-        self.fusion.end_submit();
         let retention_recorded = part_result.records > 0;
         let recorded = retention_recorded || structurally_dirty || params_dirty;
         let on_record_path =
@@ -3220,13 +2320,13 @@ impl Scheme {
         self.claim_deposits_into(&mut prep)?;
         let mut deposit_claims = std::mem::take(&mut prep.deposit_claims);
 
-        validate_present_exchange_bindings(executed_ir(&self.desc, &self.fusion), &self.desc.present_transactions)?;
+        validate_present_exchange_bindings(&self.desc.ir, &self.desc.present_transactions)?;
         if let Some(msg) = self.record_errors.first() {
             return Err(GoldyError::Validation(msg.clone()));
         }
         if prep.structurally_dirty {
             crate::task_graph::validate::validate_graph_with_prior_built_accels(
-                executed_ir(&self.desc, &self.fusion),
+                &self.desc.ir,
                 &self.desc.prior_built_accels,
                 self.ctx.runtime().validation(),
             )?;
@@ -3320,7 +2420,7 @@ impl Scheme {
                     };
                 self.submit_state.submit_pipelined_and_retain_with_presents(
                     &self.ctx,
-                    executed_ir(&self.desc, &self.fusion),
+                    &self.desc.ir,
                     &mut present_slots,
                     deferred,
                     &prep.deposit_resolutions,
@@ -3371,7 +2471,7 @@ impl Scheme {
         self.finish_ir_submit_bookkeeping(tv, &part_result, &prep);
 
         let present_resolvers = claim_present_easement_promises(
-            executed_ir(&self.desc, &self.fusion),
+            &self.desc.ir,
             &self.desc.present_transactions,
             self.desc.resource_stamps(),
         );
@@ -3393,7 +2493,7 @@ impl Scheme {
         }
         if prep.structurally_dirty {
             crate::task_graph::validate::validate_graph_with_prior_built_accels(
-                executed_ir(&self.desc, &self.fusion),
+                &self.desc.ir,
                 &self.desc.prior_built_accels,
                 self.ctx.runtime().validation(),
             )?;
@@ -3405,7 +2505,7 @@ impl Scheme {
             .submit_state
             .submit_pipelined_and_retain_with_presents(
                 &self.ctx,
-                executed_ir(&self.desc, &self.fusion),
+                &self.desc.ir,
                 &mut present_slots,
                 None,
                 &prep.deposit_resolutions,
@@ -3458,11 +2558,9 @@ impl Scheme {
             if let Some(tv) = submitted_tv {
                 frame.note_submit_timeline(tv);
                 let (promise, resolver) = TimelinePromise::new();
-                for stamp in present_easement_source_stamps(
-                    executed_ir(&self.desc, &self.fusion),
-                    grant.binding_id,
-                    self.desc.resource_stamps(),
-                ) {
+                for stamp in
+                    present_easement_source_stamps(&self.desc.ir, grant.binding_id, self.desc.resource_stamps())
+                {
                     stamp.push_pending(promise.clone());
                 }
                 resolver.resolve(tv);
@@ -4096,11 +3194,6 @@ pub(crate) trait SchemeBindable {
         None
     }
 
-    /// The buffer parcel behind this bindable, when a yielding driver can re-bind it.
-    fn buffer_parcel(&self) -> Option<Parcel> {
-        None
-    }
-
     /// The [`ResourceId`] [`Self::resolve`] reports, known without a scheme.
     ///
     /// `None` when identity is only minted at record time or the bindable holds no data.
@@ -4141,10 +3234,6 @@ impl SchemeBindable for Parcel {
         )
     }
 
-    fn buffer_parcel(&self) -> Option<Parcel> {
-        self.buffer_handle().is_some().then(|| self.clone())
-    }
-
     fn resource_identity(&self) -> Option<ResourceId> {
         Some(self.resource_id())
     }
@@ -4157,10 +3246,6 @@ impl SchemeBindable for crate::Buffer {
             Some((parcel.resource_id(), Some(parcel.stamp_handle()))),
             parcel.resource_index(access),
         )
-    }
-
-    fn buffer_parcel(&self) -> Option<Parcel> {
-        Some(self.whole().clone())
     }
 
     fn resource_identity(&self) -> Option<ResourceId> {
@@ -4200,10 +3285,6 @@ impl SchemeBindable for Lease<LeaseBuffer> {
             Some((parcel.resource_id(), Some(parcel.stamp_handle()))),
             parcel.resource_index(access),
         )
-    }
-
-    fn buffer_parcel(&self) -> Option<Parcel> {
-        Some(self.inner.parcel().clone())
     }
 
     fn resource_identity(&self) -> Option<ResourceId> {
@@ -4263,47 +3344,12 @@ pub struct SchemeNodeBuilder<'a> {
     bindings: Vec<ResourceBinding>,
     resource_slots: Vec<u32>,
     user_slots: Vec<u32>,
-    /// See [`NodeKind::Dispatch`]'s `launch_words`.
-    launch_words: Vec<u32>,
-    /// The node's tensor layout facts for the specializer, as `(fact slot, word)`.
-    tensor_facts: crate::specialization::BakedSlots,
     /// Per-slot descriptor access required by the shader signature (from pipeline
     /// reflection), in shader-signature order. Lets [`Self::with_parcel`] pick the
     /// correct SRV/UAV descriptor independent of the graph [`NodeAccess`].
     slot_access: Vec<Option<ResourceAccess>>,
-    /// Shader provenance of `pipeline`, so the pushed node can register with the
-    /// specialization predictor. `None` for ray-tracing dispatches.
-    provenance: Option<std::sync::Arc<crate::shader::ShaderProvenance>>,
-    /// Present when `pipeline` is a yielding script; [`Self::dispatch`] then records a
-    /// host-driven node instead of a plain dispatch.
-    yielding: Option<Arc<crate::petition::YieldPipelines>>,
-    /// Buffer parcels behind each `with_parcel` call (yielding scripts only).
-    yield_parcels: Vec<Option<(Parcel, NodeAccess)>>,
-    yield_points: Vec<(String, crate::petition::YieldPoint)>,
-    /// Arithmetic variants of a generated kernel, including kernels fusion cannot admit.
-    arithmetic_site: Option<crate::fusion_plan::KernelPipelines>,
-    /// Kernel and arguments of a generated-kernel record, for automatic fusion.
-    kernel_site: Option<crate::fusion_plan::SiteDraft>,
     /// Temporaries bound so far; their `node` is filled in when the node is pushed.
     temporary_uses: Vec<TemporaryUse>,
-}
-
-/// The parts of a [`crate::ComputePipeline`] a scheme node copies at record time.
-#[derive(Clone)]
-pub(crate) struct PipelineParts {
-    pub(crate) handle: crate::backend::ComputePipelineHandle,
-    pub(crate) slot_access: Vec<Option<ResourceAccess>>,
-    pub(crate) provenance: Arc<crate::shader::ShaderProvenance>,
-}
-
-impl PipelineParts {
-    pub(crate) fn of(pipeline: &crate::compute::ComputePipeline) -> Self {
-        Self {
-            handle: pipeline.handle,
-            slot_access: pipeline.slot_access.clone(),
-            provenance: Arc::clone(&pipeline.provenance),
-        }
-    }
 }
 
 impl<'a> SchemeNodeBuilder<'a> {
@@ -4341,9 +3387,6 @@ impl<'a> SchemeNodeBuilder<'a> {
                  check BufferKind/TextureKind is compatible with NodeAccess"
             );
         });
-        if let Some(site) = self.kernel_site.as_mut() {
-            site.resource(resource_identity.as_ref().map(|(r, _)| *r), slot_idx, descriptor_access);
-        }
         if let Some((resource, maybe_stamp)) = resource_identity {
             if let Some(stamp) = maybe_stamp {
                 self.scheme.desc.register_stamp_parts(resource, stamp);
@@ -4351,9 +3394,6 @@ impl<'a> SchemeNodeBuilder<'a> {
             self.bindings.push(ResourceBinding { resource, access });
         }
         self.resource_slots.push(slot);
-        if self.yielding.is_some() {
-            self.yield_parcels.push(bindable.buffer_parcel().map(|p| (p, access)));
-        }
         self
     }
 
@@ -4376,7 +3416,6 @@ impl<'a> SchemeNodeBuilder<'a> {
                  hint: temporaries are scheme-local; declare one on this scheme or bind a Buffer",
                 self.label
             ));
-            self.kernel_site = None;
             self.resource_slots.push(TEMPORARY_SLOT_PLACEHOLDER);
             return self;
         }
@@ -4387,9 +3426,6 @@ impl<'a> SchemeNodeBuilder<'a> {
             .flatten()
             .unwrap_or_else(|| node_access_to_resource_access(access));
         let resource = temporary.resource_id();
-        if let Some(site) = self.kernel_site.as_mut() {
-            site.resource(Some(resource), slot_idx, descriptor);
-        }
         self.temporary_uses.push(TemporaryUse {
             node: u32::MAX,
             binding: self.bindings.len() as u32,
@@ -4400,57 +3436,11 @@ impl<'a> SchemeNodeBuilder<'a> {
         });
         self.bindings.push(ResourceBinding { resource, access });
         self.resource_slots.push(TEMPORARY_SLOT_PLACEHOLDER);
-        if self.yielding.is_some() {
-            self.yield_parcels.push(None);
-        }
-        self
-    }
-
-    /// Bind a scheme-owned constant buffer as the next shader resource slot.
-    #[cfg(feature = "tensor")]
-    pub(crate) fn bind_record_constant(self, buf: crate::Buffer, access: NodeAccess) -> Self {
-        let parcel = self.scheme.intern_record_buffer(buf);
-        self.with_parcel(&parcel, access)
-    }
-
-    #[cfg(feature = "tensor")]
-    pub(crate) fn scheme_runtime(&self) -> crate::runtime::Runtime {
-        self.scheme.context().runtime().clone()
-    }
-
-    /// Send tensor element offsets as launch words.
-    #[cfg(feature = "tensor")]
-    pub(crate) fn with_launch_words(mut self, offsets: Vec<u32>) -> Self {
-        debug_assert!(offsets.len() <= crate::backend::shared::MAX_LAUNCH_WORDS);
-        self.launch_words = offsets;
-        self
-    }
-
-    /// Hand the specialization predictor the node's tensor shape facts, in ascending slot order.
-    pub(crate) fn with_tensor_facts(mut self, facts: crate::specialization::BakedSlots) -> Self {
-        self.tensor_facts = facts;
-        self
-    }
-
-    /// Bind the handler for continuation `name` of a yielding script.
-    ///
-    /// Every `[goldy_resume]` function of the pipeline's script needs exactly one yield
-    /// point before [`Self::dispatch`]; see [`crate::petition`]. Diagnostics surface on
-    /// [`Scheme::submit`] as [`GoldyError::Validation`].
-    pub fn yield_point(mut self, name: &str, point: crate::petition::YieldPoint) -> Self {
-        if self.yielding.is_none() {
-            self.scheme.record_errors.push(format!(
-                "yield_point(\"{name}\") on `{}`: the pipeline is not a yielding script (no `$yield` / [goldy_resume])",
-                self.label
-            ));
-        }
-        self.yield_points.push((name.to_string(), point));
         self
     }
 
     /// Register dependency on all parcels of a buffer without emitting shader slots.
     pub fn with_buffer_dependency(mut self, buffer: &crate::Buffer, access: NodeAccess) -> Self {
-        self.kernel_site = None;
         self.scheme.desc.register_buffer_stamps(buffer);
         for parcel in buffer.parcels() {
             self.bindings.push(ResourceBinding {
@@ -4471,25 +3461,8 @@ impl<'a> SchemeNodeBuilder<'a> {
             self.user_slots.len() < MAX_USER_SLOTS,
             "with_param: at most {MAX_USER_SLOTS} scalar params per dispatch"
         );
-        if let Some(site) = self.kernel_site.as_mut() {
-            site.scalar(self.user_slots.len());
-        }
         self.user_slots.push(value);
         self
-    }
-
-    /// Start collecting the kernel site of a generated-kernel record.
-    pub(crate) fn begin_arithmetic_site(&mut self, pipelines: crate::fusion_plan::KernelPipelines) {
-        self.arithmetic_site = Some(pipelines);
-    }
-
-    /// Start collecting the fusion site of a generated-kernel record.
-    pub(crate) fn begin_kernel_site(
-        &mut self,
-        kernel: Arc<goldy_shader_ir::KernelDef>,
-        pipelines: crate::fusion_plan::KernelPipelines,
-    ) {
-        self.kernel_site = Some(crate::fusion_plan::SiteDraft::new(kernel, pipelines));
     }
 
     /// Declare explicit resource view handles (internal: present-lease slot bookkeeping).
@@ -4522,9 +3495,6 @@ impl<'a> SchemeNodeBuilder<'a> {
     /// at submit time. Call order must match the shader's resource parameter order.
     #[cfg(feature = "graphics")]
     pub fn with_present_access(mut self, lease: &PresentLease, access: NodeAccess) -> Self {
-        if let Some(site) = self.kernel_site.as_mut() {
-            site.resource(None, self.resource_slots.len(), node_access_to_resource_access(access));
-        }
         let binding_id = self.scheme.intern_present_binding(lease);
         self.bindings.push(ResourceBinding {
             resource: ResourceId::PresentLease(binding_id),
@@ -4545,72 +3515,7 @@ impl<'a> SchemeNodeBuilder<'a> {
     /// The returned [`NodeId`] addresses this node in [`Scheme::set_node_pipeline`],
     /// [`Scheme::set_node_dispatch`], and [`Scheme::set_node_param`].
     pub fn dispatch(self, x: u32, y: u32, z: u32) -> NodeId {
-        if self.yielding.is_some() {
-            return self.push_yield_driver((x, y, z));
-        }
         self.push_dispatch_node(DispatchDim::Direct { x, y, z })
-    }
-
-    /// Record a yielding script as a host-driven node (see [`crate::petition`]).
-    ///
-    /// The node keeps the user's bindings for graph ordering but stages nothing: the
-    /// driver re-binds the same parcels in the sub-schemes it submits.
-    fn push_yield_driver(self, dispatch: (u32, u32, u32)) -> NodeId {
-        if !self.temporary_uses.is_empty() {
-            self.scheme.record_errors.push(format!(
-                "`{}`: yielding scripts cannot bind scheme-local temporaries. hint: bind a Buffer",
-                self.label
-            ));
-        }
-        let pipelines = self.yielding.expect("push_yield_driver on a yielding builder");
-        let label = self.label;
-        let record = crate::petition::YieldRecord {
-            label: label.clone(),
-            pipelines,
-            prologue: PipelineParts {
-                handle: self.pipeline,
-                slot_access: self.slot_access,
-                provenance: self.provenance.expect("compute pipelines carry provenance"),
-            },
-            parcels: self.yield_parcels,
-            scalars: self.user_slots,
-            points: self.yield_points,
-            dispatch,
-        };
-        let scheme = self.scheme;
-        let node_index = scheme.desc.ir.nodes.len() as u32;
-        match crate::petition::YieldDriver::build(&scheme.ctx, record) {
-            Ok((driver, stats)) => {
-                let cpu_id = scheme.desc.cpu_dispatches.len() as u32;
-                scheme.desc.cpu_dispatches.push(CpuDispatchExec::new_host_driver(
-                    label.clone(),
-                    crate::petition::driver_main(Arc::new(driver)),
-                ));
-                scheme.yield_stats.insert(node_index, stats);
-                scheme.desc.ir.nodes.push(TaskNode {
-                    group: None,
-                    label: label.clone(),
-                    bindings: self.bindings,
-                    kind: NodeKind::CpuDispatch { cpu_id },
-                });
-            }
-            Err(msg) => {
-                scheme.record_errors.push(msg);
-                scheme.desc.ir.nodes.push(TaskNode {
-                    group: None,
-                    label,
-                    bindings: Vec::new(),
-                    kind: NodeKind::Dispatch {
-                        pipeline: self.pipeline,
-                        resource_slots: Vec::new(),
-                        user_slots: Vec::new(),
-                        launch_words: Vec::new(),
-                        dispatch: DispatchDim::Direct { x: 0, y: 0, z: 0 },
-                    },
-                });
-            }
-        }
-        scheme.last_node_id()
     }
 
     /// Finalize the node with a device-resident [`DispatchShape`] parcel (indirect dispatch).
@@ -4623,16 +3528,9 @@ impl<'a> SchemeNodeBuilder<'a> {
                 "trace_rays does not support indirect DispatchShape parcels; use dispatch(width, height, depth)"
             )));
         }
-        if self.yielding.is_some() {
-            return Err(GoldyError::Validation(format!(
-                "`{}`: yielding scripts do not support indirect DispatchShape parcels in v0; use dispatch(x, y, z)",
-                self.label
-            )));
-        }
         let offset = validate_dispatch_shape_parcel(parcel)?;
         let resource = parcel.resource_id();
         self.scheme.desc.register_stamp_parts(resource, parcel.stamp_handle());
-        self.register_specialization_site();
         self.commit_temporary_uses();
         let mut bindings = self.bindings;
         bindings.push(ResourceBinding {
@@ -4650,26 +3548,11 @@ impl<'a> SchemeNodeBuilder<'a> {
                 pipeline: self.pipeline,
                 resource_slots: self.resource_slots,
                 user_slots: self.user_slots,
-                launch_words: self.launch_words,
+                launch_words: Vec::new(),
                 dispatch: DispatchDim::Indirect { buffer, offset },
             },
         });
         Ok(self.scheme.last_node_id())
-    }
-
-    /// Hand the node about to be pushed to the specialization predictor.
-    fn register_specialization_site(&mut self) {
-        if let Some(provenance) = self.provenance.as_ref() {
-            let node = self.scheme.desc.ir.nodes.len() as u32;
-            self.scheme.specialization.register_site(
-                node,
-                self.pipeline,
-                provenance,
-                self.label.clone(),
-                &self.user_slots,
-                &self.tensor_facts,
-            );
-        }
     }
 
     /// Hand the temporaries this node binds to the scheme, as uses of the node about to be pushed.
@@ -4700,27 +3583,6 @@ impl<'a> SchemeNodeBuilder<'a> {
                 self.label
             );
         }
-        if self.rt_pipeline.is_none() {
-            self.register_specialization_site();
-            if matches!(dispatch, DispatchDim::Direct { .. }) {
-                if let Some(site) = self.arithmetic_site.take() {
-                    let node = self.scheme.desc.ir.nodes.len() as u32;
-                    self.scheme.desc.arithmetic_sites.insert(
-                        node,
-                        crate::fusion_plan::ArithmeticSite {
-                            pipelines: site,
-                            tensor_facts: self.tensor_facts.clone(),
-                        },
-                    );
-                }
-            }
-            if let (Some(site), DispatchDim::Direct { .. }) = (self.kernel_site.take(), &dispatch) {
-                if let Some(site) = site.finish(self.bindings.len()) {
-                    let node = self.scheme.desc.ir.nodes.len() as u32;
-                    self.scheme.desc.kernel_sites.insert(node, site);
-                }
-            }
-        }
         self.commit_temporary_uses();
         self.scheme.desc.ir.nodes.push(TaskNode {
             group: None,
@@ -4746,7 +3608,7 @@ impl<'a> SchemeNodeBuilder<'a> {
                     pipeline: self.pipeline,
                     resource_slots: self.resource_slots,
                     user_slots: self.user_slots,
-                    launch_words: self.launch_words,
+                    launch_words: Vec::new(),
                     dispatch,
                 }
             },
@@ -5583,9 +4445,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
                 resubmit_hits: 1,
                 topology_records: 0,
                 clean_submits: 1,
-                specialization_warms: 0,
-                specialization_promotions: 0,
-                specialization_demotions: 0,
                 ..Default::default()
             }
         );
@@ -5612,9 +4471,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
                 resubmit_hits: 2,
                 topology_records: 0,
                 clean_submits: 2,
-                specialization_warms: 0,
-                specialization_promotions: 0,
-                specialization_demotions: 0,
                 retained_evictions: 1,
                 ..Default::default()
             }
@@ -5646,9 +4502,6 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
                 resubmit_hits: 2,
                 topology_records: 0,
                 clean_submits: 2,
-                specialization_warms: 0,
-                specialization_promotions: 0,
-                specialization_demotions: 0,
                 retained_evictions: 1,
                 ..Default::default()
             }
@@ -9204,23 +8057,6 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
     }
 
     #[test]
-    fn include_rejects_yielding_child() {
-        let device = mock_runtime();
-        let ctx = device.create_context().unwrap();
-        let shader = mock_shader(&device);
-        let pipeline = mock_pipeline(&device, &shader);
-        let buf = retained_buffer(&device);
-        let mut child = include_dispatch_child(&ctx, &pipeline, &buf, "x");
-        child
-            .yield_stats
-            .insert(0, Arc::new(Mutex::new(crate::petition::YieldStats::default())));
-        let mut parent = Scheme::new(&ctx);
-        let err = parent.include("g", &child).err().expect("yielding");
-        assert!(matches!(err, GoldyError::Validation(_)), "{err:?}");
-        assert_eq!(parent.ir_node_count(), 0);
-    }
-
-    #[test]
     fn include_rejects_child_with_record_error() {
         let device = mock_runtime();
         let ctx = device.create_context().unwrap();
@@ -9283,1495 +8119,5 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let bindings = |s: &Scheme| s.ir_nodes().iter().map(|n| n.bindings.clone()).collect::<Vec<_>>();
         assert_eq!(labels(&via_include), labels(&via_group));
         assert_eq!(bindings(&via_include), bindings(&via_group));
-    }
-
-    #[test]
-    fn group_inherits_parent_arithmetic_policy() {
-        let device = mock_runtime();
-        let ctx = device.create_context().unwrap();
-        let mut parent = Scheme::new(&ctx);
-        parent.set_arithmetic_policy(crate::ArithmeticPolicy::Relaxed);
-        parent
-            .group("g", |child| {
-                assert_eq!(child.arithmetic_policy(), crate::ArithmeticPolicy::Relaxed);
-                Ok(())
-            })
-            .unwrap();
-    }
-}
-
-#[cfg(test)]
-mod specialization_tests {
-    use super::*;
-    use crate::compute::ComputePipeline;
-    use crate::runtime::Runtime;
-    use crate::shader::ShaderModule;
-    use crate::specialization::SpecializationPolicy;
-    use crate::task_graph::{NodeAccess, NodeKind};
-    use crate::test_support::{mock_runtime, with_mock, SpecializationOverride};
-    use std::sync::Arc;
-
-    const PROMOTE: u32 = SpecializationPolicy::DEFAULT_PROMOTE_AFTER;
-
-    fn scalar_shader(device: &Runtime) -> ShaderModule {
-        ShaderModule::from_slang(
-            device,
-            r#"
-import goldy_exp;
-[goldy_compute]
-[numthreads(1,1,1)]
-void tint(Scattered<uint> buf, ThreadId id, uint a, uint b) { buf[0] = a + b; }
-"#,
-        )
-        .expect("compile shader")
-    }
-
-    fn buffer(pool: &Runtime) -> crate::Buffer {
-        pool.acquire_buffer(
-            32,
-            crate::types::BufferKind::Scattered,
-            None,
-            crate::types::BufferFlags::empty(),
-            None,
-        )
-        .expect("alloc buffer")
-    }
-
-    struct Fixture {
-        scheme: Scheme,
-        node: NodeId,
-        universal: ComputePipeline,
-        _buf: crate::Buffer,
-        _cb: crate::test_support::CbReuseOverride,
-        _spec: SpecializationOverride,
-    }
-
-    /// A scheme with one dispatch carrying `params`, not yet submitted.
-    fn record(device: &Arc<Runtime>, pool: &Runtime, params: &[u32]) -> Fixture {
-        let _cb = crate::test_support::CbReuseOverride::force_enabled();
-        let _spec = SpecializationOverride::force_enabled();
-        let ctx = device.create_context().unwrap();
-        let shader = scalar_shader(device);
-        let universal = ComputePipeline::new(device, &shader).expect("pipeline");
-        let buf = buffer(pool);
-        let mut scheme = Scheme::new(&ctx);
-        let mut builder = scheme.node("tint", &universal).with_parcel(&buf, NodeAccess::Write);
-        for &p in params {
-            builder = builder.with_param(p);
-        }
-        let node = builder.dispatch(1, 1, 1);
-        Fixture {
-            scheme,
-            node,
-            universal,
-            _buf: buf,
-            _cb,
-            _spec,
-        }
-    }
-
-    /// [`record`], then the first submit, with the compile it started landed.
-    fn fixture(device: &Arc<Runtime>, pool: &Runtime, params: &[u32]) -> Fixture {
-        let mut f = record(device, pool, params);
-        frame(&mut f.scheme);
-        f
-    }
-
-    fn bound_pipeline(scheme: &Scheme, node: NodeId) -> crate::backend::ComputePipelineHandle {
-        match &scheme.desc.ir.nodes[node.index()].kind {
-            NodeKind::Dispatch { pipeline, .. } => *pipeline,
-            _ => unreachable!(),
-        }
-    }
-
-    /// A mock runtime whose compiles land inside the submit that starts them, so a test
-    /// reads what the predictor decides on each submit.
-    fn runtime() -> Arc<Runtime> {
-        let device = mock_runtime();
-        device.compile_inline();
-        device
-    }
-
-    fn frame(scheme: &mut Scheme) {
-        scheme.submit().unwrap();
-    }
-
-    fn frames(scheme: &mut Scheme, n: u32) {
-        for _ in 0..n {
-            frame(scheme);
-        }
-    }
-
-    fn variant_compiles(device: &Runtime) -> usize {
-        with_mock(device, |m| m.specialized_shader_creates)
-    }
-
-    #[test]
-    fn recorded_words_bake_at_the_first_submit_and_the_node_rebinds() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = record(&device, &pool, &[7, 9]);
-        let node = f.node;
-        let universal = f.universal.handle;
-
-        frame(&mut f.scheme);
-        assert_eq!(f.scheme.replay_stats().specialization_warms, 1);
-        assert_eq!(variant_compiles(&device), 1);
-        assert!(!f.scheme.node_is_specialized(node));
-        assert_eq!(bound_pipeline(&f.scheme, node), universal);
-
-        frame(&mut f.scheme);
-        let stats = f.scheme.replay_stats();
-        assert_eq!(stats.specialization_promotions, 1);
-        assert!(f.scheme.node_is_specialized(node));
-        assert_ne!(bound_pipeline(&f.scheme, node), universal, "node now runs the variant");
-        assert_eq!(stats.records, 2);
-        assert!(!f.scheme.is_dirty(), "the promoting submit left the scheme clean");
-
-        assert!(f.scheme.specialization().is_idle());
-        frames(&mut f.scheme, 5);
-        let stats = f.scheme.replay_stats();
-        assert_eq!(stats.records, 2);
-        assert_eq!(stats.specialization_warms, 1);
-        assert_eq!(stats.specialization_promotions, 1);
-        assert_eq!(variant_compiles(&device), 1);
-        assert!(f.scheme.specialization().is_idle());
-    }
-
-    #[test]
-    fn submits_run_the_universal_pipeline_until_the_variant_lands() {
-        let device = mock_runtime();
-        let pool = &device;
-        let mut f = record(&device, &pool, &[7, 9]);
-        let universal = f.universal.handle;
-        let held = device.hold_compiles();
-        for _ in 0..20 {
-            frame(&mut f.scheme);
-            assert!(!f.scheme.node_is_specialized(f.node));
-            assert_eq!(bound_pipeline(&f.scheme, f.node), universal);
-            assert!(f.scheme.compiles_pending());
-        }
-        assert_eq!(f.scheme.replay_stats().records, 1);
-
-        drop(held);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while f.scheme.compiles_pending() {
-            frame(&mut f.scheme);
-            assert!(std::time::Instant::now() < deadline, "the variant never landed");
-        }
-        assert!(f.scheme.node_is_specialized(f.node));
-        let stats = f.scheme.replay_stats();
-        assert_eq!(stats.specialization_warms, 1);
-        assert_eq!(stats.specialization_promotions, 1);
-        assert_eq!(stats.records, 2);
-    }
-
-    #[test]
-    fn a_change_before_the_first_submit_is_still_recording() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = record(&device, &pool, &[7]);
-        f.scheme.set_node_param(f.node, 0, 8).unwrap();
-        frames(&mut f.scheme, 2);
-        assert!(f.scheme.node_is_specialized(f.node));
-        assert_eq!(
-            f.scheme.specialization().site_held(f.node.index() as u32),
-            Some(vec![None])
-        );
-    }
-
-    #[test]
-    fn a_dirty_scheme_still_promotes_its_stable_nodes() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = record(&device, &pool, &[0]);
-        let stable = f
-            .scheme
-            .node("tint", &f.universal)
-            .with_parcel(&f._buf, NodeAccess::Write)
-            .with_param(7)
-            .dispatch(1, 1, 1);
-        frame(&mut f.scheme);
-        for i in 1..=4u32 {
-            f.scheme.set_node_param(f.node, 0, i).unwrap();
-            frame(&mut f.scheme);
-        }
-        assert!(f.scheme.node_is_specialized(stable), "its words never changed");
-        assert!(!f.scheme.node_is_specialized(f.node), "its word changes every frame");
-    }
-
-    #[test]
-    fn demotes_in_set_node_param_when_a_baked_word_changes() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[7, 9]);
-        let node = f.node;
-        let universal = f.universal.handle;
-        frames(&mut f.scheme, PROMOTE + 1);
-        assert!(f.scheme.node_is_specialized(node));
-
-        f.scheme.set_node_param(node, 0, 8).unwrap();
-        assert!(!f.scheme.node_is_specialized(node), "demoted before the next submit");
-        assert_eq!(bound_pipeline(&f.scheme, node), universal);
-        assert_eq!(f.scheme.replay_stats().specialization_demotions, 1);
-        assert!(f.scheme.is_dirty());
-
-        frame(&mut f.scheme);
-        f.scheme.set_node_param(node, 0, 8).unwrap();
-        assert_eq!(f.scheme.replay_stats().specialization_demotions, 1);
-        assert!(!f.scheme.is_dirty());
-    }
-
-    #[test]
-    fn a_changed_slot_must_hold_longer_before_it_is_baked_again() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[7, 9]);
-        let node = f.node;
-        frames(&mut f.scheme, PROMOTE + 1);
-        assert!(f.scheme.node_is_specialized(node));
-        assert_eq!(variant_compiles(&device), 1);
-
-        f.scheme.set_node_param(node, 0, 8).unwrap();
-        frames(&mut f.scheme, 2);
-        assert_eq!(variant_compiles(&device), 2, "variant for {{slot 1}} alone");
-        assert!(f.scheme.node_is_specialized(node));
-        assert_eq!(f.scheme.replay_stats().specialization_promotions, 2);
-        assert_eq!(
-            f.scheme.specialization().site_held(node.index() as u32),
-            Some(vec![Some(1), None])
-        );
-
-        frames(&mut f.scheme, PROMOTE);
-        assert_eq!(variant_compiles(&device), 3, "widened variant for both slots");
-        assert_eq!(f.scheme.replay_stats().specialization_promotions, 3);
-        assert!(f.scheme.node_is_specialized(node));
-    }
-
-    #[test]
-    fn a_word_that_flips_every_frame_is_baked_once_then_left_dynamic() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[0]);
-        let node = f.node;
-        for i in 1..=30u32 {
-            f.scheme.set_node_param(node, 0, i % 2).unwrap();
-            frame(&mut f.scheme);
-        }
-        let stats = f.scheme.replay_stats();
-        assert_eq!(stats.specialization_warms, 1);
-        assert_eq!(stats.specialization_promotions, 0);
-        assert_eq!(variant_compiles(&device), 1);
-    }
-
-    #[test]
-    fn a_word_that_flips_every_few_frames_is_burned_and_left_dynamic() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[7, 0]);
-        let node = f.node;
-        for i in 1..=60u32 {
-            if i % 4 == 0 {
-                f.scheme.set_node_param(node, 1, i).unwrap();
-            }
-            frame(&mut f.scheme);
-        }
-        let stats = f.scheme.replay_stats();
-        assert!(f.scheme.node_is_specialized(node), "slot 0 alone still gets promoted");
-        assert_eq!(variant_compiles(&device), 2, "warms: {}", stats.specialization_warms);
-        assert_eq!(stats.specialization_promotions, 2);
-        assert_eq!(stats.specialization_demotions, 1);
-    }
-
-    #[test]
-    fn a_cached_variant_is_promoted_without_recompiling() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[7]);
-        let node = f.node;
-        frames(&mut f.scheme, PROMOTE + 1);
-        assert_eq!(variant_compiles(&device), 1);
-
-        f.scheme.set_node_param(node, 0, 8).unwrap();
-        frames(&mut f.scheme, PROMOTE + 2);
-        assert_eq!(variant_compiles(&device), 2);
-        assert_eq!(f.scheme.replay_stats().specialization_promotions, 2);
-
-        f.scheme.set_node_param(node, 0, 7).unwrap();
-        frames(&mut f.scheme, 2 * PROMOTE + 2);
-        let stats = f.scheme.replay_stats();
-        assert_eq!(stats.specialization_promotions, 3);
-        assert_eq!(variant_compiles(&device), 2, "third promotion came from the cache");
-        assert_eq!(stats.specialization_warms, 2);
-        assert!(f.scheme.node_is_specialized(node));
-    }
-
-    #[test]
-    fn repeated_compile_failures_pin_the_site() {
-        let device = runtime();
-        let pool = &device;
-        with_mock(&device, |m| m.fail_specialized_shader_creates = true);
-        let mut f = fixture(&device, &pool, &[7]);
-        let node = f.node;
-        let universal = f.universal.handle;
-        frames(&mut f.scheme, 3 * PROMOTE);
-        let stats = f.scheme.replay_stats();
-        assert_eq!(
-            stats.specialization_warms,
-            u64::from(SpecializationPolicy::DEFAULT_MAX_FAILURES)
-        );
-        assert_eq!(stats.specialization_promotions, 0);
-        assert!(f.scheme.specialization().site_is_pinned(node.index() as u32));
-        assert!(!f.scheme.specialization().site_has_job(node.index() as u32));
-        assert_eq!(bound_pipeline(&f.scheme, node), universal);
-        assert_eq!(stats.records, 1, "a pinned site never re-records");
-    }
-
-    #[test]
-    fn nodes_without_scalar_params_are_not_tracked() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[]);
-        frames(&mut f.scheme, 2 * PROMOTE);
-        assert_eq!(f.scheme.replay_stats().specialization_warms, 0);
-        assert_eq!(variant_compiles(&device), 0);
-        assert!(!f.scheme.node_is_specialized(f.node));
-    }
-
-    #[test]
-    fn off_switch_keeps_every_node_on_the_callers_pipeline() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = record(&device, &pool, &[7]);
-        let _off = SpecializationOverride::force_disabled();
-        frames(&mut f.scheme, 2 * PROMOTE);
-        let stats = f.scheme.replay_stats();
-        assert_eq!(stats.specialization_warms, 0);
-        assert_eq!(variant_compiles(&device), 0);
-        assert_eq!(stats.records, 1);
-    }
-
-    #[test]
-    fn turning_specialization_off_at_runtime_demotes_promoted_sites() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[7]);
-        let node = f.node;
-        let universal = f.universal.handle;
-        frames(&mut f.scheme, PROMOTE + 1);
-        assert!(f.scheme.node_is_specialized(node));
-
-        let _off = SpecializationOverride::force_disabled();
-        frame(&mut f.scheme);
-        assert!(!f.scheme.node_is_specialized(node));
-        assert_eq!(bound_pipeline(&f.scheme, node), universal);
-        assert_eq!(f.scheme.replay_stats().specialization_demotions, 1);
-        assert_eq!(f.scheme.replay_stats().records, 3, "record, promotion, demotion");
-    }
-
-    #[test]
-    fn caller_set_node_pipeline_replaces_the_universal_and_restarts_history() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[7]);
-        let node = f.node;
-        frames(&mut f.scheme, PROMOTE + 1);
-        assert!(f.scheme.node_is_specialized(node));
-
-        let shader = scalar_shader(&device);
-        let replacement = ComputePipeline::new(&device, &shader).unwrap();
-        f.scheme.set_node_pipeline(node, &replacement).unwrap();
-        assert!(!f.scheme.node_is_specialized(node));
-        assert_eq!(bound_pipeline(&f.scheme, node), replacement.handle);
-        assert_eq!(
-            f.scheme.specialization().site_held(node.index() as u32),
-            Some(vec![None])
-        );
-
-        frames(&mut f.scheme, PROMOTE + 1);
-        assert!(f.scheme.node_is_specialized(node));
-        assert_eq!(variant_compiles(&device), 2);
-        assert_ne!(bound_pipeline(&f.scheme, node), replacement.handle);
-    }
-
-    #[test]
-    fn topology_dirtiness_leaves_a_settled_site_alone() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[7, 9]);
-        let node = f.node;
-        frame(&mut f.scheme);
-        assert!(f.scheme.node_is_specialized(node));
-        f.scheme.topology_dirty.store(true, Ordering::Release);
-        frame(&mut f.scheme);
-        assert!(f.scheme.node_is_specialized(node), "no word changed");
-        assert!(f.scheme.specialization().is_idle());
-        assert_eq!(f.scheme.replay_stats().specialization_warms, 1);
-    }
-
-    #[test]
-    fn a_job_is_cancelled_when_its_baked_word_moves_before_it_lands() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = record(&device, &pool, &[7]);
-        let node = f.node;
-        f.scheme.submit().unwrap();
-        assert!(f.scheme.specialization().site_has_job(node.index() as u32));
-        f.scheme.set_node_param(node, 0, 8).unwrap();
-        assert!(
-            !f.scheme.specialization().site_has_job(node.index() as u32),
-            "cancelled on the spot"
-        );
-        frames(&mut f.scheme, PROMOTE + 2);
-        assert!(f.scheme.node_is_specialized(node));
-        assert_eq!(f.scheme.replay_stats().specialization_promotions, 1);
-    }
-
-    #[test]
-    fn variants_are_scheme_owned_and_bounded() {
-        let device = runtime();
-        let pool = &device;
-        let mut f = fixture(&device, &pool, &[7]);
-        let node = f.node;
-        frames(&mut f.scheme, PROMOTE + 1);
-        assert_eq!(f.scheme.specialization().cached_variants(), 1);
-        f.scheme.set_node_param(node, 0, 8).unwrap();
-        frames(&mut f.scheme, PROMOTE + 2);
-        assert_eq!(f.scheme.specialization().cached_variants(), 2);
-        assert!(f.scheme.specialization().cached_variants() <= SpecializationPolicy::default().max_cached_variants);
-    }
-
-    /// One scheme with a dispatch per entry of `words`, each recorded with that word.
-    fn record_sites(device: &Arc<Runtime>, words: &[u32]) -> (Scheme, Vec<NodeId>, crate::Buffer) {
-        let ctx = device.create_context().unwrap();
-        let shader = scalar_shader(device);
-        let universal = ComputePipeline::new(device, &shader).expect("pipeline");
-        let buf = buffer(device);
-        let mut scheme = Scheme::new(&ctx);
-        let nodes = words
-            .iter()
-            .map(|&w| {
-                scheme
-                    .node("tint", &universal)
-                    .with_parcel(&buf, NodeAccess::Write)
-                    .with_param(w)
-                    .with_param(0)
-                    .dispatch(1, 1, 1)
-            })
-            .collect();
-        (scheme, nodes, buf)
-    }
-
-    #[test]
-    fn variants_beyond_the_cache_all_land_from_one_submit() {
-        let _cb = crate::test_support::CbReuseOverride::force_enabled();
-        let _spec = SpecializationOverride::force_enabled();
-        let device = runtime();
-        let sites = SpecializationPolicy::DEFAULT_MAX_CACHED_VARIANTS as u32 + 8;
-        let words: Vec<u32> = (0..sites).collect();
-        let (mut scheme, nodes, _buf) = record_sites(&device, &words);
-        frames(&mut scheme, 2);
-        assert!(nodes.iter().all(|&n| scheme.node_is_specialized(n)));
-        assert!(!scheme.compiles_pending());
-        let stats = scheme.replay_stats();
-        assert_eq!(stats.specialization_warms, u64::from(sites));
-        assert_eq!(stats.specialization_promotions, u64::from(sites));
-        assert_eq!(variant_compiles(&device), sites as usize);
-    }
-
-    #[test]
-    fn sites_baking_the_same_words_share_one_compile() {
-        let _cb = crate::test_support::CbReuseOverride::force_enabled();
-        let _spec = SpecializationOverride::force_enabled();
-        let device = runtime();
-        let (mut scheme, nodes, _buf) = record_sites(&device, &[7, 7]);
-        frames(&mut scheme, 2);
-        assert!(nodes.iter().all(|&n| scheme.node_is_specialized(n)));
-        assert_eq!(scheme.replay_stats().specialization_warms, 1);
-        assert_eq!(variant_compiles(&device), 1);
-    }
-
-    mod fused {
-        use super::*;
-        use crate::kernel::{FusedKernel, Invocation};
-
-        #[goldy::compute(workgroup_size = [64, 1, 1])]
-        fn scale(input: &[f32], output: goldy::gpu::Scattered<f32>, count: u32, factor: f32) {
-            let i = goldy::gpu::global_id().x;
-            if i < count {
-                output[i] = input[i] * factor;
-            }
-        }
-
-        #[goldy::compute(workgroup_size = [64, 1, 1])]
-        fn bias(input: &[f32], output: goldy::gpu::Scattered<f32>, count: u32, bias: f32) {
-            let i = goldy::gpu::global_id().x;
-            if i < count {
-                output[i] = input[i] + bias;
-            }
-        }
-
-        struct Kernels {
-            scale: scale::Kernel,
-            bias: bias::Kernel,
-        }
-
-        impl Kernels {
-            fn prepare(device: &Runtime) -> Self {
-                Self {
-                    scale: scale::Kernel::prepare(device).unwrap(),
-                    bias: bias::Kernel::prepare(device).unwrap(),
-                }
-            }
-
-            fn chain<'a>(&'a self, p: &'a [crate::Buffer]) -> Vec<Invocation<'a>> {
-                vec![
-                    self.scale.invoke(&p[0], &p[1], 64, 2.0).over_1d(64),
-                    self.bias.invoke(&p[1], &p[2], 64, 1.0).over_1d(64),
-                ]
-            }
-        }
-
-        fn parcels(device: &Runtime) -> Vec<crate::Buffer> {
-            (0..3)
-                .map(|_| {
-                    device
-                        .acquire_buffer(
-                            256,
-                            crate::types::BufferKind::Scattered,
-                            None,
-                            crate::types::BufferFlags::empty(),
-                            None,
-                        )
-                        .unwrap()
-                })
-                .collect()
-        }
-
-        #[test]
-        fn a_fused_dispatch_specializes_as_one_site_and_demotes_to_its_universal() {
-            let _cb = crate::test_support::CbReuseOverride::force_enabled();
-            let _spec = SpecializationOverride::force_enabled();
-            let device = runtime();
-            let k = Kernels::prepare(&device);
-            let p = parcels(&device);
-            let fused = FusedKernel::prepare(&device, &k.chain(&p)).unwrap();
-            let ctx = device.create_context().unwrap();
-            let mut scheme = Scheme::new(&ctx);
-            let node = fused.record(&mut scheme, "scale+bias", &k.chain(&p)).unwrap().node();
-            scheme.submit().unwrap();
-
-            frames(&mut scheme, PROMOTE + 1);
-            assert!(scheme.node_is_specialized(node));
-            assert_eq!(variant_compiles(&device), 1, "one variant for the whole fused dispatch");
-            assert_ne!(bound_pipeline(&scheme, node), fused.pipeline().handle);
-
-            let bias = fused.scalar_slot(1, "bias").expect("stage 1 binds `bias`");
-            scheme.set_node_param(node, bias, 3.0f32.to_bits()).unwrap();
-            assert!(!scheme.node_is_specialized(node), "demoted inside set_node_param");
-            assert_eq!(
-                bound_pipeline(&scheme, node),
-                fused.pipeline().handle,
-                "demotes to the universal fused pipeline, not to the constituents"
-            );
-            assert_eq!(scheme.ir_node_count(), 1);
-            assert_eq!(scheme.replay_stats().specialization_demotions, 1);
-        }
-
-        #[test]
-        fn fused_kernels_with_one_identity_share_variants() {
-            let _cb = crate::test_support::CbReuseOverride::force_enabled();
-            let _spec = SpecializationOverride::force_enabled();
-            let device = runtime();
-            let k = Kernels::prepare(&device);
-            let (p, q) = (parcels(&device), parcels(&device));
-            let a = FusedKernel::prepare(&device, &k.chain(&p)).unwrap();
-            let b = FusedKernel::prepare(&device, &k.chain(&q)).unwrap();
-            assert_eq!(
-                a.id(),
-                b.id(),
-                "same constituents and parcel sharing, different parcels"
-            );
-            assert_ne!(a.pipeline().handle, b.pipeline().handle);
-
-            let ctx = device.create_context().unwrap();
-            let mut scheme = Scheme::new(&ctx);
-            let node_a = a.record(&mut scheme, "a", &k.chain(&p)).unwrap().node();
-            scheme.submit().unwrap();
-            frames(&mut scheme, PROMOTE + 1);
-            assert!(scheme.node_is_specialized(node_a));
-            assert_eq!(variant_compiles(&device), 1);
-
-            let node_b = b.record(&mut scheme, "b", &k.chain(&q)).unwrap().node();
-            scheme.submit().unwrap();
-            frames(&mut scheme, PROMOTE + 1);
-            assert!(scheme.node_is_specialized(node_b));
-            assert_eq!(variant_compiles(&device), 1, "b promoted from a's variant");
-            assert_eq!(bound_pipeline(&scheme, node_a), bound_pipeline(&scheme, node_b));
-        }
-    }
-}
-
-#[cfg(test)]
-mod fusion_plan_tests {
-    use super::*;
-    use crate::fusion_plan::FusionRegionStatus;
-    use crate::runtime::Runtime;
-    use crate::specialization::SpecializationPolicy;
-    use crate::test_support::{mock_runtime, CbReuseOverride, FusionCompileFault, SpecializationOverride};
-    use goldy_shader_ir::FusionRejection;
-
-    #[goldy::compute(workgroup_size = [64, 1, 1])]
-    fn scale(input: &[f32], output: goldy::gpu::Scattered<f32>, count: u32, factor: f32) {
-        let i = goldy::gpu::global_id().x;
-        if i < count {
-            output[i] = input[i] * factor;
-        }
-    }
-
-    #[goldy::compute(workgroup_size = [64, 1, 1])]
-    fn bias(input: &[f32], output: goldy::gpu::Scattered<f32>, count: u32, bias: f32) {
-        let i = goldy::gpu::global_id().x;
-        if i < count {
-            output[i] = input[i] + bias;
-        }
-    }
-
-    #[goldy::compute(workgroup_size = [64, 1, 1])]
-    fn shift(input: &[f32], output: goldy::gpu::Scattered<f32>, count: u32) {
-        let i = goldy::gpu::global_id().x;
-        if i + 1 < count {
-            output[i] = input[i + 1];
-        }
-    }
-
-    #[goldy::compute(workgroup_size = [64, 1, 1])]
-    fn offset(input: &[u32], output: goldy::gpu::Scattered<u32>, count: u32, by: u32) {
-        let i = goldy::gpu::global_id().x;
-        if i < count {
-            output[i] = input[i] + by;
-        }
-    }
-
-    struct Pins {
-        _cb: CbReuseOverride,
-        _spec: SpecializationOverride,
-    }
-
-    fn pins(specialize: bool) -> Pins {
-        Pins {
-            _cb: CbReuseOverride::force_enabled(),
-            _spec: if specialize {
-                SpecializationOverride::force_enabled()
-            } else {
-                SpecializationOverride::force_disabled()
-            },
-        }
-    }
-
-    struct Kernels {
-        scale: scale::Kernel,
-        bias: bias::Kernel,
-        shift: shift::Kernel,
-    }
-
-    fn kernels(device: &Runtime) -> Kernels {
-        Kernels {
-            scale: scale::Kernel::prepare(device).unwrap(),
-            bias: bias::Kernel::prepare(device).unwrap(),
-            shift: shift::Kernel::prepare(device).unwrap(),
-        }
-    }
-
-    fn parcels(device: &Runtime, n: usize) -> Vec<crate::Buffer> {
-        (0..n)
-            .map(|_| {
-                device
-                    .acquire_buffer(
-                        256,
-                        crate::types::BufferKind::Scattered,
-                        None,
-                        crate::types::BufferFlags::empty(),
-                        None,
-                    )
-                    .unwrap()
-            })
-            .collect()
-    }
-
-    /// `scale` then `bias` through `p[1]`: one fusible region.
-    fn record_chain(scheme: &mut Scheme, k: &Kernels, p: &[crate::Buffer]) -> (NodeId, NodeId) {
-        let a = k.scale.invoke(&p[0], &p[1], 64, 2.0).over_1d(64);
-        let b = k.bias.invoke(&p[1], &p[2], 64, 1.0).over_1d(64);
-        (
-            a.record(scheme, "scale").unwrap().node(),
-            b.record(scheme, "bias").unwrap().node(),
-        )
-    }
-
-    /// A mock runtime whose compiles land inside the submit that starts them, so a test
-    /// reads what the planner decides on each submit.
-    fn runtime() -> Arc<Runtime> {
-        let device = mock_runtime();
-        device.compile_inline();
-        device
-    }
-
-    fn frame(scheme: &mut Scheme) {
-        scheme.submit().unwrap();
-    }
-
-    fn frames(scheme: &mut Scheme, n: u32) {
-        for _ in 0..n {
-            frame(scheme);
-        }
-    }
-
-    fn executed(scheme: &Scheme, exec: usize) -> &TaskNode {
-        &executed_ir(&scheme.desc, &scheme.fusion).nodes[exec]
-    }
-
-    fn fusing(ctx: &crate::Context) -> Scheme {
-        let mut scheme = Scheme::new(ctx);
-        scheme.set_automatic_fusion(true);
-        scheme
-    }
-
-    fn statuses(scheme: &Scheme) -> Vec<FusionRegionStatus> {
-        scheme.fusion_report().regions.into_iter().map(|r| r.status).collect()
-    }
-
-    #[test]
-    fn promotes_once_the_structure_settles_and_then_replays() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = fusing(&ctx);
-        let (a, b) = record_chain(&mut scheme, &k, &p);
-
-        frame(&mut scheme);
-        assert!(statuses(&scheme).is_empty(), "a one-shot scheme plans nothing");
-        assert_eq!(scheme.executed_node_count(), 2);
-
-        frame(&mut scheme);
-        assert_eq!(statuses(&scheme), [FusionRegionStatus::Compiling]);
-        assert_eq!(scheme.executed_node_count(), 2, "unfused while compiling");
-        assert_eq!(scheme.replay_stats().records, 1);
-
-        frame(&mut scheme);
-        assert_eq!(statuses(&scheme), [FusionRegionStatus::Promoted]);
-        assert_eq!(scheme.executed_node_count(), 1);
-        assert_eq!(scheme.ir_node_count(), 2, "the recorded IR is untouched");
-        let stats = scheme.replay_stats();
-        assert_eq!(stats.fusion_promotions, 1);
-        assert_eq!(stats.records, 2, "promotion is one structural re-record");
-
-        frames(&mut scheme, 3);
-        let stats = scheme.replay_stats();
-        assert_eq!(stats.records, 2, "a promoted plan replays");
-        assert_eq!(stats.clean_submits, 4);
-
-        let report = scheme.fusion_report();
-        let region = &report.regions[0];
-        assert_eq!(region.nodes, [a, b]);
-        assert_eq!(region.labels, ["scale", "bias"]);
-        assert_eq!(region.forwarded, 1, "the intermediate is forwarded");
-        let fused = executed(&scheme, 0);
-        assert_eq!(fused.label.as_str(), "scale+bias");
-        assert_eq!(fused.bindings.len(), 3, "one binding per distinct parcel");
-    }
-
-    /// Two schemes bind the same parcels. Each one's fusion phase is its own.
-    #[test]
-    fn an_unsubmitted_scheme_is_not_pending_and_siblings_settle_apart() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 4);
-        let ctx = device.create_context().unwrap();
-        let mut first = fusing(&ctx);
-        let mut second = fusing(&ctx);
-        record_chain(&mut first, &k, &p);
-        record_chain(&mut second, &k, &p);
-
-        assert!(!first.compiles_pending(), "never submitted");
-        assert!(!second.compiles_pending(), "never submitted");
-
-        frame(&mut first);
-        assert!(first.compiles_pending(), "submitted, and the plan is not made yet");
-        assert!(statuses(&first).is_empty(), "the first submit does not plan");
-        assert!(!second.compiles_pending(), "the other scheme was not submitted");
-
-        frame(&mut first);
-        assert_eq!(statuses(&first), [FusionRegionStatus::Compiling]);
-        assert!(first.compiles_pending(), "the fused compile has not been promoted");
-        assert!(!second.compiles_pending());
-
-        frame(&mut first);
-        assert_eq!(statuses(&first), [FusionRegionStatus::Promoted]);
-        assert!(!first.compiles_pending(), "promoted");
-        assert_eq!(first.replay_stats().fusion_promotions, 1);
-        assert!(!second.compiles_pending());
-
-        frame(&mut second);
-        assert!(
-            second.compiles_pending(),
-            "this scheme's own submit leaves its plan unmade"
-        );
-        assert!(!first.compiles_pending(), "the settled scheme stays settled");
-        frame(&mut second);
-        assert_eq!(statuses(&second), [FusionRegionStatus::Compiling]);
-        assert!(second.compiles_pending());
-        assert!(!first.compiles_pending());
-        frame(&mut second);
-        assert_eq!(statuses(&second), [FusionRegionStatus::Promoted]);
-        assert!(!second.compiles_pending());
-        assert!(!first.compiles_pending());
-
-        k.shift
-            .invoke(&p[2], &p[3], 64)
-            .over_1d(64)
-            .record(&mut first, "shift")
-            .unwrap();
-        assert!(
-            !first.compiles_pending(),
-            "a structural change has not survived a submit, so nothing is unplanned or compiling"
-        );
-        assert!(!second.compiles_pending());
-        frame(&mut first);
-        assert!(first.compiles_pending(), "that submit leaves the new plan unmade");
-        assert!(!second.compiles_pending());
-    }
-
-    #[test]
-    fn a_compiled_fusion_does_not_outlive_its_runtime() {
-        let _pins = pins(false);
-        let device = runtime();
-        let runtime = Arc::downgrade(&device.inner);
-        {
-            let k = kernels(&device);
-            let p = parcels(&device, 3);
-            let ctx = device.create_context().unwrap();
-            let mut scheme = fusing(&ctx);
-            record_chain(&mut scheme, &k, &p);
-            frames(&mut scheme, 3);
-            assert_eq!(statuses(&scheme), [FusionRegionStatus::Promoted]);
-        }
-        drop(device);
-        assert!(
-            runtime.upgrade().is_none(),
-            "the cached fused pipeline holds its runtime"
-        );
-    }
-
-    #[test]
-    fn a_failed_compile_keeps_the_recorded_dispatches() {
-        let _pins = pins(false);
-        let _fault = FusionCompileFault::install();
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = fusing(&ctx);
-        record_chain(&mut scheme, &k, &p);
-
-        frames(&mut scheme, 5);
-        assert_eq!(scheme.executed_node_count(), 2);
-        assert!(matches!(&statuses(&scheme)[..], [FusionRegionStatus::Failed(e)] if e.contains("injected")));
-        let stats = scheme.replay_stats();
-        assert_eq!(stats.fusion_compile_failures, 1);
-        assert_eq!(stats.fusion_promotions, 0);
-        assert_eq!(stats.records, 1, "a failed compile costs no re-record");
-    }
-
-    #[test]
-    fn a_structural_change_reverts_and_the_cache_re_promotes() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 4);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = fusing(&ctx);
-        record_chain(&mut scheme, &k, &p);
-        frames(&mut scheme, 3);
-        assert_eq!(scheme.executed_node_count(), 1);
-
-        k.shift
-            .invoke(&p[2], &p[3], 64)
-            .over_1d(64)
-            .record(&mut scheme, "shift")
-            .unwrap();
-        assert_eq!(scheme.executed_node_count(), 3, "recording drops the plan at once");
-        assert_eq!(scheme.replay_stats().fusion_fallbacks, 1);
-
-        let started = ctx.shared_kernels().fusion_compiles.lock().started();
-        frame(&mut scheme);
-        assert_eq!(scheme.executed_node_count(), 3, "settling");
-        frame(&mut scheme);
-        assert_eq!(scheme.executed_node_count(), 3, "a cache hit plans like a miss");
-        frame(&mut scheme);
-        assert_eq!(scheme.executed_node_count(), 2, "and promotes on the next submit");
-        assert_eq!(
-            ctx.shared_kernels().fusion_compiles.lock().started(),
-            started,
-            "the cached chain does not compile again"
-        );
-        let stats = scheme.replay_stats();
-        assert_eq!(stats.fusion_promotions, 2);
-        assert_eq!(stats.records, 4);
-
-        let report = scheme.fusion_report();
-        assert_eq!(report.regions.len(), 1);
-        let rejected = &report.rejected[0];
-        assert_eq!(rejected.labels.last().map(|l| l.as_str()), Some("shift"));
-        assert!(
-            matches!(&rejected.reason, FusionRejection::NonLocalDependence { stage: 2, formal, .. } if formal == "input"),
-            "{}",
-            rejected.reason
-        );
-    }
-
-    #[test]
-    fn matched_rounding_declines_what_the_device_may_contract() {
-        use crate::FpContraction::{Anywhere, Expression, Never, Unmarked};
-        let _pins = pins(false);
-        for (contraction, floats, integers) in [
-            (Never, true, true),
-            (Expression, true, true),
-            (Unmarked, false, true),
-            (Anywhere, false, false),
-        ] {
-            let mut backend = crate::backend::mock::MockBackend::new();
-            backend.fp_contraction = contraction;
-            let device = Runtime::from_backend(Box::new(backend)).unwrap();
-            device.compile_inline();
-            let k = kernels(&device);
-            let p = parcels(&device, 3);
-            let ctx = device.create_context().unwrap();
-
-            let mut scheme = fusing(&ctx);
-            record_chain(&mut scheme, &k, &p);
-            frames(&mut scheme, 3);
-            assert_eq!(scheme.executed_node_count(), 2 - floats as usize, "{contraction:?}");
-            let report = scheme.fusion_report();
-            let declined = matches!(
-                &report.rejected[..],
-                [r] if r.reason == FusionRejection::Contraction { stage: 1 } && r.labels == ["scale", "bias"]
-            );
-            assert_eq!(declined, !floats, "{contraction:?}: {:?}", report.rejected);
-
-            scheme.set_arithmetic_policy(crate::ArithmeticPolicy::Relaxed);
-            frames(&mut scheme, 3);
-            assert_eq!(scheme.executed_node_count(), 1, "{contraction:?} relaxed");
-
-            let offset = offset::Kernel::prepare(&device).unwrap();
-            let mut scheme = fusing(&ctx);
-            offset
-                .invoke(&p[0], &p[1], 64, 1)
-                .over_1d(64)
-                .record(&mut scheme, "a")
-                .unwrap();
-            offset
-                .invoke(&p[1], &p[2], 64, 2)
-                .over_1d(64)
-                .record(&mut scheme, "b")
-                .unwrap();
-            frames(&mut scheme, 3);
-            assert_eq!(
-                scheme.executed_node_count(),
-                2 - integers as usize,
-                "{contraction:?} integers"
-            );
-        }
-    }
-
-    #[test]
-    fn set_node_param_reaches_the_fused_dispatch() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = fusing(&ctx);
-        let (_, b) = record_chain(&mut scheme, &k, &p);
-        frames(&mut scheme, 3);
-        let records = scheme.replay_stats().records;
-
-        scheme.set_node_param(b, 1, 5.0f32.to_bits()).unwrap();
-        let NodeKind::Dispatch { user_slots, .. } = &executed(&scheme, 0).kind else {
-            unreachable!()
-        };
-        assert_eq!(user_slots[3], 5.0f32.to_bits());
-        frame(&mut scheme);
-        assert_eq!(scheme.replay_stats().records, records + 1, "params-only re-record");
-        assert_eq!(scheme.executed_node_count(), 1, "a param change keeps the plan");
-
-        scheme.set_node_dispatch(b, 2, 1, 1).unwrap();
-        assert_eq!(
-            scheme.executed_node_count(),
-            2,
-            "a grid change on a constituent drops the plan"
-        );
-        let NodeKind::Dispatch { user_slots, .. } = &scheme.desc.ir.nodes[b.index()].kind else {
-            unreachable!()
-        };
-        assert_eq!(user_slots[1], 5.0f32.to_bits(), "the recorded node kept the value");
-    }
-
-    #[test]
-    fn the_fused_dispatch_specializes_and_a_constituent_param_demotes_it() {
-        let _pins = pins(true);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = fusing(&ctx);
-        let (a, b) = record_chain(&mut scheme, &k, &p);
-        frames(&mut scheme, 3);
-        assert_eq!(scheme.executed_node_count(), 1);
-        let universal = scheme.fusion.plan().unwrap().fused[0].kernel.pipeline().handle;
-
-        frames(&mut scheme, SpecializationPolicy::DEFAULT_PROMOTE_AFTER + 1);
-        assert!(
-            scheme.node_is_specialized(a) && scheme.node_is_specialized(b),
-            "one fused site"
-        );
-        let NodeKind::Dispatch { pipeline, .. } = &executed(&scheme, 0).kind else {
-            unreachable!()
-        };
-        assert_ne!(*pipeline, universal);
-
-        scheme.set_node_param(b, 1, 3.0f32.to_bits()).unwrap();
-        assert!(!scheme.node_is_specialized(b), "demoted inside set_node_param");
-        let NodeKind::Dispatch { pipeline, .. } = &executed(&scheme, 0).kind else {
-            unreachable!()
-        };
-        assert_eq!(*pipeline, universal, "back to the universal fused pipeline");
-        assert_eq!(scheme.executed_node_count(), 1);
-    }
-
-    /// Submit `scheme` back to back until nothing is pending; returns how many submits
-    /// that took. The deadline only turns a hang into a failure.
-    fn submit_until_settled(scheme: &mut Scheme) -> u32 {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        let mut submits = 0;
-        loop {
-            frame(scheme);
-            submits += 1;
-            if !scheme.compiles_pending() {
-                return submits;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "background compiles never settled"
-            );
-        }
-    }
-
-    /// A fresh fusing chain on `ctx`, submitted back to back until nothing is pending,
-    /// then checked to be fused, specialized and replaying without re-recording.
-    fn settle_chain(ctx: &crate::Context, k: &Kernels, p: &[crate::Buffer]) {
-        let mut scheme = fusing(ctx);
-        let (a, b) = record_chain(&mut scheme, k, p);
-        let submits = submit_until_settled(&mut scheme);
-        assert!(
-            submits >= 4,
-            "settle, plan, promote the plan, promote the fused variant"
-        );
-        assert_eq!(statuses(&scheme), vec![FusionRegionStatus::Promoted]);
-        assert!(scheme.node_is_specialized(a) && scheme.node_is_specialized(b));
-        let records = scheme.replay_stats().records;
-        frames(&mut scheme, 3);
-        assert!(!scheme.compiles_pending());
-        assert_eq!(scheme.replay_stats().records, records, "settled submits only replay");
-    }
-
-    #[test]
-    fn submitting_until_no_compiles_are_pending_reaches_the_steady_state() {
-        let _pins = pins(true);
-        let device = mock_runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        settle_chain(&ctx, &k, &p);
-        settle_chain(&ctx, &k, &p);
-        settle_chain(&device.create_context().unwrap(), &k, &p);
-    }
-
-    #[test]
-    fn submits_run_the_recorded_dispatches_until_the_fused_compile_lands() {
-        let _pins = pins(false);
-        let device = mock_runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = fusing(&ctx);
-        record_chain(&mut scheme, &k, &p);
-        let held = device.hold_compiles();
-        frames(&mut scheme, 2);
-        assert_eq!(statuses(&scheme), vec![FusionRegionStatus::Compiling]);
-        for _ in 0..20 {
-            frame(&mut scheme);
-            assert_eq!(scheme.executed_node_count(), 2, "unfused while the compile is held");
-            assert!(scheme.compiles_pending());
-        }
-        assert_eq!(scheme.replay_stats().records, 1);
-        drop(held);
-        submit_until_settled(&mut scheme);
-        assert_eq!(statuses(&scheme), vec![FusionRegionStatus::Promoted]);
-        assert_eq!(scheme.executed_node_count(), 1);
-        assert_eq!(scheme.replay_stats().fusion_promotions, 1);
-    }
-
-    #[test]
-    fn turning_fusion_off_runs_the_recorded_ir() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = fusing(&ctx);
-        record_chain(&mut scheme, &k, &p);
-        frames(&mut scheme, 3);
-        assert_eq!(scheme.executed_node_count(), 1);
-
-        scheme.set_automatic_fusion(false);
-        assert!(!scheme.automatic_fusion());
-        let records = scheme.replay_stats().records;
-        frame(&mut scheme);
-        assert_eq!(scheme.executed_node_count(), 2);
-        let stats = scheme.replay_stats();
-        assert_eq!(stats.fusion_fallbacks, 1);
-        assert_eq!(stats.records, records + 1);
-        assert!(statuses(&scheme).is_empty());
-    }
-
-    #[test]
-    fn a_group_records_with_its_parents_fusion_setting() {
-        let device = runtime();
-        let ctx = device.create_context().unwrap();
-        for enabled in [true, false] {
-            let mut scheme = Scheme::new(&ctx);
-            scheme.set_automatic_fusion(enabled);
-            let mut seen = None;
-            scheme
-                .group("g", |child| {
-                    seen = Some(child.automatic_fusion());
-                    Ok(())
-                })
-                .unwrap();
-            assert_eq!(seen, Some(enabled));
-        }
-    }
-
-    #[test]
-    fn including_a_fused_child_copies_what_it_recorded() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        let mut child = fusing(&ctx);
-        record_chain(&mut child, &k, &p);
-        frames(&mut child, 3);
-        assert_eq!(child.executed_node_count(), 1);
-
-        let mut parent = fusing(&ctx);
-        parent.include("child", &child).unwrap().finish();
-        assert_eq!(parent.ir_node_count(), 2);
-        assert_eq!(parent.executed_node_count(), 2);
-        frames(&mut parent, 3);
-        assert_eq!(
-            parent.executed_node_count(),
-            1,
-            "the parent fuses its own copy: {:?}",
-            parent.fusion_report()
-        );
-        let fused = executed(&parent, 0);
-        assert_eq!(fused.label.as_str(), "child/scale+child/bias");
-        assert_eq!(parent.desc.ir.groups[0].node_range, 0..2);
-        assert_eq!(parent.fusion.plan().unwrap().ir.groups[0].node_range, 0..1);
-    }
-
-    /// Resource each binding of executed node `exec` names.
-    fn bound(scheme: &Scheme, exec: usize) -> Vec<ResourceId> {
-        executed(scheme, exec).bindings.iter().map(|b| b.resource).collect()
-    }
-
-    fn is_pool_buffer(resource: ResourceId) -> bool {
-        matches!(resource, ResourceId::Buffer(_))
-    }
-
-    #[test]
-    fn a_region_local_temporary_is_elided() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 2);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = fusing(&ctx);
-        let t = scheme.temporary_buffer::<f32>(64).unwrap();
-        k.scale
-            .invoke(&p[0], &t, 64, 2.0)
-            .over_1d(64)
-            .record(&mut scheme, "scale")
-            .unwrap();
-        k.bias
-            .invoke(&t, &p[1], 64, 1.0)
-            .over_1d(64)
-            .record(&mut scheme, "bias")
-            .unwrap();
-
-        frame(&mut scheme);
-        assert_eq!(
-            scheme.temporary_storage_count(),
-            1,
-            "unfused, the temporary needs storage"
-        );
-        let backing = bound(&scheme, 0)[1];
-        assert!(is_pool_buffer(backing));
-        assert_eq!(bound(&scheme, 1)[0], backing);
-        let NodeKind::Dispatch { resource_slots, .. } = &executed(&scheme, 0).kind else {
-            unreachable!()
-        };
-        assert!(!resource_slots.contains(&TEMPORARY_SLOT_PLACEHOLDER));
-
-        frames(&mut scheme, 2);
-        assert_eq!(scheme.executed_node_count(), 1);
-        let region = &scheme.fusion_report().regions[0];
-        assert_eq!((region.forwarded, region.elided), (1, 1));
-        assert_eq!(
-            bound(&scheme, 0),
-            [p[0].whole().resource_id(), p[1].whole().resource_id()]
-        );
-        assert_eq!(
-            scheme.temporary_storage_count(),
-            0,
-            "elided storage goes back to the pool"
-        );
-        assert!(!scheme
-            .desc
-            .resource_stamps()
-            .contains_key(&ResourceKey::from_resource_id(backing).unwrap()));
-        frames(&mut scheme, 2);
-    }
-
-    #[test]
-    fn a_temporary_bound_outside_the_region_keeps_its_storage() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = fusing(&ctx);
-        let t = scheme.temporary_buffer::<f32>(64).unwrap();
-        k.scale
-            .invoke(&p[0], &t, 64, 2.0)
-            .over_1d(64)
-            .record(&mut scheme, "scale")
-            .unwrap();
-        k.bias
-            .invoke(&t, &p[1], 64, 1.0)
-            .over_1d(64)
-            .record(&mut scheme, "bias")
-            .unwrap();
-        k.shift
-            .invoke(&t, &p[2], 64)
-            .over_1d(64)
-            .record(&mut scheme, "shift")
-            .unwrap();
-
-        frames(&mut scheme, 3);
-        assert_eq!(scheme.executed_node_count(), 2);
-        let region = &scheme.fusion_report().regions[0];
-        assert_eq!((region.forwarded, region.elided), (1, 0));
-        assert_eq!(scheme.temporary_storage_count(), 1);
-        let fused = bound(&scheme, 0);
-        assert_eq!(fused.len(), 3);
-        assert!(is_pool_buffer(fused[1]));
-        assert_eq!(
-            bound(&scheme, 1)[0],
-            fused[1],
-            "shift reads what the fused dispatch stored"
-        );
-    }
-
-    #[test]
-    fn temporaries_with_disjoint_lifetimes_share_storage() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 2);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = Scheme::new(&ctx);
-        scheme.set_automatic_fusion(false);
-        let t: Vec<Temporary> = (0..3).map(|_| scheme.temporary_buffer::<f32>(64).unwrap()).collect();
-        let wide = scheme.temporary_buffer::<f32>(128).unwrap();
-        k.scale
-            .invoke(&p[0], &t[0], 64, 2.0)
-            .over_1d(64)
-            .record(&mut scheme, "a")
-            .unwrap();
-        k.bias
-            .invoke(&t[0], &t[1], 64, 1.0)
-            .over_1d(64)
-            .record(&mut scheme, "b")
-            .unwrap();
-        k.scale
-            .invoke(&t[1], &t[2], 64, 3.0)
-            .over_1d(64)
-            .record(&mut scheme, "c")
-            .unwrap();
-        k.bias
-            .invoke(&t[2], &wide, 64, 1.0)
-            .over_1d(64)
-            .record(&mut scheme, "d")
-            .unwrap();
-        k.scale
-            .invoke(&wide, &p[1], 64, 1.0)
-            .over_1d(64)
-            .record(&mut scheme, "e")
-            .unwrap();
-
-        frame(&mut scheme);
-        let (t0, t1, t2, w) = (
-            bound(&scheme, 0)[1],
-            bound(&scheme, 1)[1],
-            bound(&scheme, 2)[1],
-            bound(&scheme, 3)[1],
-        );
-        assert_eq!(t0, t2, "t0 is dead before t2 is born");
-        assert_ne!(t0, t1);
-        assert!(w != t0 && w != t1, "a different size never shares");
-        assert_eq!(scheme.temporary_storage_count(), 3);
-    }
-
-    #[test]
-    fn temporaries_of_parallel_work_do_not_share() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 4);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = Scheme::new(&ctx);
-        scheme.set_automatic_fusion(false);
-        let t = [
-            scheme.temporary_buffer::<f32>(64).unwrap(),
-            scheme.temporary_buffer::<f32>(64).unwrap(),
-        ];
-        k.scale
-            .invoke(&p[0], &t[0], 64, 2.0)
-            .over_1d(64)
-            .record(&mut scheme, "a0")
-            .unwrap();
-        k.bias
-            .invoke(&t[0], &p[1], 64, 1.0)
-            .over_1d(64)
-            .record(&mut scheme, "b0")
-            .unwrap();
-        k.scale
-            .invoke(&p[2], &t[1], 64, 2.0)
-            .over_1d(64)
-            .record(&mut scheme, "a1")
-            .unwrap();
-        k.bias
-            .invoke(&t[1], &p[3], 64, 1.0)
-            .over_1d(64)
-            .record(&mut scheme, "b1")
-            .unwrap();
-
-        frame(&mut scheme);
-        assert_ne!(
-            bound(&scheme, 0)[1],
-            bound(&scheme, 2)[1],
-            "sharing would serialize the chains"
-        );
-        assert_eq!(scheme.temporary_storage_count(), 2);
-    }
-
-    #[test]
-    fn temporaries_stay_on_their_scheme() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 2);
-        let ctx = device.create_context().unwrap();
-        assert!(Scheme::new(&ctx).temporary_buffer::<f32>(0).is_err());
-
-        let mut owner = Scheme::new(&ctx);
-        let t = owner.temporary_buffer::<f32>(64).unwrap();
-        let mut other = Scheme::new(&ctx);
-        k.scale
-            .invoke(&p[0], &t, 64, 2.0)
-            .over_1d(64)
-            .record(&mut other, "scale")
-            .unwrap();
-        assert!(matches!(other.submit(), Err(GoldyError::Validation(m)) if m.contains("another scheme")));
-
-        k.scale
-            .invoke(&p[0], &t, 64, 2.0)
-            .over_1d(64)
-            .record(&mut owner, "scale")
-            .unwrap();
-        k.bias
-            .invoke(&t, &p[1], 64, 1.0)
-            .over_1d(64)
-            .record(&mut owner, "bias")
-            .unwrap();
-        let mut parent = Scheme::new(&ctx);
-        assert!(matches!(parent.include("child", &owner), Err(GoldyError::Validation(m)) if m.contains("temporary")));
-    }
-
-    #[test]
-    fn storage_follows_the_structure_and_returns_on_drop() {
-        let _pins = pins(false);
-        let device = runtime();
-        let k = kernels(&device);
-        let p = parcels(&device, 3);
-        let ctx = device.create_context().unwrap();
-        let mut scheme = Scheme::new(&ctx);
-        scheme.set_automatic_fusion(false);
-        let t = [
-            scheme.temporary_buffer::<f32>(64).unwrap(),
-            scheme.temporary_buffer::<f32>(64).unwrap(),
-        ];
-        k.scale
-            .invoke(&p[0], &t[0], 64, 2.0)
-            .over_1d(64)
-            .record(&mut scheme, "a")
-            .unwrap();
-        k.bias
-            .invoke(&t[0], &p[1], 64, 1.0)
-            .over_1d(64)
-            .record(&mut scheme, "b")
-            .unwrap();
-        frames(&mut scheme, 2);
-        let first = bound(&scheme, 0)[1];
-        assert_eq!(scheme.replay_stats().records, 1, "a clean resubmit does not re-lower");
-
-        k.scale
-            .invoke(&p[0], &t[1], 64, 2.0)
-            .over_1d(64)
-            .record(&mut scheme, "c")
-            .unwrap();
-        k.bias
-            .invoke(&t[1], &p[2], 64, 1.0)
-            .over_1d(64)
-            .record(&mut scheme, "d")
-            .unwrap();
-        frame(&mut scheme);
-        assert_eq!(bound(&scheme, 0)[1], first, "lowering keeps a temporary on its buffer");
-        assert_eq!(scheme.temporary_storage_count(), 2);
-        assert_eq!(bound(&scheme, 2)[1], bound(&scheme, 3)[0]);
-
-        let held = ctx.transient_outstanding_bytes().buffer;
-        drop(scheme);
-        assert_eq!(
-            held - ctx.transient_outstanding_bytes().buffer,
-            2 * 256,
-            "drop returns storage to the pool"
-        );
     }
 }

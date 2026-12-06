@@ -28,13 +28,11 @@ use std::os::raw::c_void;
 use std::ptr;
 use std::sync::Arc;
 
-use crate::kernel::KernelDef;
 use crate::slang::compiler::SlangCompiler;
 use crate::slang::ffi::{shared_library_find_symbol, shared_library_release, ISlangSharedLibrary, SlangStage};
 use crate::slang::loader::SlangLibrary;
 use crate::slang::virtual_main::{extract_cuda_compute_launch_layout, transform_virtual_main_cpu, CudaLaunchArgKind};
 use crate::types::OptimizationLevel;
-use goldy_shader_ir::ParamCategory;
 
 /// True when `GOLDY_CPU_SHADERS` is `1` / `true` / `yes`.
 ///
@@ -347,34 +345,6 @@ fn pad_to_align(buf: &mut Vec<u8>, align: usize) {
     }
 }
 
-fn layout_from_kernel_def(def: &KernelDef) -> Result<Vec<CpuParamSlot>> {
-    let mut layout = Vec::new();
-    for p in &def.params {
-        match p.category {
-            ParamCategory::BufferRead | ParamCategory::BufferReadWrite | ParamCategory::BufferWrite => {
-                let stride = p.stride_bytes.unwrap_or(4);
-                layout.push(CpuParamSlot::Buffer { stride });
-            }
-            ParamCategory::Scalar => {
-                if p.scalar.is_none() {
-                    anyhow::bail!("CPU kernel: scalar param `{}` missing ScalarType", p.name);
-                }
-                layout.push(CpuParamSlot::Scalar);
-            }
-            ParamCategory::Uniform => {
-                anyhow::bail!(
-                    "CPU host-callable: uniform/broadcast param `{}` does not lower yet",
-                    p.name
-                );
-            }
-            ParamCategory::StorageImage => {
-                anyhow::bail!("CPU host-callable: storage image param `{}` does not lower yet", p.name);
-            }
-        }
-    }
-    Ok(layout)
-}
-
 /// Compile `[goldy_compute]` or raw `[shader("compute")]` Slang to a CPU kernel.
 pub fn compile(
     compiler: &SlangCompiler,
@@ -383,32 +353,15 @@ pub fn compile(
     workgroup_size: [u32; 3],
     search_paths: &[&str],
 ) -> Result<CpuComputeKernel> {
-    let def = crate::slang::try_kernel_def_from_source(source);
-    let layout = if let Some(ref d) = def {
-        layout_from_kernel_def(d)?
-    } else {
-        Vec::new()
+    let layout = match crate::slang::virtual_main::cpu_signature_from_source(source) {
+        Some(signature) => signature.map_err(|e| anyhow::anyhow!(e))?.layout,
+        None => Vec::new(),
     };
     compile_with_layout(
         compiler,
         source,
         entry,
         workgroup_size,
-        search_paths,
-        &[],
-        OptimizationLevel::None,
-        layout,
-    )
-}
-
-/// Compile a structured [`KernelDef`] (from `#[goldy::compute]` or parsed Slang).
-pub fn compile_kernel(compiler: &SlangCompiler, def: &KernelDef, search_paths: &[&str]) -> Result<CpuComputeKernel> {
-    let layout = layout_from_kernel_def(def)?;
-    compile_with_layout(
-        compiler,
-        &def.source.canonical_slang,
-        &def.entry,
-        def.workgroup_size,
         search_paths,
         &[],
         OptimizationLevel::None,
@@ -440,9 +393,11 @@ pub(crate) fn compile_shader(
         }
     }
 
-    let def = crate::slang::try_kernel_def_from_source(source);
-    let layout = if let Some(ref d) = def {
-        layout_from_kernel_def(d)?
+    let signature = crate::slang::virtual_main::cpu_signature_from_source(source)
+        .transpose()
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let layout = if let Some(ref d) = signature {
+        d.layout.clone()
     } else {
         launch
             .iter()
@@ -454,8 +409,8 @@ pub(crate) fn compile_shader(
             })
             .collect()
     };
-    let entry = def.as_ref().map(|d| d.entry.as_str()).unwrap_or("cs_main");
-    let workgroup_size = def
+    let entry = signature.as_ref().map(|d| d.entry.as_str()).unwrap_or("cs_main");
+    let workgroup_size = signature
         .as_ref()
         .map(|d| d.workgroup_size)
         .or_else(|| crate::slang::parse_numthreads(source))
@@ -513,7 +468,6 @@ fn compile_with_layout(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goldy_shader_ir::{BuiltinMask, ElementType, KernelParam, ScalarType, SourceMap};
 
     fn shader_search_path() -> String {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -575,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn host_callable_saxpy_from_kernel_def() {
+    fn host_callable_saxpy_from_source() {
         let compiler = SlangCompiler::new().expect("Slang");
         let path = shader_search_path();
         let src = r#"
@@ -590,22 +544,7 @@ mod tests {
                 }
             }
         "#;
-        let def = KernelDef::new(
-            src,
-            "cs_main",
-            [64, 1, 1],
-            vec![
-                KernelParam::buffer_read("x", ElementType::F32),
-                KernelParam::buffer_read_write("y", ElementType::F32),
-                KernelParam::scalar_param("a", ScalarType::F32),
-            ],
-            BuiltinMask {
-                global_id: true,
-                ..BuiltinMask::NONE
-            },
-            SourceMap::default(),
-        );
-        let kernel = compile_kernel(&compiler, &def, &[&path]).expect("compile saxpy");
+        let kernel = compile(&compiler, src, "cs_main", [64, 1, 1], &[&path]).expect("compile saxpy");
         let n = 256usize;
         let a = 2.0f32;
         let mut x: Vec<f32> = (0..n).map(|i| i as f32).collect();

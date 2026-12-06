@@ -130,10 +130,6 @@ pub(super) fn adapter_capabilities(
     caps.mesh_shaders = dev.mesh_shaders;
     caps.amplification_shaders = dev.amplification_shaders;
     caps.subgroup_width = dev.subgroup_width;
-    caps.fp_contraction = match dev.properties.device_type {
-        vk::PhysicalDeviceType::CPU => crate::FpContraction::Never,
-        _ => crate::FpContraction::Unmarked,
-    };
     caps.storage_binding_range = u64::from(dev.properties.limits.max_storage_buffer_range);
     caps
 }

@@ -271,17 +271,7 @@ impl TemporaryStorage {
                 NodeKind::Dispatch { resource_slots, .. } | NodeKind::TraceRays { resource_slots, .. } => {
                     resource_slots
                 }
-                NodeKind::MatMul(matmul) => {
-                    let handle = parcel.buffer_handle().expect("temporary backing is a buffer");
-                    match u.slot {
-                        0 => matmul.a.buffer = handle,
-                        1 => matmul.b.buffer = handle,
-                        2 => matmul.c.buffer = handle,
-                        _ => {}
-                    }
-                    &mut matmul.resource_slots
-                }
-                _ => unreachable!("temporaries bind only to dispatch or matmul nodes"),
+                _ => unreachable!("temporaries bind only to dispatch nodes"),
             };
             slots[u.slot as usize] = parcel.resource_index(u.descriptor).ok_or_else(|| {
                 GoldyError::Validation(format!(

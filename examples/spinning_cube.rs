@@ -68,8 +68,6 @@ const MAX_LINE_VERTICES: usize = CUBE_EDGES.len() * 2;
 
 struct App {
     instance: Instance,
-    // Window + surface before ctx/device so Escape teardown destroys the swapchain
-    // before the device.
     window: Option<Arc<Window>>,
     surface: Option<SurfaceExchange>,
     present: Option<Transaction>,

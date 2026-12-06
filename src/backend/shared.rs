@@ -80,8 +80,6 @@ pub const LAUNCH_WORD_BASE: usize = 3;
 /// Launch words a dispatch can carry after the three frame-table routing words.
 pub const MAX_LAUNCH_WORDS: usize = 16 - LAUNCH_WORD_BASE;
 
-const _: () = assert!(MAX_LAUNCH_WORDS == goldy_shader_ir::TENSOR_LAUNCH_WORDS);
-
 /// `BindResourcesRaw.user` for a dispatch's scalar words and launch words.
 ///
 /// Without launch words this is `user` unchanged. With them, the scalars are padded to

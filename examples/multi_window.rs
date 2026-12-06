@@ -129,11 +129,12 @@ use winit::{
     keyboard::{Key, NamedKey},
     window::{Window, WindowAttributes, WindowId},
 };
-#[goldy::gpu]
-struct QuadVertex {
-    position: [f32; 2],
-    uv: [f32; 2],
-    time: f32,
+goldy::gpu_struct! {
+    struct QuadVertex {
+        position: [f32; 2],
+        uv: [f32; 2],
+        time: f32,
+    }
 }
 
 impl QuadVertex {

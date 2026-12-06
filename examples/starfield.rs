@@ -29,18 +29,20 @@ const STAR_TYPE_GALAXY: f32 = 1.0;
 const STAR_TYPE_QUASAR: f32 = 2.0;
 const STAR_TYPE_WHITE_DWARF: f32 = 3.0;
 
-#[goldy::gpu]
-struct Star {
-    x: f32,
-    y: f32,
-    z: f32,
-    star_type: f32,
+goldy::gpu_struct! {
+    struct Star {
+        x: f32,
+        y: f32,
+        z: f32,
+        star_type: f32,
+    }
 }
 
-#[goldy::gpu]
-struct StarfieldParams {
-    speed: f32,
-    frame: f32,
+goldy::gpu_struct! {
+    struct StarfieldParams {
+        speed: f32,
+        frame: f32,
+    }
 }
 
 static mut SEED: u32 = 12345;

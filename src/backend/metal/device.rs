@@ -82,7 +82,6 @@ pub(super) fn adapter_capabilities(
         host_sidecar_on_submit_worker: true,
         compute_partition_split: crate::runtime::ComputePartitionSplit::None,
         fuse_upload_with_compute_partitions: true,
-        fp_contraction: crate::FpContraction::Expression,
         ..crate::runtime::RuntimeCapabilities::default()
     };
     if let Some(entry) = adapters.iter().find(|a| a.adapter_id == adapter_id) {

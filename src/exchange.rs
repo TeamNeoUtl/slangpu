@@ -19,8 +19,7 @@
 //!
 //! - **Uploads:** A single [`DepositTransaction`] automatically checks out a settled staging
 //!   backing (or allocates another while earlier submissions remain in flight) from the
-//!   context's `DepositExchangePool`. Bound in-flight depth with [`crate::FrameOrchestrator`]
-//!   instead of creating manual client-side deposit rings.
+//!   context's `DepositExchangePool`.
 //! - **Non-blocking readbacks:** Hold the [`Submission`] receipt across frames, check
 //!   [`Submission::is_settled`], and select `(&mut submission >> &parcel).take::<T>()?` only
 //!   after it settles, dropping the [`crate::HostView`] immediately so later GPU writes never
@@ -395,8 +394,8 @@ impl MemoryExchange {
     ///
     /// One `DepositTransaction` supports pipelined submissions directly: the context's
     /// `DepositExchangePool` reuses settled staging backings and allocates additional
-    /// backings when earlier submissions are still in flight (bounded when paired with
-    /// [`crate::FrameOrchestrator`]), while retained partitions cache per-backing slots.
+    /// backings when earlier submissions are still in flight, while retained partitions
+    /// cache per-backing slots.
     pub fn bind_deposit(
         &self,
         scheme: &mut Scheme,

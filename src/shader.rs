@@ -50,17 +50,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 /// Internal compile marker for a kernel whose dispatch boundaries are observable
 /// floating-point rounding points.
-pub(crate) use goldy_shader_ir::PRECISE_MATH_DEFINE;
+pub(crate) const PRECISE_MATH_DEFINE: &str = "_GOLDY_PRECISE_MATH";
+
+/// Define carrying the device subgroup width, unless the caller already set it.
+pub(crate) const SUBGROUP_WIDTH_DEFINE: &str = "GOLDY_SUBGROUP_WIDTH";
 
 /// The compile inputs a [`ShaderModule`] was built from.
 ///
-/// Retained by every module (and by every [`crate::ComputePipeline`] built from one) so
-/// goldy can compile *variants* of a shader after the fact — the retained-scheme
-/// specialization predictor recompiles a dispatch's shader with scalar params baked in
-/// (see `docs/src/design/shader-specialization.md`). Cheap to share: every field is an
-/// `Arc`, and the `id` is unique per module so variant caches can key on it.
+/// Retained by every module so goldy can compile *variants* of a shader after the fact.
+/// Cheap to share: every field is an `Arc`.
 pub(crate) struct ShaderProvenance {
-    id: u64,
     /// Author-facing Slang after optional GpuType preamble (before virtual-main rewrite).
     pub(crate) source: Arc<str>,
     /// Library + extra search paths recorded at construction (not re-merged on variants).
@@ -68,35 +67,6 @@ pub(crate) struct ShaderProvenance {
     pub(crate) defines: Arc<[(String, String)]>,
     pub(crate) optimization_level: crate::types::OptimizationLevel,
     pub(crate) layout_checks: Arc<[OwnedLayoutCheck]>,
-    /// User function name of the single `[goldy_compute]` entry, if the source has exactly one.
-    compute_entry: OnceLock<Option<String>>,
-    /// Present when the author's source is a yielding script; `source` is then the
-    /// lowered *prologue* translation unit.
-    pub(crate) yielding: Option<Arc<YieldScript>>,
-    /// Content identity shared by every module compiled from the same kernel program.
-    kernel: Option<Arc<KernelIdentity>>,
-}
-
-/// Stable identity of a kernel program, beyond the module that compiled it.
-///
-/// Modules carrying one id bind alike, so their specialized variants are interchangeable.
-#[derive(Debug, Clone)]
-pub(crate) struct KernelIdentity {
-    pub(crate) id: goldy_shader_ir::KernelId,
-    /// Logical name of each scalar wire slot, for diagnostics.
-    pub(crate) scalars: Vec<String>,
-}
-
-/// The yielding-script structure of a [`ShaderModule`] whose source used
-/// `[goldy_petition]` / `[goldy_resume]` / `$yield`.
-///
-/// Kept on the module's provenance so [`ComputePipeline`](crate::ComputePipeline)
-/// can compile the continuation entry points and the scheme driver can validate
-/// handlers against the script.
-pub(crate) struct YieldScript {
-    pub(crate) reflection: crate::slang::yielding::YieldReflection,
-    /// Author-facing source before lowering (with any GpuType preamble).
-    pub(crate) original: Arc<str>,
 }
 
 impl ShaderProvenance {
@@ -106,46 +76,14 @@ impl ShaderProvenance {
         defines: Arc<[(String, String)]>,
         optimization_level: crate::types::OptimizationLevel,
         layout_checks: Arc<[OwnedLayoutCheck]>,
-        yielding: Option<Arc<YieldScript>>,
     ) -> Self {
-        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
-            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             source,
             search_paths,
             defines,
             optimization_level,
             layout_checks,
-            compute_entry: OnceLock::new(),
-            yielding,
-            kernel: None,
         }
-    }
-
-    pub(crate) fn kernel(&self) -> Option<&Arc<KernelIdentity>> {
-        self.kernel.as_ref()
-    }
-
-    /// Yielding-script structure, when this module's source is a yielding script.
-    pub(crate) fn yielding(&self) -> Option<&Arc<YieldScript>> {
-        self.yielding.as_ref()
-    }
-
-    /// Process-unique identity of the module these inputs produced.
-    pub(crate) fn id(&self) -> u64 {
-        self.id
-    }
-
-    /// User function name of the `[goldy_compute]` entry, when the source has exactly one.
-    ///
-    /// Scalar-param bake macros are scoped by this name
-    /// ([`crate::slang::virtual_main::scalar_specialization_macro`]); with zero or several
-    /// compute entries there is no unambiguous macro to define, and specialization skips
-    /// the shader.
-    pub(crate) fn compute_entry(&self) -> Option<&str> {
-        self.compute_entry
-            .get_or_init(|| crate::slang::virtual_main::single_compute_entry_name(&self.source))
-            .as_deref()
     }
 
     /// This module's defines with `extra_defines` merged in (matching keys are overridden).
@@ -165,7 +103,7 @@ impl ShaderProvenance {
 /// `defines` plus the facts of `device` that generated kernels test at compile time,
 /// unless the caller already set them.
 fn with_device_defines(device: &Runtime, defines: Arc<[(String, String)]>) -> Arc<[(String, String)]> {
-    let width_define = goldy_shader_ir::SUBGROUP_WIDTH_DEFINE;
+    let width_define = SUBGROUP_WIDTH_DEFINE;
     let Some(width) = device.capabilities().subgroup_width else {
         return defines;
     };
@@ -387,65 +325,22 @@ impl ShaderModule {
             .chain(extra_paths.iter().map(|s| s.to_string()))
             .collect();
 
-        let mut owned_defines: Vec<(String, String)> = defines
+        let owned_defines: Vec<(String, String)> = defines
             .iter()
             .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
             .collect();
-        if crate::slang::yielding::needs_petition_prelude(source)
-            && owned_defines.iter().all(|(k, _)| k != "GOLDY_YIELD")
-        {
-            owned_defines.push(("GOLDY_YIELD".into(), "1".into()));
-        }
         let mut owned_checks = generated_checks;
         if validate_authored {
             owned_checks.extend(layout_checks.iter().map(OwnedLayoutCheck::from_layout_check));
         }
 
-        let (source, yielding): (Arc<str>, Option<Arc<YieldScript>>) =
-            if crate::slang::yielding::has_yield_constructs(source) {
-                let reflection = crate::slang::yielding::reflect(source)
-                    .map_err(|e| anyhow::anyhow!(e))?
-                    .expect("has_yield_constructs implies a reflection");
-                let lowered = crate::slang::yielding::lower(source, None).map_err(|e| anyhow::anyhow!(e))?;
-                (
-                    Arc::from(lowered),
-                    Some(Arc::new(YieldScript {
-                        reflection,
-                        original: Arc::from(source),
-                    })),
-                )
-            } else {
-                (Arc::from(source), None)
-            };
-
         Self::create_retained(
             device,
-            source,
+            Arc::from(source),
             all_paths.into(),
             owned_defines.into(),
             optimization_level,
             owned_checks.into(),
-            yielding,
-        )
-    }
-
-    /// Compile the translation unit whose `cs_main` is continuation `name` of this
-    /// yielding script.
-    ///
-    /// Errors when this module is not a yielding script or has no such continuation.
-    pub(crate) fn continuation_module(&self, name: &str) -> Result<Self> {
-        let Some(script) = self.provenance.yielding() else {
-            bail!("continuation_module: shader is not a yielding script");
-        };
-        let lowered = crate::slang::yielding::lower(&script.original, Some(name)).map_err(|e| anyhow::anyhow!(e))?;
-        Self::create_retained(
-            &self._device,
-            Arc::from(lowered),
-            Arc::clone(&self.provenance.search_paths),
-            Arc::clone(&self.provenance.defines),
-            self.provenance.optimization_level,
-            Arc::clone(&self.provenance.layout_checks),
-            None,
         )
     }
 
@@ -460,10 +355,7 @@ impl ShaderModule {
 
     /// Compile a module from another module's retained inputs plus `extra_defines`.
     ///
-    /// This is [`Self::variant`] without needing the original module to still exist —
-    /// a [`crate::ComputePipeline`] keeps its shader's provenance alive so the
-    /// specialization predictor can compile variants of a shader whose module the
-    /// caller already dropped.
+    /// This is [`Self::variant`] over borrowed provenance instead of a module.
     pub(crate) fn from_provenance(
         device: &Runtime,
         provenance: &ShaderProvenance,
@@ -476,7 +368,6 @@ impl ShaderModule {
             provenance.merged_defines(extra_defines).into(),
             provenance.optimization_level,
             Arc::clone(&provenance.layout_checks),
-            provenance.yielding.clone(),
         )
     }
 
@@ -487,7 +378,6 @@ impl ShaderModule {
         defines: Arc<[(String, String)]>,
         optimization_level: crate::types::OptimizationLevel,
         layout_checks: Arc<[OwnedLayoutCheck]>,
-        yielding: Option<Arc<YieldScript>>,
     ) -> Result<Self> {
         let defines = with_device_defines(device, defines);
         let path_refs: Vec<&str> = search_paths.iter().map(|s| s.as_str()).collect();
@@ -526,23 +416,9 @@ impl ShaderModule {
                 defines,
                 optimization_level,
                 layout_checks,
-                yielding,
             )),
             effective_source: OnceLock::new(),
         })
-    }
-
-    /// Retained compile inputs, shared with every pipeline built from this module.
-    pub(crate) fn provenance(&self) -> &Arc<ShaderProvenance> {
-        &self.provenance
-    }
-
-    /// Declare the kernel program this module compiles, before any pipeline is built from it.
-    pub(crate) fn with_kernel_identity(mut self, identity: KernelIdentity) -> Self {
-        Arc::get_mut(&mut self.provenance)
-            .expect("a module's provenance is shared only once pipelines are built")
-            .kernel = Some(Arc::new(identity));
-        self
     }
 
     pub(crate) fn source(&self) -> &str {
@@ -704,7 +580,7 @@ mod tests {
         let width = |defines: &[(String, String)]| {
             defines
                 .iter()
-                .filter(|(k, _)| k == goldy_shader_ir::SUBGROUP_WIDTH_DEFINE)
+                .filter(|(k, _)| k == SUBGROUP_WIDTH_DEFINE)
                 .map(|(_, v)| v.clone())
                 .collect::<Vec<_>>()
         };

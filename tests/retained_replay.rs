@@ -36,7 +36,6 @@ fn read_grant_u32(submission: &mut Submission, parcel: &Parcel, count: usize) ->
 }
 
 fn make_device() -> (Runtime, goldy::test_support::CbReuseOverride) {
-    // Retention contract tests must not flip under GOLDY_DISABLE_CB_REUSE=1.
     let cb = goldy::test_support::CbReuseOverride::force_enabled();
     let instance = Instance::new().expect("Failed to create instance");
     let device = instance
@@ -90,7 +89,6 @@ fn upload_graph_feeds_retained_worker_without_rerecord() {
         .acquire_buffer_with_data(&[0u32; 8], BufferKind::Scattered)
         .expect("output parcel");
 
-    // Worker: recorded once, never mutated again.
     let mut worker = Scheme::new(&ctx);
     worker
         .node("copy", &pipeline)
@@ -103,7 +101,6 @@ fn upload_graph_feeds_retained_worker_without_rerecord() {
     let deposit = upload::bind_upload_deposit(&ctx, &mut upload, &input, (8 * std::mem::size_of::<u32>()) as u64)
         .expect("bind deposit");
     for submission in 1..=FRAMES {
-        // Separate upload submission per frame via a persistent upload scheme.
         upload::upload_parcel(&mut upload, &deposit, bytemuck::cast_slice(&[submission; 8])).expect("upload_parcel");
 
         let mut frame = worker.submit().expect("submit worker");
@@ -173,8 +170,6 @@ fn deposit_feeds_retained_worker_across_frames() {
         upload.deposit_parcel_count(&staging) >= 1,
         "upload buffer must own at least one physical parcel"
     );
-    // After GPU retirement, subsequent stages should not unbounded-grow forever.
-    // Mock/backends that complete promptly settle back to one warm parcel.
     assert!(
         upload.deposit_parcel_count(&staging) <= FRAMES as usize,
         "parcel count must be bounded by in-flight depth"
@@ -480,7 +475,6 @@ fn two_schemes_on_one_context_do_not_collide() {
 
     let pool = &device;
 
-    // Scheme A: copies [1u32; 8] → out_a
     let in_a = pool
         .acquire_buffer_with_data(&[1u32; 8], BufferKind::Scattered)
         .expect("in_a");
@@ -494,7 +488,6 @@ fn two_schemes_on_one_context_do_not_collide() {
         .with_parcel(&out_a, NodeAccess::Write)
         .dispatch(1, 1, 1);
 
-    // Scheme B: copies [2u32; 8] → out_b
     let in_b = pool
         .acquire_buffer_with_data(&[2u32; 8], BufferKind::Scattered)
         .expect("in_b");
@@ -508,7 +501,6 @@ fn two_schemes_on_one_context_do_not_collide() {
         .with_parcel(&out_b, NodeAccess::Write)
         .dispatch(1, 1, 1);
 
-    // Interleave submissions: A, B, A, B
     let _ = scheme_a.submit().expect("a1");
     let _ = scheme_b.submit().expect("b1");
     let mut frame_a = scheme_a.submit().expect("a2");
@@ -929,10 +921,6 @@ fn withdraw_texture_sequential_resubmit_correct_data() {
         .with_parcel(&texture, NodeAccess::Write)
         .dispatch(wg_x, wg_y, 1);
 
-    // Three sequential submits: wait and read each one before the next.
-    // The second and third submits are retained resubmits. Each triggers
-    // a new CopyTextureToReadback in finish_submit_frame. The DX12 backend
-    // must have the correct last_layout going into the copy barrier each time.
     for round in 0..3u32 {
         let mut frame = scheme.submit().expect("submit");
         let loan = (&mut frame >> &*texture).take::<u8>().expect("host take");

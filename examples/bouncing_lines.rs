@@ -23,13 +23,14 @@ use common::CaptureDump;
 
 const NUM_LINES: u32 = 20;
 
-#[goldy::gpu]
-struct Line {
-    p1: [f32; 2],
-    v1: [f32; 2],
-    p2: [f32; 2],
-    v2: [f32; 2],
-    color_index: u32,
+goldy::gpu_struct! {
+    struct Line {
+        p1: [f32; 2],
+        v1: [f32; 2],
+        p2: [f32; 2],
+        v2: [f32; 2],
+        color_index: u32,
+    }
 }
 
 fn main() -> Result<()> {

@@ -201,8 +201,6 @@ impl Drop for SubmissionWorker {
 
 fn advance_submitted_epoch(submitted_epoch: &AtomicU64, wait_notify: &Arc<(Mutex<()>, Condvar)>, tv: u64) {
     submitted_epoch.fetch_max(tv, Ordering::Release);
-    // Hold the wait mutex while notifying so a waiter cannot pass the epoch
-    // check and then miss the notify before condvar.wait (lost wakeup).
     notify_waiters(wait_notify);
 }
 
@@ -286,9 +284,6 @@ fn worker_loop(
         match msg {
             WorkerMessage::Submit { tv, work } => {
                 let _exec = crate::tracy_zone!("goldy.submit_worker.execute");
-                // Always execute: skipping after a latched error advances submitted_epoch
-                // without recording the CUDA completion event, so wait_until observes
-                // submitted >= tv with recorded=false and reports "not submitted".
                 match work.execute() {
                     Ok(()) => {
                         advance_submitted_epoch(&submitted_epoch, &wait_notify, tv);

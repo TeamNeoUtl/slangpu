@@ -46,27 +46,22 @@ pub mod compiler;
 pub mod ffi;
 mod gpu_type;
 pub mod graphics_link;
-pub mod ir;
 pub mod loader;
-pub mod shader_validation;
 pub mod virtual_main;
-pub mod yielding;
 
 pub use compiler::{
     CompiledShader, CompiledShaderWithReflection, FieldLayout, LayoutCheck, OwnedLayoutCheck, ParameterBlockLayout,
     ResourceKind, ShaderReflection, ShaderTarget, SlangCompiler, StructFieldLayout, StructLayout,
 };
 pub use ffi::SlangStage;
-pub use gpu_type::{GpuField, GpuFieldType, GpuType, PackedGpuField, PackedGpuLayout};
+#[doc(hidden)]
+pub use gpu_type::has_reserved_field_prefix;
+pub use gpu_type::{GpuField, GpuFieldKind, GpuFieldType, GpuType, PackedGpuField, PackedGpuLayout};
 pub use graphics_link::{
     GraphicsPipelineInterface, InterpolationMode, PipelineResource, PipelineResourceContract, StageInterface,
     StageIoField,
 };
-pub use ir::{IrError, SourceLocation};
-pub use shader_validation::{BoundsDiagnostic, BoundsReport, ShaderChecks, ShaderValidationReport};
-pub use virtual_main::{
-    emit_wrapper_from_kernel_def, entry_def_from_kernel_def, transform_virtual_main_cpu, try_kernel_def_from_source,
-};
+pub use virtual_main::transform_virtual_main_cpu;
 
 pub fn canonical_entry_point(stage: SlangStage) -> Option<&'static str> {
     match stage {

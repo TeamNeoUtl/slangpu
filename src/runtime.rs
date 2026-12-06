@@ -39,7 +39,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Unique ID generator for temp directories
 static REGISTRY_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -348,12 +348,9 @@ impl Adapter {
                 bookkeeping: Arc::new(crate::parcel::PoolBookkeeping::new()),
                 owns_backend_device: true,
                 slang: Arc::new(OnceLock::new()),
-                shared_kernels: Arc::default(),
                 validation,
                 compute_partition_split,
                 storage_binding_range,
-                #[cfg(test)]
-                compile_gate: Arc::default(),
             }),
         })
     }
@@ -545,24 +542,7 @@ pub struct RuntimeCapabilities {
     /// Threads per subgroup (warp, wave) of a compute workgroup, when every subgroup
     /// has exactly this many and holds consecutive local invocations of a
     /// one-dimensional workgroup. `None` when the width can vary or is unknown.
-    ///
-    /// Automatic fusion exchanges partial sums through subgroup reads when it is set.
     pub subgroup_width: Option<u32>,
-
-    /// Whether a subgroup multiplies 16×16 f16 matrices into f32 accumulators on
-    /// matrix units (CUDA tensor cores from compute capability 8.0).
-    ///
-    /// Automatic fusion uses them only for schemes that admit
-    /// [`crate::ContractionPrecision::F16Factors`].
-    pub matrix_multiply: bool,
-
-    /// Where the device's shader compilers may fuse floating-point operations the
-    /// source rounds separately, such as a product into the sum that reads it.
-    ///
-    /// Under [`crate::ArithmeticPolicy::MatchRecorded`], automatic fusion declines
-    /// whatever this exposes, so fused results stay bit-identical to the recorded
-    /// dispatches. Unknown devices report [`crate::FpContraction::Anywhere`].
-    pub fp_contraction: crate::FpContraction,
 
     /// Bytes one storage-buffer binding may address (Vulkan `maxStorageBufferRange`).
     /// `u64::MAX` where bindings are unbounded.
@@ -598,8 +578,6 @@ impl Default for RuntimeCapabilities {
             mesh_shaders: false,
             amplification_shaders: false,
             subgroup_width: None,
-            matrix_multiply: false,
-            fp_contraction: crate::FpContraction::Anywhere,
             storage_binding_range: u64::MAX,
         }
     }
@@ -653,85 +631,12 @@ pub(crate) struct DeviceInner {
     pub(crate) owns_backend_device: bool,
     /// Frontend Slang session for compile-outside-mutex. Shared across device aliases.
     pub(crate) slang: Arc<OnceLock<Arc<SlangCompiler>>>,
-    /// The contexts' [`SharedKernels`], held weakly. Shared across device aliases.
-    shared_kernels: Arc<Mutex<Weak<SharedKernels>>>,
     /// The backend's [`Validation`], read once so hot paths need not lock the backend.
     pub(crate) validation: Validation,
     /// Partition policy for this runtime. See [`resolve_compute_partition_split`].
     compute_partition_split: ComputePartitionSplit,
     /// Bytes one storage binding addresses on this runtime. See [`Runtime::storage_binding_range`].
     storage_binding_range: u64,
-    #[cfg(test)]
-    compile_gate: Arc<CompileGate>,
-}
-
-/// How this runtime runs its background compiles (specialized variants, fused kernels)
-/// in tests.
-#[cfg(test)]
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum CompileMode {
-    /// On worker threads, as outside tests.
-    #[default]
-    Background,
-    /// On worker threads that wait to start until the [`CompileHold`] drops, so a test can
-    /// submit while compiles are outstanding however fast they would run.
-    Held,
-    /// To completion inside the submit that starts them, so a test of what the predictor
-    /// or planner decides on each submit does not depend on compile timing.
-    Inline,
-}
-
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct CompileGate {
-    mode: Mutex<CompileMode>,
-    released: std::sync::Condvar,
-}
-
-/// Releases a [`CompileGate`] held by [`Runtime::hold_compiles`] when dropped.
-#[cfg(test)]
-pub(crate) struct CompileHold(Arc<CompileGate>);
-
-#[cfg(test)]
-impl Drop for CompileHold {
-    fn drop(&mut self) {
-        *self.0.mode.lock().unwrap() = CompileMode::Background;
-        self.0.released.notify_all();
-    }
-}
-
-/// Kernels compiled once for every context on a runtime.
-///
-/// Each cached pipeline holds its runtime, so the runtime holds this only weakly:
-/// the contexts own it, and it drops with the last of them.
-#[derive(Default)]
-pub(crate) struct SharedKernels {
-    /// Fused-kernel compiles, shared by every scheme on this runtime.
-    pub(crate) fusion_compiles: Arc<crate::fusion_plan::CompileCache>,
-    /// Lazily compiled stdlib MatMul kernels, indexed by [`crate::ops::matmul::MatMulFallback`].
-    stdlib_matmul:
-        Mutex<[Option<Arc<crate::ops::matmul::StdlibMatMulPipelines>>; crate::ops::matmul::MatMulFallback::COUNT]>,
-}
-
-impl SharedKernels {
-    pub(crate) fn stdlib_matmul_f32(
-        &self,
-        runtime: &Runtime,
-        kind: crate::ops::matmul::MatMulFallback,
-        policy: crate::ArithmeticPolicy,
-    ) -> Result<Arc<crate::compute::ComputePipeline>, GoldyError> {
-        let index = kind as usize;
-        if let Some(kernel) = self.stdlib_matmul.lock().unwrap()[index].clone() {
-            return kernel.select(policy).map_err(GoldyError::Backend);
-        }
-        let kernel = Arc::new(crate::ops::matmul::prepare_stdlib(runtime, kind, policy).map_err(GoldyError::Backend)?);
-        let mut slots = self.stdlib_matmul.lock().unwrap();
-        if let Some(existing) = slots[index].as_ref() {
-            return existing.select(policy).map_err(GoldyError::Backend);
-        }
-        slots[index] = Some(Arc::clone(&kernel));
-        kernel.select(policy).map_err(GoldyError::Backend)
-    }
 }
 
 impl Clone for Runtime {
@@ -793,7 +698,6 @@ impl ShaderLibraryRegistry {
             return Ok(vec![]);
         }
 
-        // Create temp directory if needed
         if self.temp_dir.is_none() {
             let unique_id = REGISTRY_COUNTER.fetch_add(1, Ordering::Relaxed);
             let temp_dir = std::env::temp_dir().join(format!("goldy-shaders-{}-{}", std::process::id(), unique_id));
@@ -801,20 +705,17 @@ impl ShaderLibraryRegistry {
             self.temp_dir = Some(temp_dir);
         }
 
-        // Write library files if dirty
         if self.dirty {
             let temp_dir = self.temp_dir.as_ref().unwrap();
 
             for library in self.libraries.values() {
                 for (module_path, source) in library.modules() {
-                    // Convert module path (with forward slashes) to OS-appropriate file path
                     let mut file_path = temp_dir.clone();
                     for component in module_path.split('/') {
                         file_path = file_path.join(component);
                     }
                     file_path.set_extension("slang");
 
-                    // Ensure parent directories exist
                     if let Some(parent) = file_path.parent() {
                         std::fs::create_dir_all(parent).context("Failed to create module directory")?;
                     }
@@ -833,7 +734,6 @@ impl ShaderLibraryRegistry {
 
 impl Drop for ShaderLibraryRegistry {
     fn drop(&mut self) {
-        // Clean up temp directory
         if let Some(temp_dir) = self.temp_dir.take() {
             let _ = std::fs::remove_dir_all(temp_dir);
         }
@@ -841,10 +741,6 @@ impl Drop for ShaderLibraryRegistry {
 }
 
 impl Runtime {
-    // =======================================================================
-    // VramAllocator
-    // =======================================================================
-
     /// Returns the currently installed [`VramAllocator`].
     ///
     /// The default is [`DefaultVramAllocator`] which delegates directly to the
@@ -859,7 +755,7 @@ impl Runtime {
     /// Returns a clone of the [`Arc`] holding the current buffer allocator.
     ///
     /// [`VramAllocatorAlloc`]: crate::vram_allocator::VramAllocatorAlloc
-    #[allow(dead_code)] // device alias tests
+    #[allow(dead_code)]
     pub(crate) fn vram_allocator_arc(&self) -> Arc<dyn crate::vram_allocator::VramAllocatorAlloc> {
         Arc::clone(&self.inner.vram_allocator)
     }
@@ -872,7 +768,7 @@ impl Runtime {
     /// unaffected.
     ///
     /// [`VramAllocator`]: crate::vram_allocator::VramAllocator
-    #[allow(dead_code)] // device alias tests
+    #[allow(dead_code)]
     pub(crate) fn with_vram_allocator(&self, allocator: Arc<dyn crate::vram_allocator::VramAllocatorAlloc>) -> Self {
         Self {
             inner: Arc::new(DeviceInner {
@@ -884,12 +780,9 @@ impl Runtime {
                 bookkeeping: Arc::new(crate::parcel::PoolBookkeeping::new()),
                 owns_backend_device: false,
                 slang: Arc::clone(&self.inner.slang),
-                shared_kernels: Arc::clone(&self.inner.shared_kernels),
                 validation: self.inner.validation,
                 compute_partition_split: self.inner.compute_partition_split,
                 storage_binding_range: self.inner.storage_binding_range,
-                #[cfg(test)]
-                compile_gate: Arc::clone(&self.inner.compile_gate),
             }),
         }
     }
@@ -1030,10 +923,6 @@ impl Runtime {
         self.finish_texture_alloc(tex)
     }
 
-    // =======================================================================
-    // Runtime metadata
-    // =======================================================================
-
     /// Physical adapter this device was created from.
     pub fn adapter(&self) -> &Adapter {
         &self.inner.adapter
@@ -1054,19 +943,6 @@ impl Runtime {
         self.inner.adapter.device_type()
     }
 
-    /// Resources one fused kernel may bind: the dispatch cap, or fewer when the
-    /// device's shader-stage storage-buffer limit is smaller (WebGPU).
-    pub(crate) fn fusion_resource_limit(&self) -> usize {
-        use crate::backend::shared::MAX_DISPATCH_RESOURCES;
-        let cap = self
-            .inner
-            .backend
-            .lock()
-            .unwrap()
-            .max_shader_storage_buffers(self.inner.handle);
-        (cap as usize).min(MAX_DISPATCH_RESOURCES)
-    }
-
     /// Graphics backend used by this device (Vulkan, Dx12, Metal, ...).
     pub fn backend_type(&self) -> BackendType {
         self.inner.backend.lock().unwrap().backend_type()
@@ -1075,16 +951,6 @@ impl Runtime {
     /// The checks this runtime's backend runs (see [`Instance::with_validation`]).
     pub fn validation(&self) -> Validation {
         self.inner.validation
-    }
-
-    /// The kernels every live context on this runtime shares; a new set when none is live.
-    pub(crate) fn shared_kernels(&self) -> Arc<SharedKernels> {
-        let mut slot = self.inner.shared_kernels.lock().unwrap();
-        slot.upgrade().unwrap_or_else(|| {
-            let kernels = Arc::new(SharedKernels::default());
-            *slot = Arc::downgrade(&kernels);
-            kernels
-        })
     }
 
     /// Check if the device is still valid.
@@ -1253,8 +1119,6 @@ impl Runtime {
     pub fn storage_binding_range(&self) -> u64 {
         self.inner.storage_binding_range
     }
-
-    // --- Shader Library Management ---
 
     /// Register a shader library for use in shader imports.
     ///
@@ -1464,43 +1328,11 @@ impl Runtime {
                 bookkeeping: Arc::new(crate::parcel::PoolBookkeeping::new()),
                 owns_backend_device: true,
                 slang: Arc::new(OnceLock::new()),
-                shared_kernels: Arc::default(),
                 validation,
                 compute_partition_split,
                 storage_binding_range,
-                #[cfg(test)]
-                compile_gate: Arc::default(),
             }),
         })
-    }
-
-    /// Hold every background compile on this runtime at its start until the returned
-    /// guard drops.
-    #[cfg(test)]
-    pub(crate) fn hold_compiles(&self) -> CompileHold {
-        *self.inner.compile_gate.mode.lock().unwrap() = CompileMode::Held;
-        CompileHold(Arc::clone(&self.inner.compile_gate))
-    }
-
-    /// Run every background compile on this runtime inside the submit that starts it.
-    #[cfg(test)]
-    pub(crate) fn compile_inline(&self) {
-        *self.inner.compile_gate.mode.lock().unwrap() = CompileMode::Inline;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn compiles_inline(&self) -> bool {
-        *self.inner.compile_gate.mode.lock().unwrap() == CompileMode::Inline
-    }
-
-    /// Called by a background compile before it starts; returns once compiles are not held.
-    #[cfg(test)]
-    pub(crate) fn pass_compile_gate(&self) {
-        let gate = &self.inner.compile_gate;
-        let mut mode = gate.mode.lock().unwrap();
-        while *mode == CompileMode::Held {
-            mode = gate.released.wait(mode).unwrap();
-        }
     }
 
     #[doc(hidden)]
@@ -1533,19 +1365,12 @@ impl Drop for DeviceInner {
             owns_backend = self.owns_backend_device,
             "Dropping GPU device handle"
         );
-        // Wait for all GPU work on this device to complete before tearing down resources.
-        // Contexts must be dropped before DeviceInner; device_wait_idle is the device-wide fence.
-        // Skip if already lost: the hardware cannot make progress and destroy_device orders teardown.
         if let Ok(mut backend) = self.backend.lock() {
             if !backend.is_device_lost(self.handle) {
                 let _ = backend.device_wait_idle(self.handle);
             }
         }
-        // Drop all deferred payloads after the idle wait.
         self.vram_allocator.drain();
-        // The placement heap is owned per-`Context` and dropped in `ContextInner::drop`,
-        // which runs before this (contexts hold a `Runtime` clone, so they outlive nothing
-        // but are dropped first by users tearing down renderers before devices).
         if let Some(slang) = self.slang.get() {
             slang.flush_disk_cache();
         }
@@ -1707,7 +1532,6 @@ mod tests {
         let paths = device.get_shader_search_paths().unwrap();
         assert_eq!(paths.len(), 1);
 
-        // Verify goldy_exp files were written
         let goldy_file = paths[0].join("goldy_exp.slang");
         assert!(goldy_file.exists(), "goldy_exp.slang should exist at {:?}", goldy_file);
 

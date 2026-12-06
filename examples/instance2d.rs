@@ -1,12 +1,13 @@
 //! Per-instance data for the instancing example.
 
-#[goldy::gpu]
-#[derive(Debug, Default)]
-pub struct Instance2D {
-    pub position: [f32; 2],
-    pub rotation: f32,
-    pub scale: f32,
-    pub color: [f32; 4],
+goldy::gpu_struct! {
+    #[derive(Debug, Default)]
+    pub struct Instance2D {
+        pub position: [f32; 2],
+        pub rotation: f32,
+        pub scale: f32,
+        pub color: [f32; 4],
+    }
 }
 
 impl Instance2D {
