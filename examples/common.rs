@@ -5,13 +5,16 @@
 //! Optional: `NGPU_EXAMPLE_CAPTURE_FRAMES` (default 75), `NGPU_EXAMPLE_CAPTURE_FPS`
 //! (default 15), `NGPU_EXAMPLE_CAPTURE_WIDTH` / `HEIGHT` (default 640×480).
 //!
-//! Capture is file I/O plus a retained RGBA texture. Present still goes through
-//! [`SurfaceExchange`] / [`MemoryExchange`] in each example.
+//! [`Output`] renders into an offscreen target, then copies it to the swapchain
+//! or, in capture mode, reads it back through a [`ReadbackRing`].
 
-use ngpu::{
-    RenderPipeline, RenderPipelineDesc, Runtime, ShaderModule, SurfaceExchange, Texture, TextureFlags, TextureFormat,
-    TextureKind,
+use anyhow::ensure;
+use ngpu::api::{
+    CommandEncoder, Device, Maintain, Queue, RenderTarget, RenderTargetDesc, SubmissionIndex, Surface, Texture,
+    TextureDesc,
 };
+use ngpu::readback::ReadbackRing;
+use ngpu::{SurfaceConfig, TextureFlags, TextureFormat, TextureKind};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -75,36 +78,6 @@ impl FpsWindow {
         }
         Some((n as u64, span, n as f64 / span))
     }
-}
-
-/// Build or rebuild a render pipeline for a colour-target format.
-#[expect(dead_code)]
-pub fn render_pipeline(
-    device: &Runtime,
-    shader: &ShaderModule,
-    format: TextureFormat,
-    desc: RenderPipelineDesc,
-) -> anyhow::Result<RenderPipeline> {
-    RenderPipeline::new(
-        device,
-        shader,
-        shader,
-        &RenderPipelineDesc {
-            target_format: format,
-            ..desc
-        },
-    )
-}
-
-/// Build or rebuild a render pipeline using the surface's current format.
-#[expect(dead_code)]
-pub fn render_pipeline_for_surface(
-    device: &Runtime,
-    shader: &ShaderModule,
-    surface: &SurfaceExchange,
-    desc: RenderPipelineDesc,
-) -> anyhow::Result<RenderPipeline> {
-    render_pipeline(device, shader, surface.format(), desc)
 }
 
 /// True when this process should dump frames instead of opening a window.
@@ -177,21 +150,6 @@ impl CaptureDump {
         })
     }
 
-    /// In-memory frames only (e.g. `multi_window` panels before hstack).
-    pub fn memory(width: u32, height: u32) -> Self {
-        let fps = env_f32("NGPU_EXAMPLE_CAPTURE_FPS", 15.0);
-        Self {
-            path: PathBuf::new(),
-            writer: None,
-            last: None,
-            fps,
-            frames: u32::MAX,
-            written: 0,
-            width,
-            height,
-        }
-    }
-
     pub const fn width(&self) -> u32 {
         self.width
     }
@@ -257,43 +215,134 @@ impl CaptureDump {
     }
 }
 
-/// Retained RGBA8 texture for `copy_to_texture` plus a host claim on the capture path.
-#[expect(dead_code)]
-pub fn capture_readback(device: &Runtime, width: u32, height: u32) -> anyhow::Result<Texture> {
-    device.acquire_texture(
-        width,
-        height,
-        TextureFormat::Rgba8Unorm,
-        TextureKind::Direct,
-        TextureFlags::COPY_SRC | TextureFlags::COPY_DST,
-        None,
-    )
+struct Capture {
+    dump: CaptureDump,
+    texture: Texture,
+    ring: ReadbackRing,
+    pixels: Vec<u8>,
 }
 
-/// Horizontal concat of equal-sized packed RGBA panels (for `multi_window` capture).
-#[expect(dead_code)]
-pub fn hstack_rgba(panels: &[&[u8]], width: u32, height: u32) -> anyhow::Result<Vec<u8>> {
-    let row_bytes = width as usize * 4;
-    let panel_bytes = row_bytes * height as usize;
-    for (i, panel) in panels.iter().enumerate() {
-        anyhow::ensure!(
-            panel.len() == panel_bytes,
-            "hstack panel {i} is {} bytes, expected {panel_bytes}",
-            panel.len()
-        );
+enum Sink {
+    Window(Surface),
+    Capture(Box<Capture>),
+}
+
+/// Frame destination: window swapchain or capture dump, fed from one offscreen target.
+pub struct Output {
+    sink: Sink,
+    target: RenderTarget,
+}
+
+impl Output {
+    fn target_for(device: &Device, format: TextureFormat, (width, height): (u32, u32)) -> anyhow::Result<RenderTarget> {
+        Ok(device.create_render_target(&RenderTargetDesc {
+            width: width.max(1),
+            height: height.max(1),
+            format,
+            depth: None,
+        })?)
     }
-    let n = panels.len();
-    let mut out = vec![0u8; panel_bytes.saturating_mul(n)];
-    for y in 0..height as usize {
-        for (i, panel) in panels.iter().enumerate() {
-            let src = y * row_bytes;
-            let dst = y * row_bytes * n + i * row_bytes;
-            out[dst..dst + row_bytes].copy_from_slice(&panel[src..src + row_bytes]);
+
+    /// Window output; `queue` must be the queue that submits its frames.
+    pub fn window(device: &Device, queue: &Queue, window: &Window) -> anyhow::Result<Self> {
+        let surface = Surface::new(device, queue, window, SurfaceConfig::default())?;
+        let target = Self::target_for(device, surface.format()?, surface.size()?)?;
+        Ok(Self {
+            sink: Sink::Window(surface),
+            target,
+        })
+    }
+
+    /// Capture output configured by `NGPU_EXAMPLE_CAPTURE*`.
+    pub fn capture(device: &Device, queue: &Queue) -> anyhow::Result<Self> {
+        let dump = CaptureDump::from_env()?;
+        let (width, height) = dump.size();
+        let format = CaptureDump::format();
+        let texture = device.create_texture(&TextureDesc {
+            label: Some("capture"),
+            width,
+            height,
+            format,
+            kind: TextureKind::Direct,
+            flags: TextureFlags::COPY_SRC | TextureFlags::COPY_DST,
+        })?;
+        let ring = ReadbackRing::new(device, queue, width, height, format)?;
+        let pixels = vec![0; ring.byte_len()?];
+        let target = Self::target_for(device, format, (width, height))?;
+        Ok(Self {
+            sink: Sink::Capture(Box::new(Capture {
+                dump,
+                texture,
+                ring,
+                pixels,
+            })),
+            target,
+        })
+    }
+
+    pub const fn target(&self) -> &RenderTarget {
+        &self.target
+    }
+
+    pub fn format(&self) -> TextureFormat {
+        self.target.format()
+    }
+
+    pub const fn is_capture(&self) -> bool {
+        matches!(self.sink, Sink::Capture(_))
+    }
+
+    /// Virtual frame time in capture mode.
+    pub fn capture_dt(&self) -> Option<f32> {
+        match &self.sink {
+            Sink::Capture(capture) => Some(capture.dump.dt()),
+            Sink::Window(_) => None,
         }
     }
-    Ok(out)
-}
 
+    pub fn finished(&self) -> bool {
+        match &self.sink {
+            Sink::Capture(capture) => capture.dump.finished(),
+            Sink::Window(_) => false,
+        }
+    }
+
+    /// Surface size in window mode; no-op in capture mode.
+    pub fn resize(&mut self, device: &Device, width: u32, height: u32) -> anyhow::Result<()> {
+        if let Sink::Window(surface) = &self.sink {
+            surface.resize(width, height)?;
+            self.target = Self::target_for(device, self.target.format(), surface.size()?)?;
+        }
+        Ok(())
+    }
+
+    /// Append the output copy to `encoder`, submit, and present or dump the frame.
+    /// Returns the frame's submission.
+    pub fn present(&mut self, queue: &Queue, mut encoder: CommandEncoder) -> anyhow::Result<SubmissionIndex> {
+        let submitted = match &mut self.sink {
+            Sink::Window(surface) => {
+                let frame = surface.begin_frame()?;
+                encoder.copy_render_target_to_texture(&self.target, frame.texture());
+                let index = queue.submit([encoder.finish()?])?;
+                frame.present(Some(index))?
+            }
+            Sink::Capture(capture) => {
+                encoder.copy_render_target_to_texture(&self.target, &capture.texture);
+                let ticket = capture.ring.record_copy(&mut encoder, &capture.texture)?;
+                let index = queue.submit([encoder.finish()?])?;
+                capture.ring.commit(ticket, index)?;
+                queue.poll(Maintain::WaitForSubmission(index))?;
+                ensure!(
+                    capture.ring.try_read(ticket, &mut capture.pixels)?,
+                    "capture readback not ready"
+                );
+                capture.dump.write_rgba(&capture.pixels)?;
+                index
+            }
+        };
+        Ok(submitted)
+    }
+}
 /// Run limit in seconds from `NGPU_EXAMPLE_TIMEOUT` or `EXAMPLE_TIMEOUT`.
 pub fn run_limit_secs() -> Option<f64> {
     for key in ["NGPU_EXAMPLE_TIMEOUT", "EXAMPLE_TIMEOUT"] {

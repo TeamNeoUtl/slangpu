@@ -1,17 +1,20 @@
-//! Conway's Game of Life — two retained schemes, alternating resubmit.
+//! Conway's Game of Life — compute ping-pong into a fullscreen render pass.
 //!
-//! Ping-pong cell grids live in one retained record buffer (fields `"a"` / `"b"`).
-//! Orientation AB reads `a` and writes `b`; BA is the swap. Each is recorded once
-//! (and again on resize). Simulation steps alternate which scheme submits. Idle
-//! redraws skip submit and leave the last present on the surface.
+//! Two cell buffers alternate as read and write. Each step records one encoder:
+//! compute (read → write), then a render pass that draws the written buffer.
+//! Idle redraws skip the step and leave the last present on the surface.
 //!
 //! Run with: `cargo run --example game_of_life`
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
+use ngpu::api::{
+    Access, BindlessId, Buffer, BufferInitDesc, ComputePipeline, ComputePipelineDesc, Device, Queue, RenderPassDesc,
+    RenderPipeline, RenderPipelineDesc, ResourceBarrier, ShaderDesc, Stage, Usage,
+};
+use ngpu::types::ResourceAccess;
 use ngpu::{
-    Buffer, ComputePipeline, Context, Init, Instance, Lease, LeaseRenderTarget, NodeAccess, PrimitiveTopology,
-    RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, Submission,
-    SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction, VertexBufferLayout, field,
+    BufferFlags, BufferKind, Instance, PrimitiveTopology, RequestAdapterOptions, RuntimeDescriptor, TargetLoad,
+    VertexBufferLayout,
 };
 use std::sync::Arc;
 use winit::{
@@ -22,98 +25,28 @@ use winit::{
     window::{Window, WindowId},
 };
 mod common;
-use common::CaptureDump;
+use common::Output;
 
 const GRID_WIDTH: u32 = 128;
 const GRID_HEIGHT: u32 = 128;
 const CELL_COUNT: u32 = GRID_WIDTH * GRID_HEIGHT;
 
-fn record_scheme(
-    scheme: &mut Scheme,
-    cells: &Buffer,
-    read_field: &str,
-    write_field: &str,
-    compute_pipeline: &ComputePipeline,
-    render_pipeline: &RenderPipeline,
-    scene_rt: &Lease<LeaseRenderTarget>,
-) {
-    scheme
-        .node("game_of_life", compute_pipeline)
-        .with_parcel(&cells[read_field], NodeAccess::Read)
-        .with_parcel(&cells[write_field], NodeAccess::Overwrite)
-        .dispatch(GRID_WIDTH.div_ceil(8), GRID_HEIGHT.div_ceil(8), 1);
-
-    let mut pass = scheme.render_pass("game_of_life_render", scene_rt, TargetLoad::Discard);
-    pass.with_parcel(&cells[write_field], NodeAccess::Read);
-    pass.set_pipeline(render_pipeline);
-    pass.draw(0..3, 0..1);
-    pass.finish();
+fn binding(buffer: &Buffer, access: ResourceAccess) -> Result<BindlessId> {
+    buffer
+        .bindless_id(access)
+        .ok_or_else(|| anyhow!("cell buffer has no {access:?} binding"))
 }
 
-struct FrameBind<'a> {
-    format: TextureFormat,
-    width: u32,
-    height: u32,
-    surface: Option<&'a SurfaceExchange>,
-    readback: Option<&'a Texture>,
+const fn usage(access: Access, stage: Stage) -> Usage {
+    Usage { access, stage }
 }
 
-struct Recorded {
-    scheme: Scheme,
-    present: Option<Transaction>,
-}
-
-fn bind_frame(
-    scheme: &mut Scheme,
-    scene_rt: &Lease<LeaseRenderTarget>,
-    bind: &FrameBind<'_>,
-) -> anyhow::Result<Option<Transaction>> {
-    if let Some(surface) = bind.surface {
-        let present = surface.bind_render_target(scheme, scene_rt)?;
-        Ok(Some(present))
-    } else {
-        let readback = bind.readback.expect("capture readback");
-        scheme.copy_to_texture(scene_rt, readback)?;
-
-        Ok(None)
+fn write_to_read(buffer: &Buffer, stage: Stage) -> ResourceBarrier<'_> {
+    ResourceBarrier::Buffer {
+        buffer,
+        before: usage(Access::Write, Stage::Compute),
+        after: usage(Access::Read, stage),
     }
-}
-
-fn build_scheme(
-    ctx: &Context,
-    cells: &Buffer,
-    read_field: &str,
-    write_field: &str,
-    compute_pipeline: &ComputePipeline,
-    render_pipeline: &RenderPipeline,
-    bind: &FrameBind<'_>,
-) -> anyhow::Result<Recorded> {
-    let mut scheme = Scheme::new(ctx);
-    let scene_rt = ctx.lease_render_target(bind.width.max(1), bind.height.max(1), bind.format, None)?;
-    record_scheme(
-        &mut scheme,
-        cells,
-        read_field,
-        write_field,
-        compute_pipeline,
-        render_pipeline,
-        &scene_rt,
-    );
-    let present = bind_frame(&mut scheme, &scene_rt, bind)?;
-    Ok(Recorded { scheme, present })
-}
-
-fn build_schemes(
-    ctx: &Context,
-    cells: &Buffer,
-    compute_pipeline: &ComputePipeline,
-    render_pipeline: &RenderPipeline,
-    bind: &FrameBind<'_>,
-) -> anyhow::Result<(Recorded, Recorded)> {
-    Ok((
-        build_scheme(ctx, cells, "a", "b", compute_pipeline, render_pipeline, bind)?,
-        build_scheme(ctx, cells, "b", "a", compute_pipeline, render_pipeline, bind)?,
-    ))
 }
 
 fn create_initial_state() -> Vec<u32> {
@@ -211,122 +144,77 @@ struct App {
     state: Option<RenderState>,
 }
 
+#[derive(Default)]
+struct App {
+    state: Option<RenderState>,
+}
+
 struct RenderState {
     window: Option<Arc<Window>>,
-    ctx: Context,
-    surface: Option<SurfaceExchange>,
-    capture: Option<CaptureDump>,
-    readback: Option<Texture>,
-    scheme_ab: Scheme,
-    scheme_ba: Scheme,
-    present_ab: Option<Transaction>,
-    present_ba: Option<Transaction>,
+    device: Device,
+    queue: Queue,
+    output: Output,
     compute_pipeline: ComputePipeline,
     render_pipeline: RenderPipeline,
-    cells: Buffer,
-    use_buffer_a: bool,
+    cells: [Buffer; 2],
+    read_index: usize,
     frame_count: u32,
     last_update: std::time::Instant,
     start_time: std::time::Instant,
 }
 
 impl RenderState {
-    fn target(&self) -> (TextureFormat, u32, u32) {
-        if let Some(surface) = &self.surface {
-            let (width, height) = surface.size();
-            (surface.format(), width, height)
-        } else {
-            let capture = self.capture.as_ref().expect("capture dump");
-            let (width, height) = capture.size();
-            (CaptureDump::format(), width, height)
-        }
-    }
-
     fn capture_done(&self) -> bool {
-        self.capture.as_ref().is_none_or(CaptureDump::finished)
-    }
-
-    fn record_orientations(&mut self) -> Result<()> {
-        let (format, width, height) = self.target();
-        let bind = FrameBind {
-            format,
-            width,
-            height,
-            surface: self.surface.as_ref(),
-            readback: self.readback.as_ref(),
-        };
-        let (ab, ba) = build_schemes(
-            &self.ctx,
-            &self.cells,
-            &self.compute_pipeline,
-            &self.render_pipeline,
-            &bind,
-        )?;
-        self.scheme_ab = ab.scheme;
-        self.present_ab = ab.present;
-        self.scheme_ba = ba.scheme;
-        self.present_ba = ba.present;
-        Ok(())
+        self.output.finished()
     }
 
     fn new(window: Option<Arc<Window>>) -> Result<Self> {
         let instance = Instance::new()?;
-        let device = Arc::new(
-            instance
-                .request_adapter(&RequestAdapterOptions::default())?
-                .request_runtime(&RuntimeDescriptor::default())?,
-        );
-        let ctx = device.create_context()?;
+        let runtime = instance
+            .request_adapter(&RequestAdapterOptions::default())?
+            .request_runtime(&RuntimeDescriptor::default())?;
+        let (device, queue) = Device::new(runtime)?;
 
-        let (surface, capture, readback, format, width, height) = if let Some(window) = window.as_deref() {
-            let surface = SurfaceExchange::new(&ctx, window, SurfaceConfig::default())?;
-            let format = surface.format();
-            let (width, height) = surface.size();
-            (Some(surface), None, None, format, width, height)
-        } else {
-            let capture = CaptureDump::from_env()?;
-            let (width, height) = capture.size();
-            let readback = common::capture_readback(&device, width, height)?;
-            (
-                None,
-                Some(capture),
-                Some(readback),
-                CaptureDump::format(),
-                width,
-                height,
-            )
+        let output = match window.as_deref() {
+            Some(window) => Output::window(&device, &queue, window)?,
+            None => Output::capture(&device, &queue)?,
         };
 
-        let compute_shader = ShaderModule::from_slang(&device, include_str!("../shaders/game_of_life.slang"))?;
-        let render_shader = ShaderModule::from_slang(&device, include_str!("../shaders/game_of_life_render.slang"))?;
+        let compute_shader = device.create_shader(&ShaderDesc {
+            label: Some("game_of_life"),
+            source: include_str!("../shaders/game_of_life.slang"),
+            gpu_types: &[],
+        })?;
+        let render_shader = device.create_shader(&ShaderDesc {
+            label: Some("game_of_life_render"),
+            source: include_str!("../shaders/game_of_life_render.slang"),
+            gpu_types: &[],
+        })?;
 
         let initial_state = create_initial_state();
-        let cells = device.acquire_record([
-            field("a", Init::data(&initial_state)),
-            field("b", Init::data(&initial_state)),
-        ])?;
-
-        let compute_pipeline = ComputePipeline::new(&device, &compute_shader)?;
-        let render_pipeline = RenderPipeline::new(
-            &device,
-            &render_shader,
-            &render_shader,
-            &RenderPipelineDesc {
-                vertex_layout: VertexBufferLayout::default(),
-                topology: PrimitiveTopology::TriangleList,
-                target_format: format,
-                ..Default::default()
-            },
-        )?;
-
-        let bind = FrameBind {
-            format,
-            width,
-            height,
-            surface: surface.as_ref(),
-            readback: readback.as_ref(),
+        let create_cells = || {
+            device.create_buffer_init(&BufferInitDesc {
+                label: Some("cells"),
+                contents: bytemuck::cast_slice(&initial_state),
+                kind: BufferKind::Scattered,
+                element_stride: Some(4),
+                flags: BufferFlags::empty(),
+            })
         };
-        let (ab, ba) = build_schemes(&ctx, &cells, &compute_pipeline, &render_pipeline, &bind)?;
+        let cells = [create_cells()?, create_cells()?];
+
+        let compute_pipeline = device.create_compute_pipeline(&ComputePipelineDesc {
+            label: Some("game_of_life"),
+            shader: &compute_shader,
+        })?;
+        let render_pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+            vertex: &render_shader,
+            fragment: &render_shader,
+            vertex_layout: VertexBufferLayout::default(),
+            topology: PrimitiveTopology::TriangleList,
+            target_format: output.format(),
+            depth_stencil: None,
+        })?;
 
         println!("Game of Life initialized: {GRID_WIDTH}x{GRID_HEIGHT} grid");
         println!("Features Gosper Glider Gun + random cells");
@@ -334,67 +222,63 @@ impl RenderState {
 
         Ok(Self {
             window,
-            ctx,
-            surface,
-            capture,
-            readback,
-            scheme_ab: ab.scheme,
-            scheme_ba: ba.scheme,
-            present_ab: ab.present,
-            present_ba: ba.present,
+            device,
+            queue,
+            output,
             compute_pipeline,
             render_pipeline,
             cells,
-            use_buffer_a: true,
+            read_index: 0,
             frame_count: 0,
             last_update: std::time::Instant::now(),
             start_time: std::time::Instant::now(),
         })
     }
 
-    fn settle(
-        present: Option<&Transaction>,
-        readback: Option<&Texture>,
-        capture: Option<&mut CaptureDump>,
-        submission: &mut Submission,
-    ) -> Result<()> {
-        if let Some(present) = present {
-            (submission >> present).take()?;
-        } else {
-            let pixels = (submission >> readback.expect("capture readback"))
-                .take::<u8>()?
-                .to_vec();
-            capture.expect("capture dump").write_rgba(&pixels)?;
-        }
-        Ok(())
-    }
-
     fn step(&mut self) -> Result<()> {
-        if self.use_buffer_a {
-            let mut submission = self.scheme_ab.submit()?;
-            Self::settle(
-                self.present_ab.as_ref(),
-                self.readback.as_ref(),
-                self.capture.as_mut(),
-                &mut submission,
-            )?;
-        } else {
-            let mut submission = self.scheme_ba.submit()?;
-            Self::settle(
-                self.present_ba.as_ref(),
-                self.readback.as_ref(),
-                self.capture.as_mut(),
-                &mut submission,
-            )?;
+        let (read, write) = (&self.cells[self.read_index], &self.cells[1 - self.read_index]);
+        let mut encoder = self.device.create_command_encoder(Some("game_of_life"));
+        encoder.barrier(&[
+            write_to_read(read, Stage::Compute),
+            ResourceBarrier::Buffer {
+                buffer: write,
+                before: usage(Access::Read, Stage::Render),
+                after: usage(Access::Write, Stage::Compute),
+            },
+        ]);
+        {
+            let mut pass = encoder.begin_compute_pass(Some("game_of_life"));
+            pass.set_pipeline(&self.compute_pipeline);
+            pass.set_bindings(
+                &[
+                    binding(read, ResourceAccess::Read)?,
+                    binding(write, ResourceAccess::Write)?,
+                ],
+                &[],
+            );
+            pass.dispatch_workgroups(GRID_WIDTH.div_ceil(8), GRID_HEIGHT.div_ceil(8), 1);
         }
-        self.use_buffer_a = !self.use_buffer_a;
+        encoder.barrier(&[write_to_read(write, Stage::Render)]);
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDesc {
+                label: Some("game_of_life_render"),
+                target: self.output.target(),
+                load: TargetLoad::Discard,
+                depth_clear: None,
+            });
+            pass.set_pipeline(&self.render_pipeline);
+            pass.set_bindings(&[binding(write, ResourceAccess::Read)?], &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.output.present(&self.queue, encoder)?;
+        self.read_index = 1 - self.read_index;
         Ok(())
     }
 
     fn render(&mut self) -> Result<()> {
         let now = std::time::Instant::now();
         let should_step =
-            self.capture.is_some() || self.frame_count == 0 || now.duration_since(self.last_update).as_millis() > 33;
+            self.output.is_capture() || self.frame_count == 0 || now.duration_since(self.last_update).as_millis() > 33;
 
         if should_step {
             self.last_update = now;
@@ -468,16 +352,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Resized(size) => {
                 if let Some(state) = &mut self.state {
-                    if size.width > 0 && size.height > 0 {
-                        let Some(surface) = state.surface.as_ref() else {
-                            return;
-                        };
-                        if let Err(e) = surface.resize(size.width, size.height) {
-                            tracing::error!("Failed to resize surface: {e}");
-                            return;
-                        }
-                        if let Err(e) = state.record_orientations() {
-                            tracing::error!("Failed to rerecord schemes: {e}");
+                    if size.width > 0 && size.height > 0 && !state.output.is_capture() {
+                        if let Err(e) = state.output.resize(&state.device, size.width, size.height) {
+                            tracing::error!("Failed to resize output: {e}");
                             return;
                         }
                         state.last_update = std::time::Instant::now()

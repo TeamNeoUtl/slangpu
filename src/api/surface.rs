@@ -166,7 +166,6 @@ mod tests {
         fn window_handle(
             &self,
         ) -> std::result::Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-            // SAFETY: Web ハンドル（id 0）は実体を参照しない。モックバックエンドは値を読まない。
             Ok(unsafe {
                 raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Web(
                     raw_window_handle::WebWindowHandle::new(0),
@@ -179,7 +178,6 @@ mod tests {
         fn display_handle(
             &self,
         ) -> std::result::Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
-            // SAFETY: Web ディスプレイハンドルは実体を参照しない。
             Ok(unsafe {
                 raw_window_handle::DisplayHandle::borrow_raw(raw_window_handle::RawDisplayHandle::Web(
                     raw_window_handle::WebDisplayHandle::new(),

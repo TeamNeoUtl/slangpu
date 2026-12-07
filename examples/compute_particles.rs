@@ -1,15 +1,19 @@
 //! GPU Particle Simulation Example
 //!
-//! Demonstrates retained scheme with compute dispatch → offscreen render → copy-to-present.
+//! Demonstrates compute dispatch → offscreen render pass → copy to the output.
 //!
 //! Run with: `cargo run --example compute_particles`
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
+use ngpu::api::{
+    Access, BindlessId, Buffer, BufferDesc, BufferInitDesc, ComputePipeline, ComputePipelineDesc, Device, Maintain,
+    Queue, RenderPassDesc, RenderPipeline, RenderPipelineDesc, ResourceBarrier, ShaderDesc, Stage, SubmissionIndex,
+    Usage,
+};
+use ngpu::types::ResourceAccess;
 use ngpu::{
-    Buffer, BufferFlags, BufferKind, Color, ComputePipeline, DepositTarget, DepositTransaction, Instance, Lease,
-    LeaseRenderTarget, MemoryExchange, NodeAccess, PrimitiveTopology, RenderPipeline, RenderPipelineDesc,
-    RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
-    Texture, TextureFormat, Transaction, VertexBufferLayout,
+    BufferFlags, BufferKind, Color, Instance, PrimitiveTopology, RequestAdapterOptions, RuntimeDescriptor, TargetLoad,
+    VertexBufferLayout,
 };
 use std::sync::Arc;
 use winit::{
@@ -20,7 +24,7 @@ use winit::{
     window::{Window, WindowId},
 };
 mod common;
-use common::CaptureDump;
+use common::Output;
 
 const NUM_PARTICLES: u32 = 1024;
 
@@ -35,6 +39,40 @@ ngpu::gpu_struct! {
     struct SimParams {
         delta_time: f32,
     }
+}
+
+fn binding(buffer: &Buffer, access: ResourceAccess) -> Result<BindlessId> {
+    buffer
+        .bindless_id(access)
+        .ok_or_else(|| anyhow!("buffer has no {access:?} binding"))
+}
+
+const fn usage(access: Access, stage: Stage) -> Usage {
+    Usage { access, stage }
+}
+
+fn initial_particles() -> Vec<Particle> {
+    (0..NUM_PARTICLES)
+        .map(|i| {
+            let t = i as f32 / NUM_PARTICLES as f32;
+            let angle = t * std::f32::consts::TAU * 5.0;
+            let radius = t.mul_add(0.6, 0.1);
+
+            let noise_x = ((i * 17) % 100) as f32 / 100.0 - 0.5;
+            let noise_y = ((i * 31) % 100) as f32 / 100.0 - 0.5;
+
+            Particle {
+                position: [
+                    noise_x.mul_add(0.1, radius * angle.cos()),
+                    noise_y.mul_add(0.1, radius * angle.sin()),
+                ],
+                velocity: [
+                    noise_x.mul_add(0.2, angle.sin() * 0.3),
+                    noise_y.mul_add(0.2, -angle.cos() * 0.3),
+                ],
+            }
+        })
+        .collect()
 }
 
 fn main() -> Result<()> {
@@ -69,261 +107,163 @@ struct App {
 
 struct RenderState {
     window: Option<Arc<Window>>,
-    device: Arc<ngpu::Runtime>,
-    ctx: ngpu::Context,
-    surface: Option<SurfaceExchange>,
-    capture: Option<CaptureDump>,
-    readback: Option<Texture>,
-    present: Option<Transaction>,
-    scheme: Scheme,
-    scene_rt: Lease<LeaseRenderTarget>,
+    device: Device,
+    queue: Queue,
+    output: Output,
     compute_pipeline: ComputePipeline,
-    render_shader: ShaderModule,
     render_pipeline: RenderPipeline,
     particle_buffer: Buffer,
     params_buffer: Buffer,
-    upload_scheme: Scheme,
-    params_deposit: DepositTransaction,
+    last_submission: Option<SubmissionIndex>,
     frame_count: u32,
     start_time: std::time::Instant,
     last_frame_time: std::time::Instant,
 }
 
 impl RenderState {
-    fn create_render_pipeline(
-        device: &ngpu::Runtime,
-        render_shader: &ShaderModule,
-        format: TextureFormat,
-    ) -> Result<RenderPipeline> {
-        common::render_pipeline(
-            device,
-            render_shader,
-            format,
-            RenderPipelineDesc {
-                vertex_layout: VertexBufferLayout::empty(),
-                topology: PrimitiveTopology::TriangleList,
-                ..Default::default()
-            },
-        )
-    }
-
-    fn bind_frame(
-        scheme: &mut Scheme,
-        scene_rt: &Lease<LeaseRenderTarget>,
-        surface: Option<&SurfaceExchange>,
-        readback: Option<&Texture>,
-    ) -> anyhow::Result<Option<Transaction>> {
-        if let Some(surface) = surface {
-            let present = surface.bind_render_target(scheme, scene_rt)?;
-            Ok(Some(present))
-        } else {
-            let readback = readback.expect("capture readback");
-            scheme.copy_to_texture(scene_rt, readback)?;
-
-            Ok(None)
-        }
-    }
-
-    fn record_scheme(
-        scheme: &mut Scheme,
-        compute_pipeline: &ComputePipeline,
-        render_pipeline: &RenderPipeline,
-        particle_buffer: &Buffer,
-        params_buffer: &Buffer,
-        scene_rt: &Lease<LeaseRenderTarget>,
-    ) {
-        scheme
-            .node("update_particles", compute_pipeline)
-            .with_parcel(particle_buffer, NodeAccess::ReadWrite)
-            .with_parcel(params_buffer, NodeAccess::Read)
-            .dispatch(NUM_PARTICLES.div_ceil(64), 1, 1);
-
-        let bg_color = Color {
-            r: 0.03,
-            g: 0.02,
-            b: 0.08,
-            a: 1.0,
-        };
-
-        let mut pass = scheme.render_pass("particles", scene_rt, TargetLoad::Clear(bg_color));
-        pass.with_parcel(particle_buffer, NodeAccess::Read);
-        pass.set_pipeline(render_pipeline);
-        pass.draw(0..6, 0..NUM_PARTICLES);
-        pass.finish();
-    }
-
-    fn target(&self) -> (TextureFormat, u32, u32) {
-        if let Some(surface) = &self.surface {
-            let (width, height) = surface.size();
-            (surface.format(), width, height)
-        } else {
-            let capture = self.capture.as_ref().expect("capture dump");
-            let (width, height) = capture.size();
-            (CaptureDump::format(), width, height)
-        }
-    }
-
     fn capture_done(&self) -> bool {
-        self.capture.as_ref().is_none_or(CaptureDump::finished)
-    }
-
-    fn rerecord_scheme(&mut self) {
-        let mut scheme = Scheme::new(&self.ctx);
-        let (format, width, height) = self.target();
-        if let Ok(rt) = self.ctx.lease_render_target(width.max(1), height.max(1), format, None) {
-            self.scene_rt = rt;
-            Self::record_scheme(
-                &mut scheme,
-                &self.compute_pipeline,
-                &self.render_pipeline,
-                &self.particle_buffer,
-                &self.params_buffer,
-                &self.scene_rt,
-            );
-            if let Ok(present) = Self::bind_frame(
-                &mut scheme,
-                &self.scene_rt,
-                self.surface.as_ref(),
-                self.readback.as_ref(),
-            ) {
-                self.present = present;
-                self.scheme = scheme;
-            }
-        }
+        self.output.finished()
     }
 
     fn new(window: Option<Arc<Window>>) -> Result<Self> {
         let instance = Instance::new()?;
-        let device = Arc::new(
-            instance
-                .request_adapter(&RequestAdapterOptions::default())?
-                .request_runtime(&RuntimeDescriptor::default())?,
-        );
-        let ctx = device.create_context()?;
+        let runtime = instance
+            .request_adapter(&RequestAdapterOptions::default())?
+            .request_runtime(&RuntimeDescriptor::default())?;
+        let (device, queue) = Device::new(runtime)?;
 
-        let (surface, capture, readback, format, width, height) = if let Some(window) = window.as_deref() {
-            let surface = SurfaceExchange::new(&ctx, window, SurfaceConfig::default())?;
-            let format = surface.format();
-            let (width, height) = surface.size();
-            (Some(surface), None, None, format, width, height)
-        } else {
-            let capture = CaptureDump::from_env()?;
-            let (width, height) = capture.size();
-            let readback = common::capture_readback(&device, width, height)?;
-            (
-                None,
-                Some(capture),
-                Some(readback),
-                CaptureDump::format(),
-                width,
-                height,
-            )
+        let output = match window.as_deref() {
+            Some(window) => Output::window(&device, &queue, window)?,
+            None => Output::capture(&device, &queue)?,
         };
 
-        let compute_shader = ShaderModule::from_slang_with_gpu_types(
-            &device,
-            include_str!("../shaders/particle_update.slang"),
-            &[Particle::GPU_TYPE, SimParams::GPU_TYPE],
-        )?;
-        let render_shader = ShaderModule::from_slang_with_gpu_types(
-            &device,
-            include_str!("../shaders/particle_render.slang"),
-            &[Particle::GPU_TYPE],
-        )?;
+        let compute_shader = device.create_shader(&ShaderDesc {
+            label: Some("particle_update"),
+            source: include_str!("../shaders/particle_update.slang"),
+            gpu_types: &[Particle::GPU_TYPE, SimParams::GPU_TYPE],
+        })?;
+        let render_shader = device.create_shader(&ShaderDesc {
+            label: Some("particle_render"),
+            source: include_str!("../shaders/particle_render.slang"),
+            gpu_types: &[Particle::GPU_TYPE],
+        })?;
 
-        let mut particles = Vec::with_capacity(NUM_PARTICLES as usize);
-        for i in 0..NUM_PARTICLES {
-            let t = i as f32 / NUM_PARTICLES as f32;
-            let angle = t * std::f32::consts::TAU * 5.0;
-            let radius = t.mul_add(0.6, 0.1);
+        let particle_buffer = device.create_buffer_init(&BufferInitDesc {
+            label: Some("particles"),
+            contents: bytemuck::cast_slice(&initial_particles()),
+            kind: BufferKind::Scattered,
+            element_stride: u32::try_from(size_of::<Particle>()).ok(),
+            flags: BufferFlags::empty(),
+        })?;
+        let params_buffer = device.create_buffer(&BufferDesc {
+            label: Some("sim_params"),
+            size: size_of::<SimParams>() as u64,
+            kind: BufferKind::Broadcast,
+            element_stride: None,
+            flags: BufferFlags::empty(),
+        })?;
 
-            let noise_x = ((i * 17) % 100) as f32 / 100.0 - 0.5;
-            let noise_y = ((i * 31) % 100) as f32 / 100.0 - 0.5;
+        let compute_pipeline = device.create_compute_pipeline(&ComputePipelineDesc {
+            label: Some("particle_update"),
+            shader: &compute_shader,
+        })?;
+        let render_pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+            vertex: &render_shader,
+            fragment: &render_shader,
+            vertex_layout: VertexBufferLayout::empty(),
+            topology: PrimitiveTopology::TriangleList,
+            target_format: output.format(),
+            depth_stencil: None,
+        })?;
 
-            particles.push(Particle {
-                position: [
-                    noise_x.mul_add(0.1, radius * angle.cos()),
-                    noise_y.mul_add(0.1, radius * angle.sin()),
-                ],
-                velocity: [
-                    noise_x.mul_add(0.2, angle.sin() * 0.3),
-                    noise_y.mul_add(0.2, -angle.cos() * 0.3),
-                ],
-            });
-        }
-
-        let particle_buffer = device.acquire_buffer_with_data(&particles, BufferKind::Scattered)?;
-        let params_buffer = device.acquire_buffer_sized::<SimParams>(1, BufferKind::Broadcast, BufferFlags::empty())?;
-
-        let compute_pipeline = ComputePipeline::new(&device, &compute_shader)?;
-        let render_pipeline = Self::create_render_pipeline(&device, &render_shader, format)?;
-
-        let mut scheme = Scheme::new(&ctx);
-        let scene_rt = ctx.lease_render_target(width.max(1), height.max(1), format, None)?;
-        Self::record_scheme(
-            &mut scheme,
-            &compute_pipeline,
-            &render_pipeline,
-            &particle_buffer,
-            &params_buffer,
-            &scene_rt,
-        );
-        let present = Self::bind_frame(&mut scheme, &scene_rt, surface.as_ref(), readback.as_ref())?;
-
-        let mut upload_scheme = Scheme::new(&ctx);
-        let params_deposit = MemoryExchange::new(&ctx).bind_deposit(
-            &mut upload_scheme,
-            DepositTarget::buffer_elements::<SimParams>(&params_buffer, 1),
-        )?;
-
-        println!("Created compute particles example with {NUM_PARTICLES} particles (Scheme + Present)");
+        println!("Created compute particles example with {NUM_PARTICLES} particles");
 
         Ok(Self {
             window,
             device,
-            ctx,
-            surface,
-            capture,
-            readback,
-            present,
-            scheme,
-            scene_rt,
+            queue,
+            output,
             compute_pipeline,
-            render_shader,
             render_pipeline,
             particle_buffer,
             params_buffer,
-            upload_scheme,
-            params_deposit,
+            last_submission: None,
             frame_count: 0,
             start_time: std::time::Instant::now(),
             last_frame_time: std::time::Instant::now(),
         })
     }
 
+    /// Writes `dt` after the previous submission finished reading the parameters.
+    fn upload_params(&self, dt: f32) -> Result<()> {
+        if let Some(previous) = self.last_submission {
+            self.queue.poll(Maintain::WaitForSubmission(previous))?;
+        }
+        self.queue.write_buffer(
+            &self.params_buffer,
+            0,
+            bytemuck::bytes_of(&SimParams { delta_time: dt }),
+        )?;
+        Ok(())
+    }
+
+    fn record(&self) -> Result<ngpu::api::CommandEncoder> {
+        let particles = &self.particle_buffer;
+        let mut encoder = self.device.create_command_encoder(Some("particles"));
+        encoder.barrier(&[ResourceBarrier::Buffer {
+            buffer: particles,
+            before: usage(Access::Read, Stage::Render),
+            after: usage(Access::Write, Stage::Compute),
+        }]);
+        {
+            let mut pass = encoder.begin_compute_pass(Some("update_particles"));
+            pass.set_pipeline(&self.compute_pipeline);
+            pass.set_bindings(
+                &[
+                    binding(particles, ResourceAccess::ReadWrite)?,
+                    binding(&self.params_buffer, ResourceAccess::Read)?,
+                ],
+                &[],
+            );
+            pass.dispatch_workgroups(NUM_PARTICLES.div_ceil(64), 1, 1);
+        }
+        encoder.barrier(&[ResourceBarrier::Buffer {
+            buffer: particles,
+            before: usage(Access::Write, Stage::Compute),
+            after: usage(Access::Read, Stage::Render),
+        }]);
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDesc {
+                label: Some("particles"),
+                target: self.output.target(),
+                load: TargetLoad::Clear(Color {
+                    r: 0.03,
+                    g: 0.02,
+                    b: 0.08,
+                    a: 1.0,
+                }),
+                depth_clear: None,
+            });
+            pass.set_pipeline(&self.render_pipeline);
+            pass.set_bindings(&[binding(particles, ResourceAccess::Read)?], &[]);
+            pass.draw(0..6, 0..NUM_PARTICLES);
+        }
+        Ok(encoder)
+    }
+
     fn render(&mut self) -> Result<()> {
         self.frame_count += 1;
 
-        let dt = if let Some(capture) = &self.capture {
-            capture.dt()
-        } else {
-            self.last_frame_time.elapsed().as_secs_f32()
-        }
-        .min(0.05);
+        let dt = self
+            .output
+            .capture_dt()
+            .unwrap_or_else(|| self.last_frame_time.elapsed().as_secs_f32())
+            .min(0.05);
         self.last_frame_time = std::time::Instant::now();
 
-        (&self.params_deposit << &SimParams { delta_time: dt })?;
-        self.upload_scheme.submit()?;
-
-        let mut submission = self.scheme.submit()?;
-        if let Some(present) = &self.present {
-            (&mut submission >> present).take()?;
-        } else {
-            let pixels = (&mut submission >> self.readback.as_ref().unwrap())
-                .take::<u8>()?
-                .to_vec();
-            self.capture.as_mut().unwrap().write_rgba(&pixels)?;
-        }
+        self.upload_params(dt)?;
+        let encoder = self.record()?;
+        self.last_submission = Some(self.output.present(&self.queue, encoder)?);
 
         if let Some(window) = &self.window {
             window.request_redraw();
@@ -389,22 +329,10 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Resized(size) => {
                 if let Some(state) = &mut self.state {
-                    if size.width > 0 && size.height > 0 {
-                        let Some(surface) = state.surface.as_ref() else {
-                            return;
-                        };
-                        let (prev_w, prev_h) = surface.size();
-                        if size.width == prev_w && size.height == prev_h {
-                            return;
+                    if size.width > 0 && size.height > 0 && !state.output.is_capture() {
+                        if let Err(e) = state.output.resize(&state.device, size.width, size.height) {
+                            tracing::error!("Failed to resize output: {e}");
                         }
-                        let _ = surface.resize(size.width, size.height);
-                        let format = surface.format();
-                        if let Ok(pipeline) =
-                            RenderState::create_render_pipeline(&state.device, &state.render_shader, format)
-                        {
-                            state.render_pipeline = pipeline;
-                        }
-                        state.rerecord_scheme();
                     }
                 }
             }

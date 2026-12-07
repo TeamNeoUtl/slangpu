@@ -5,7 +5,7 @@
 
 use super::Result;
 use super::pipeline::{ComputePipeline, RayTracingPipeline};
-use super::resource::{Buffer, Texture, TextureDataLayout};
+use super::resource::{BindlessId, Buffer, Texture, TextureDataLayout};
 use crate::backend::{GpuCommand, GraphCommand};
 use crate::error::NgpuError;
 use crate::runtime::Runtime;
@@ -162,10 +162,10 @@ impl CommandEncoder {
         self.fail(NgpuError::Validation(message.to_owned()));
     }
 
-    fn bind_words(&mut self, words: &[u32]) {
-        if !words.is_empty() {
+    fn bind(&mut self, resources: &[BindlessId], words: &[u32]) {
+        if !resources.is_empty() || !words.is_empty() {
             self.push(GpuCommand::BindResourcesRaw {
-                indices: Vec::new(),
+                indices: resources.iter().map(|id| id.get()).collect(),
                 user: words.to_vec(),
                 frame_table_base: 0,
             });
@@ -376,7 +376,20 @@ impl ComputePass<'_> {
             self.encoder.fail_validation("set_push_constants before set_pipeline");
             return;
         }
-        self.encoder.bind_words(words);
+        self.encoder.bind(&[], words);
+    }
+
+    /// リソースと user words を設定する。
+    ///
+    /// `resources` はシェーダ宣言順のリソーススロット（`Scattered<T>` / `Broadcast` /
+    /// テクスチャ / サンプラ）に対応する。frame table への配置は提出時に行う。
+    /// 両方空なら何も記録しない。
+    pub fn set_bindings(&mut self, resources: &[BindlessId], words: &[u32]) {
+        if !self.pipeline_bound {
+            self.encoder.fail_validation("set_bindings before set_pipeline");
+            return;
+        }
+        self.encoder.bind(resources, words);
     }
 
     /// ワークグループ数を直接指定してディスパッチする。
@@ -433,7 +446,20 @@ impl RayTracingPass<'_> {
             self.encoder.fail_validation("set_push_constants before set_pipeline");
             return;
         }
-        self.encoder.bind_words(words);
+        self.encoder.bind(&[], words);
+    }
+
+    /// リソースと user words を設定する。
+    ///
+    /// `resources` はシェーダ宣言順のリソーススロット（`Scattered<T>` / `Broadcast` /
+    /// テクスチャ / サンプラ）に対応する。frame table への配置は提出時に行う。
+    /// 両方空なら何も記録しない。
+    pub fn set_bindings(&mut self, resources: &[BindlessId], words: &[u32]) {
+        if !self.pipeline_bound {
+            self.encoder.fail_validation("set_bindings before set_pipeline");
+            return;
+        }
+        self.encoder.bind(resources, words);
     }
 
     /// レイ数（ワークグループではない）を指定して `TraceRays` する。

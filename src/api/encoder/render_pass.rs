@@ -1,7 +1,7 @@
 //! レンダーパスの記録。`Drop` でパスを確定し、エンコーダへ 1 つの描画セグメントとして追加する。
 
 use super::CommandEncoder;
-use crate::api::{Buffer, RenderPipeline, RenderTarget};
+use crate::api::{BindlessId, Buffer, RenderPipeline, RenderTarget};
 use crate::backend::{GraphCommand, RenderCommand};
 use crate::types::{IndexFormat, TargetLoad};
 use std::ops::Range;
@@ -72,9 +72,21 @@ impl RenderPass<'_> {
         if !self.require_pipeline("set_push_constants") {
             return;
         }
-        if !words.is_empty() {
+        self.bind(&[], words);
+    }
+
+    /// リソースと user words を設定する。`resources` はシェーダ宣言順のスロットに対応する。
+    pub fn set_bindings(&mut self, resources: &[BindlessId], words: &[u32]) {
+        if !self.require_pipeline("set_bindings") {
+            return;
+        }
+        self.bind(resources, words);
+    }
+
+    fn bind(&mut self, resources: &[BindlessId], words: &[u32]) {
+        if !resources.is_empty() || !words.is_empty() {
             self.commands.push(RenderCommand::BindResourcesRaw {
-                indices: Vec::new(),
+                indices: resources.iter().map(|id| id.get()).collect(),
                 user: words.to_vec(),
                 frame_table_base: 0,
             });

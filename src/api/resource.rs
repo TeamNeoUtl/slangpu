@@ -371,12 +371,14 @@ impl Texture {
 }
 
 /// [`Device::create_shader`](super::Device::create_shader) の記述子。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct ShaderDesc<'a> {
     /// デバッグ名。
     pub label: Option<&'a str>,
     /// Slang ソース。
     pub source: &'a str,
+    /// ソースへ注入する Rust 定義の GPU 型。
+    pub gpu_types: &'a [crate::slang::GpuType<'a>],
 }
 
 struct SamplerShared {

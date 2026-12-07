@@ -84,7 +84,11 @@ impl Device {
     /// ソースのコンパイルに失敗した場合。
     pub fn create_shader(&self, desc: &ShaderDesc<'_>) -> Result<ShaderModule> {
         tracing::trace!(label = ?desc.label, "creating shader");
-        Ok(ShaderModule::from_slang(&self.runtime, desc.source)?)
+        Ok(ShaderModule::from_slang_with_gpu_types(
+            &self.runtime,
+            desc.source,
+            desc.gpu_types,
+        )?)
     }
 
     /// コンピュートパイプラインを作る。

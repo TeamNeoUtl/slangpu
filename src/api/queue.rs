@@ -3,8 +3,10 @@
 use super::Result;
 use super::encoder::CommandBuffer;
 use super::resource::{Buffer, Texture, TextureDataLayout, lock_backend};
+use crate::backend::{GpuCommand, GraphCommand};
 use crate::context::Context;
 use crate::error::NgpuError;
+use crate::frame_table::FrameTableStaging;
 use crate::timeline::TimelineValue;
 use std::sync::Arc;
 
@@ -27,6 +29,34 @@ pub enum Maintain {
 #[derive(Clone)]
 pub struct Queue {
     context: Context,
+}
+
+/// 提出全体で 1 つの frame table staging を作り、コンピュートの束縛基点を確定する。
+///
+/// 描画パスの束縛はバックエンドが同じ staging へ統合する。
+fn lower_compute_bindings(commands: &mut Vec<GraphCommand>) -> Result<()> {
+    let mut staging = FrameTableStaging::new();
+    for command in commands.iter_mut() {
+        if let GraphCommand::Compute(GpuCommand::BindResourcesRaw {
+            indices,
+            frame_table_base,
+            ..
+        }) = command
+        {
+            if !indices.is_empty() {
+                *frame_table_base = staging.alloc_dispatch(indices.len() as u32);
+                staging.write_dispatch_indices(*frame_table_base, indices);
+            }
+        }
+    }
+    staging.check()?;
+    if staging.has_bindings() {
+        commands.insert(
+            0,
+            GraphCommand::Compute(GpuCommand::FrameTableStaging { data: staging.as_arc() }),
+        );
+    }
+    Ok(())
 }
 
 impl SubmissionIndex {
@@ -65,6 +95,7 @@ impl Queue {
         if commands.is_empty() {
             return Ok(SubmissionIndex(self.context.high_water_timeline()));
         }
+        lower_compute_bindings(&mut commands)?;
         let value = self
             .context
             .submit_session()
