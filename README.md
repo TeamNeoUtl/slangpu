@@ -1,6 +1,6 @@
 # ngpu
 
-Slang ネイティブの GPU API ラッパー。Vulkan 1.4 / DX12 Enhanced Barriers / Metal Argument Buffers Tier 2 向けバインドレス GPU API。
+Slang ネイティブの Vulkan 1.4 / DX12 Enhanced Barriers / Metal Argument Buffers Tier 2 向けバインドレス GPU API。
 
 - シェーダー: Slang → SPIR-V / DXIL / MSL
 - 資源参照: `BindlessId(u32)` を Push Constants で受け渡し
