@@ -5,12 +5,13 @@
 //!
 //! Run with: cargo run --example `ray_query` --features examples
 
-use anyhow::Result;
-use ngpu::{
-    AccelInstance, AccelerationStructure, Buffer, BufferKind, ComputePipeline, DepositTarget, DepositTransaction,
-    Instance, MemoryExchange, NodeAccess, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule,
-    SurfaceConfig, SurfaceExchange, Texture, Transaction, types::BufferFlags,
+use anyhow::{Result, anyhow};
+use ngpu::api::{
+    AccelBuild, Access, BindlessId, Buffer, BufferDesc, BufferInitDesc, ComputePipeline, ComputePipelineDesc, Device,
+    Maintain, Queue, ResourceBarrier, ShaderDesc, Stage, SubmissionIndex, Texture, TextureDesc, Usage,
 };
+use ngpu::types::{BufferFlags, ResourceAccess, TextureFlags, TextureKind};
+use ngpu::{AccelInstance, AccelerationStructure, BufferKind, Instance, RequestAdapterOptions, RuntimeDescriptor};
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -21,7 +22,7 @@ use winit::{
     window::{Window, WindowId},
 };
 mod common;
-use common::CaptureDump;
+use common::Output;
 
 const RAY_SHADER: &str = r"
 import ngpu_std;
@@ -78,15 +79,11 @@ fn main() -> Result<()> {
         .init();
 
     if common::capture_requested() {
-        let warmup = warm_gpu()?;
-        let mut app = App {
-            warmup: Some(warmup),
-            state: None,
-        };
+        let mut app = App::default();
         app.init(None)?;
         let state = app.state.as_mut().expect("capture state");
-        while !state.capture.as_ref().is_none_or(CaptureDump::finished) {
-            render_frame(state)?;
+        while !state.output.finished() {
+            state.render_frame()?;
         }
         return Ok(());
     }
@@ -95,228 +92,195 @@ fn main() -> Result<()> {
     println!("=========================");
     println!("Press Escape to exit\n");
 
-    let warmup = warm_gpu()?;
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = App {
-        warmup: Some(warmup),
-        state: None,
-    };
+    let mut app = App::default();
     event_loop.run_app(&mut app)?;
     Ok(())
 }
 
-struct GpuWarmup {
-    ctx: ngpu::Context,
-    compute_pipeline: ComputePipeline,
-    device: Arc<ngpu::Runtime>,
-    verts: Buffer,
-    blas: AccelerationStructure,
-    tlas: AccelerationStructure,
-}
-
-fn warm_gpu() -> Result<GpuWarmup> {
-    let instance = Instance::new()?;
-    let device = Arc::new(
-        instance
-            .request_adapter(&RequestAdapterOptions::default())?
-            .request_runtime(&RuntimeDescriptor::default())?,
-    );
-    if !device.capabilities().ray_query {
-        println!("skip: RuntimeCapabilities::ray_query is false on this adapter");
-        std::process::exit(0);
-    }
-    let ctx = device.create_context()?;
-    let shader = ShaderModule::from_slang_with_gpu_types(&device, RAY_SHADER, &[Uniforms::GPU_TYPE])?;
-    let compute_pipeline = ComputePipeline::new(&device, &shader)?;
-    let positions: [[f32; 3]; 3] = [[0.0, 0.5, 0.0], [-0.7, -0.5, 0.0], [0.7, -0.5, 0.0]];
-    let verts =
-        device.acquire_buffer_with_data_and_flags(&positions, BufferKind::Scattered, BufferFlags::ACCEL_INPUT)?;
-    let blas = AccelerationStructure::blas_triangles(&device, 1, 3, 12)?;
-    let tlas = AccelerationStructure::tlas(&device, 1)?;
-    Ok(GpuWarmup {
-        ctx,
-        compute_pipeline,
-        device,
-        verts,
-        blas,
-        tlas,
-    })
-}
-
 #[derive(Default)]
 struct App {
-    warmup: Option<GpuWarmup>,
     state: Option<RenderState>,
 }
 
 struct RenderState {
     window: Option<Arc<Window>>,
-    ctx: ngpu::Context,
-    surface: Option<SurfaceExchange>,
-    present: Option<Transaction>,
-    capture: Option<CaptureDump>,
-    readback: Option<Texture>,
-    scheme: Scheme,
-    compute_pipeline: ComputePipeline,
-    verts: Buffer,
-    blas: AccelerationStructure,
-    tlas: AccelerationStructure,
+    device: Device,
+    queue: Queue,
+    output: Output,
+    pipeline: ComputePipeline,
+    scratch: Texture,
     uniform_buffer: Buffer,
-    upload_scheme: Scheme,
-    uniform_deposit: DepositTransaction,
+    _blas: AccelerationStructure,
+    _tlas: AccelerationStructure,
+    tlas_id: BindlessId,
+    last_submission: Option<SubmissionIndex>,
     start_time: Instant,
     frame_count: u32,
 }
 
-#[expect(clippy::too_many_arguments)]
-fn record_scheme(
-    scheme: &mut Scheme,
-    pipeline: &ComputePipeline,
-    uniform: &Buffer,
-    verts: &Buffer,
-    blas: &AccelerationStructure,
-    tlas: &AccelerationStructure,
-    width: u32,
-    height: u32,
-    surface: Option<&SurfaceExchange>,
-    readback: Option<&Texture>,
-) -> Result<Option<Transaction>> {
-    scheme.build_blas(blas, verts.whole(), 3, 12, None)?;
-    let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-    scheme.build_tlas(
-        tlas,
-        &[AccelInstance {
-            blas,
-            transform: identity,
-            mask: 0xFF,
-            custom_index: 0,
-        }],
-    )?;
-    let wg_x = width.div_ceil(8);
-    let wg_y = height.div_ceil(8);
-    if let Some(surface) = surface {
-        let (lease, present) = surface.bind_destination(scheme)?;
-        scheme
-            .node("rays", pipeline)
-            .with_parcel(uniform, NodeAccess::Read)
-            .with_parcel(tlas, NodeAccess::Read)
-            .with_present(&lease)
-            .dispatch(wg_x, wg_y, 1);
-        Ok(Some(present))
-    } else {
-        let target = readback.expect("capture readback");
-        scheme
-            .node("rays", pipeline)
-            .with_parcel(uniform, NodeAccess::Read)
-            .with_parcel(tlas, NodeAccess::Read)
-            .with_parcel(target, NodeAccess::Write)
-            .dispatch(wg_x, wg_y, 1);
-
-        Ok(None)
-    }
+fn binding(id: Option<BindlessId>, what: &str) -> Result<BindlessId> {
+    id.ok_or_else(|| anyhow!("{what} has no binding"))
 }
 
-fn output_size(state: &RenderState) -> (u32, u32) {
-    if let Some(surface) = &state.surface {
-        surface.size()
-    } else {
-        state.capture.as_ref().expect("capture").size()
-    }
+const fn usage(access: Access, stage: Stage) -> Usage {
+    Usage { access, stage }
 }
 
-fn rebuild_scheme(state: &mut RenderState, width: u32, height: u32) {
-    let mut scheme = Scheme::new(&state.ctx);
-    let present = record_scheme(
-        &mut scheme,
-        &state.compute_pipeline,
-        &state.uniform_buffer,
-        &state.verts,
-        &state.blas,
-        &state.tlas,
+/// Storage texture the compute pass writes before it is copied to the output.
+fn create_scratch(device: &Device, output: &Output) -> Result<Texture> {
+    let (width, height) = output.size();
+    Ok(device.create_texture(&TextureDesc {
+        label: Some("ray_query_output"),
         width,
         height,
-        state.surface.as_ref(),
-        state.readback.as_ref(),
-    )
-    .expect("failed to record scheme");
-    state.present = present;
-    state.scheme = scheme;
+        format: output.format(),
+        kind: TextureKind::Direct,
+        flags: TextureFlags::COPY_SRC,
+    })?)
 }
 
 impl App {
     fn init(&mut self, window: Option<Arc<Window>>) -> Result<()> {
-        let warmup = self
-            .warmup
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("GPU warmup state missing"))?;
-        let GpuWarmup {
-            ctx,
-            compute_pipeline,
-            device,
-            verts,
-            blas,
-            tlas,
-        } = warmup;
-
-        let (surface, capture, readback, width, height) = if let Some(window) = window.as_deref() {
-            let surface = SurfaceExchange::new(&ctx, window, SurfaceConfig::default())?;
-            let (width, height) = surface.size();
-            (Some(surface), None, None, width, height)
-        } else {
-            let capture = CaptureDump::from_env()?;
-            let (width, height) = capture.size();
-            let readback = common::capture_readback(&device, width, height)?;
-            (None, Some(capture), Some(readback), width, height)
+        let runtime = Instance::new()?
+            .request_adapter(&RequestAdapterOptions::default())?
+            .request_runtime(&RuntimeDescriptor::default())?;
+        if !runtime.capabilities().ray_query {
+            println!("skip: RuntimeCapabilities::ray_query is false on this adapter");
+            std::process::exit(0);
+        }
+        let (device, queue) = Device::new(runtime)?;
+        let output = match window.as_deref() {
+            Some(window) => Output::window(&device, &queue, window)?,
+            None => Output::capture(&device, &queue)?,
         };
 
-        let uniform_buffer = device.acquire_buffer_with_data(
-            &[Uniforms {
-                width,
-                height,
-                time: 0.0,
+        let shader = device.create_shader(&ShaderDesc {
+            label: Some("ray_query"),
+            source: RAY_SHADER,
+            gpu_types: &[Uniforms::GPU_TYPE],
+        })?;
+        let pipeline = device.create_compute_pipeline(&ComputePipelineDesc {
+            label: Some("ray_query"),
+            shader: &shader,
+        })?;
+
+        let positions: [[f32; 3]; 3] = [[0.0, 0.5, 0.0], [-0.7, -0.5, 0.0], [0.7, -0.5, 0.0]];
+        let verts = device.create_buffer_init(&BufferInitDesc {
+            label: Some("triangle_positions"),
+            contents: bytemuck::cast_slice(&positions),
+            kind: BufferKind::Scattered,
+            element_stride: Some(12),
+            flags: BufferFlags::ACCEL_INPUT,
+        })?;
+        let blas = device.create_blas(1, 3, 12)?;
+        let tlas = device.create_tlas(1)?;
+
+        let mut encoder = device.create_command_encoder(Some("build_accel"));
+        encoder.build_acceleration_structure(&AccelBuild::Blas {
+            dest: &blas,
+            vertex_buffer: &verts,
+            vertex_offset: 0,
+            vertex_count: 3,
+            vertex_stride: 12,
+            index_buffer: None,
+            index_offset: 0,
+            index_count: 0,
+        });
+        encoder.build_acceleration_structure(&AccelBuild::Tlas {
+            dest: &tlas,
+            instances: &[AccelInstance {
+                blas: &blas,
+                transform: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                mask: 0xFF,
+                custom_index: 0,
             }],
-            BufferKind::Scattered,
-        )?;
+        });
+        let built = queue.submit([encoder.finish()?])?;
+        queue.poll(Maintain::WaitForSubmission(built))?;
 
-        let mut scheme = Scheme::new(&ctx);
-        let present = record_scheme(
-            &mut scheme,
-            &compute_pipeline,
-            &uniform_buffer,
-            &verts,
-            &blas,
-            &tlas,
-            width,
-            height,
-            surface.as_ref(),
-            readback.as_ref(),
-        )?;
-
-        let mut upload_scheme = Scheme::new(&ctx);
-        let uniform_deposit = MemoryExchange::new(&ctx).bind_deposit(
-            &mut upload_scheme,
-            DepositTarget::buffer(&uniform_buffer, std::mem::size_of::<Uniforms>() as u64),
-        )?;
+        let uniform_buffer = device.create_buffer(&BufferDesc {
+            label: Some("uniforms"),
+            size: size_of::<Uniforms>() as u64,
+            kind: BufferKind::Scattered,
+            element_stride: u32::try_from(size_of::<Uniforms>()).ok(),
+            flags: BufferFlags::empty(),
+        })?;
+        let scratch = create_scratch(&device, &output)?;
+        let tlas_id = binding(tlas.bindless_id(), "TLAS")?;
 
         self.state = Some(RenderState {
             window,
-            ctx,
-            surface,
-            present,
-            capture,
-            readback,
-            scheme,
-            compute_pipeline,
-            verts,
-            blas,
-            tlas,
+            device,
+            queue,
+            output,
+            pipeline,
+            scratch,
             uniform_buffer,
-            upload_scheme,
-            uniform_deposit,
+            _blas: blas,
+            _tlas: tlas,
+            tlas_id,
+            last_submission: None,
             start_time: Instant::now(),
             frame_count: 0,
         });
+        Ok(())
+    }
+}
+
+impl RenderState {
+    fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        self.output.resize(&self.device, width, height)?;
+        self.scratch = create_scratch(&self.device, &self.output)?;
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        Ok(())
+    }
+
+    fn render_frame(&mut self) -> Result<()> {
+        self.frame_count += 1;
+        let (width, height) = self.output.size();
+        let uniforms = Uniforms {
+            width,
+            height,
+            time: self
+                .output
+                .capture_time()
+                .unwrap_or_else(|| self.start_time.elapsed().as_secs_f32()),
+        };
+        if let Some(previous) = self.last_submission {
+            self.queue.poll(Maintain::WaitForSubmission(previous))?;
+        }
+        self.queue
+            .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms))?;
+
+        let mut encoder = self.device.create_command_encoder(Some("ray_query"));
+        encoder.barrier(&[ResourceBarrier::Texture {
+            texture: &self.scratch,
+            before: usage(Access::Read, Stage::Transfer),
+            after: usage(Access::Write, Stage::Compute),
+        }]);
+        {
+            let mut pass = encoder.begin_compute_pass(Some("rays"));
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bindings(
+                &[
+                    binding(self.uniform_buffer.bindless_id(ResourceAccess::Read), "uniform buffer")?,
+                    self.tlas_id,
+                    binding(self.scratch.bindless_id(ResourceAccess::Write), "output texture")?,
+                ],
+                &[],
+            );
+            pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+        }
+        encoder.barrier(&[ResourceBarrier::Texture {
+            texture: &self.scratch,
+            before: usage(Access::Write, Stage::Compute),
+            after: usage(Access::Read, Stage::Transfer),
+        }]);
+        self.last_submission = Some(self.output.present_texture(&self.queue, encoder, &self.scratch)?);
         Ok(())
     }
 }
@@ -349,7 +313,7 @@ impl ApplicationHandler for App {
             return;
         }
         if let Some(state) = &mut self.state {
-            if let Err(e) = render_frame(state) {
+            if let Err(e) = state.render_frame() {
                 tracing::error!("First frame error: {e}");
             }
         }
@@ -375,16 +339,15 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Resized(new_size) if new_size.width > 0 && new_size.height > 0 => {
-                if let Some(surface) = &state.surface {
-                    let _ = surface.resize(new_size.width, new_size.height);
-                    rebuild_scheme(state, new_size.width, new_size.height);
+                if let Err(e) = state.resize(new_size.width, new_size.height) {
+                    tracing::error!("Failed to resize output: {e}");
                 }
                 if let Some(window) = &state.window {
                     window.request_redraw();
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Err(e) = render_frame(state) {
+                if let Err(e) = state.render_frame() {
                     tracing::error!("Render error: {}", e);
                 }
                 if let Some(window) = &state.window {
@@ -394,32 +357,4 @@ impl ApplicationHandler for App {
             _ => {}
         }
     }
-}
-
-fn render_frame(state: &mut RenderState) -> Result<()> {
-    state.frame_count += 1;
-    let (width, height) = output_size(state);
-    if width == 0 || height == 0 {
-        return Ok(());
-    }
-    let uniforms = Uniforms {
-        width,
-        height,
-        time: state
-            .capture
-            .as_ref()
-            .map_or_else(|| state.start_time.elapsed().as_secs_f32(), CaptureDump::time),
-    };
-    (&state.uniform_deposit << &uniforms)?;
-    state.upload_scheme.submit()?;
-    let mut submission = state.scheme.submit()?;
-    if let Some(present) = &state.present {
-        (&mut submission >> present).take()?;
-    } else {
-        let pixels = (&mut submission >> state.readback.as_ref().unwrap())
-            .take::<u8>()?
-            .to_vec();
-        state.capture.as_mut().unwrap().write_rgba(&pixels)?;
-    }
-    Ok(())
 }

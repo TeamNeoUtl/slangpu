@@ -11,7 +11,7 @@
 use anyhow::ensure;
 use ngpu::api::{
     CommandEncoder, Device, Maintain, Queue, RenderTarget, RenderTargetDesc, SubmissionIndex, Surface, Texture,
-    TextureDesc,
+    TextureCopyRegion, TextureDesc,
 };
 use ngpu::readback::ReadbackRing;
 use ngpu::{SurfaceConfig, TextureFlags, TextureFormat, TextureKind};
@@ -227,6 +227,12 @@ enum Sink {
     Capture(Box<Capture>),
 }
 
+/// Pixels copied into the frame destination.
+enum Source<'a> {
+    Target,
+    Texture(&'a Texture),
+}
+
 /// Frame destination: window swapchain or capture dump, fed from one offscreen target.
 pub struct Output {
     sink: Sink,
@@ -300,6 +306,14 @@ impl Output {
         }
     }
 
+    /// Virtual elapsed time in capture mode.
+    pub fn capture_time(&self) -> Option<f32> {
+        match &self.sink {
+            Sink::Capture(capture) => Some(capture.dump.time()),
+            Sink::Window(_) => None,
+        }
+    }
+
     pub fn finished(&self) -> bool {
         match &self.sink {
             Sink::Capture(capture) => capture.dump.finished(),
@@ -316,18 +330,62 @@ impl Output {
         Ok(())
     }
 
-    /// Append the output copy to `encoder`, submit, and present or dump the frame.
+    pub fn size(&self) -> (u32, u32) {
+        (self.target.width(), self.target.height())
+    }
+
+    /// Append the render-target copy to `encoder`, submit, and present or dump the frame.
     /// Returns the frame's submission.
-    pub fn present(&mut self, queue: &Queue, mut encoder: CommandEncoder) -> anyhow::Result<SubmissionIndex> {
+    pub fn present(&mut self, queue: &Queue, encoder: CommandEncoder) -> anyhow::Result<SubmissionIndex> {
+        self.submit(queue, encoder, &Source::Target)
+    }
+
+    /// Like [`Self::present`], copying `source` (output size and format) instead of the target.
+    pub fn present_texture(
+        &mut self,
+        queue: &Queue,
+        encoder: CommandEncoder,
+        source: &Texture,
+    ) -> anyhow::Result<SubmissionIndex> {
+        self.submit(queue, encoder, &Source::Texture(source))
+    }
+
+    fn copy_into(target: &RenderTarget, encoder: &mut CommandEncoder, source: &Source<'_>, destination: &Texture) {
+        match source {
+            Source::Target => encoder.copy_render_target_to_texture(target, destination),
+            Source::Texture(texture) => {
+                let (width, height) = (target.width(), target.height());
+                encoder.copy_texture_to_texture(
+                    texture,
+                    destination,
+                    &TextureCopyRegion {
+                        src_x: 0,
+                        src_y: 0,
+                        dst_x: 0,
+                        dst_y: 0,
+                        width,
+                        height,
+                    },
+                );
+            }
+        }
+    }
+
+    fn submit(
+        &mut self,
+        queue: &Queue,
+        mut encoder: CommandEncoder,
+        source: &Source<'_>,
+    ) -> anyhow::Result<SubmissionIndex> {
         let submitted = match &mut self.sink {
             Sink::Window(surface) => {
                 let frame = surface.begin_frame()?;
-                encoder.copy_render_target_to_texture(&self.target, frame.texture());
+                Self::copy_into(&self.target, &mut encoder, source, frame.texture());
                 let index = queue.submit([encoder.finish()?])?;
                 frame.present(Some(index))?
             }
             Sink::Capture(capture) => {
-                encoder.copy_render_target_to_texture(&self.target, &capture.texture);
+                Self::copy_into(&self.target, &mut encoder, source, &capture.texture);
                 let ticket = capture.ring.record_copy(&mut encoder, &capture.texture)?;
                 let index = queue.submit([encoder.finish()?])?;
                 capture.ring.commit(ticket, index)?;

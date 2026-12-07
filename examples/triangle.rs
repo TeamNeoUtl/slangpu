@@ -1,13 +1,15 @@
 //! Triangle example - render a colored triangle in an interactive window.
 //!
-//! Demonstrates retained scheme with offscreen render pass → copy-to-present.
+//! Demonstrates an offscreen render pass copied to the window (or capture) output.
 //!
 //! Run with: cargo run --example triangle --features examples
 
+use ngpu::api::{
+    Buffer, BufferInitDesc, Device, Queue, RenderPassDesc, RenderPipeline, RenderPipelineDesc, ShaderDesc,
+};
 use ngpu::{
-    Buffer, BufferKind, Color, Instance, Lease, LeaseRenderTarget, NodeAccess, RenderPipeline, RenderPipelineDesc,
-    RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
-    Texture, TextureFormat, Transaction, Vertex2D, shader::builtins,
+    BufferFlags, BufferKind, Color, Instance, PrimitiveTopology, RequestAdapterOptions, RuntimeDescriptor, TargetLoad,
+    Vertex2D, shader::builtins,
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,22 +21,27 @@ use winit::{
     window::{Window, WindowId},
 };
 mod common;
-use common::{CaptureDump, FpsWindow};
+use common::{FpsWindow, Output};
+
+const BACKGROUND: Color = Color {
+    r: 0.1,
+    g: 0.1,
+    b: 0.2,
+    a: 1.0,
+};
+
+struct Gpu {
+    device: Device,
+    queue: Queue,
+    output: Output,
+    vertex_buffer: Buffer,
+    pipeline: RenderPipeline,
+}
 
 struct App {
     instance: Instance,
-    ctx: Option<ngpu::Context>,
-    device: Option<Arc<ngpu::Runtime>>,
-    vertex_buffer: Option<Buffer>,
-    pipeline: Option<RenderPipeline>,
-    shader: Option<ShaderModule>,
+    gpu: Option<Gpu>,
     window: Option<Arc<Window>>,
-    surface: Option<SurfaceExchange>,
-    present: Option<Transaction>,
-    capture: Option<CaptureDump>,
-    readback: Option<Texture>,
-    scene_rt: Option<Lease<LeaseRenderTarget>>,
-    scheme: Option<Scheme>,
     frame_count: u64,
     /// Set after GPU init; FPS excludes startup / shader compile.
     perf_start: Option<Instant>,
@@ -45,18 +52,8 @@ impl App {
     fn new() -> anyhow::Result<Self> {
         Ok(Self {
             instance: Instance::new()?,
-            ctx: None,
-            device: None,
-            vertex_buffer: None,
-            pipeline: None,
-            shader: None,
+            gpu: None,
             window: None,
-            surface: None,
-            present: None,
-            capture: None,
-            readback: None,
-            scene_rt: None,
-            scheme: None,
             frame_count: 0,
             perf_start: None,
             fps_window: FpsWindow::new(5.0),
@@ -73,79 +70,15 @@ impl App {
         common::run_limit_secs().unwrap_or(60.0)
     }
 
-    fn create_pipeline(
-        device: &ngpu::Runtime,
-        shader: &ShaderModule,
-        format: TextureFormat,
-    ) -> anyhow::Result<RenderPipeline> {
-        common::render_pipeline(
-            device,
-            shader,
-            format,
-            RenderPipelineDesc {
-                vertex_layout: Vertex2D::layout(),
-                ..Default::default()
-            },
-        )
-    }
-
-    fn record_pass(
-        scheme: &mut Scheme,
-        pipeline: &RenderPipeline,
-        vertex_buffer: &Buffer,
-        scene_rt: &Lease<LeaseRenderTarget>,
-        bg_color: Color,
-    ) {
-        let mut pass = scheme.render_pass("triangle", scene_rt, TargetLoad::Clear(bg_color));
-        pass.with_parcel(vertex_buffer, NodeAccess::Read);
-        pass.set_pipeline(pipeline);
-        pass.set_vertex_buffer(0, vertex_buffer);
-        pass.draw(0..3, 0..1);
-        pass.finish();
-    }
-
-    fn bind_frame(
-        scheme: &mut Scheme,
-        scene_rt: &Lease<LeaseRenderTarget>,
-        surface: Option<&SurfaceExchange>,
-        readback: Option<&Texture>,
-    ) -> anyhow::Result<Option<Transaction>> {
-        if let Some(surface) = surface {
-            let present = surface.bind_render_target(scheme, scene_rt)?;
-            Ok(Some(present))
-        } else {
-            let readback = readback.expect("capture readback");
-            scheme.copy_to_texture(scene_rt, readback)?;
-
-            Ok(None)
-        }
-    }
-
     fn init_gpu(&mut self, window: Option<&Window>) -> anyhow::Result<()> {
-        let device = Arc::new(
-            self.instance
-                .request_adapter(&RequestAdapterOptions::default())?
-                .request_runtime(&RuntimeDescriptor::default())?,
-        );
-        let ctx = device.create_context()?;
-
-        let (surface, capture, readback, format, width, height) = if let Some(window) = window {
-            let surface = SurfaceExchange::new(&ctx, window, SurfaceConfig::default())?;
-            let format = surface.format();
-            let (width, height) = surface.size();
-            (Some(surface), None, None, format, width, height)
-        } else {
-            let capture = CaptureDump::from_env()?;
-            let (width, height) = capture.size();
-            let readback = common::capture_readback(&device, width, height)?;
-            (
-                None,
-                Some(capture),
-                Some(readback),
-                CaptureDump::format(),
-                width,
-                height,
-            )
+        let runtime = self
+            .instance
+            .request_adapter(&RequestAdapterOptions::default())?
+            .request_runtime(&RuntimeDescriptor::default())?;
+        let (device, queue) = Device::new(runtime)?;
+        let output = match window {
+            Some(window) => Output::window(&device, &queue, window)?,
+            None => Output::capture(&device, &queue)?,
         };
 
         let vertices = [
@@ -153,33 +86,35 @@ impl App {
             Vertex2D::new(-0.5, 0.5, Color::GREEN),
             Vertex2D::new(0.5, 0.5, Color::BLUE),
         ];
-        let vertex_buffer = device.acquire_buffer_with_data(&vertices, BufferKind::Scattered)?;
+        let vertex_buffer = device.create_buffer_init(&BufferInitDesc {
+            label: Some("triangle_vertices"),
+            contents: bytemuck::cast_slice(&vertices),
+            kind: BufferKind::Scattered,
+            element_stride: u32::try_from(size_of::<Vertex2D>()).ok(),
+            flags: BufferFlags::empty(),
+        })?;
 
-        let shader = ShaderModule::from_slang(&device, builtins::VERTEX_COLOR_2D)?;
-        let pipeline = Self::create_pipeline(&device, &shader, format)?;
+        let shader = device.create_shader(&ShaderDesc {
+            label: Some("vertex_color_2d"),
+            source: builtins::VERTEX_COLOR_2D,
+            gpu_types: &[],
+        })?;
+        let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+            vertex: &shader,
+            fragment: &shader,
+            vertex_layout: Vertex2D::layout(),
+            topology: PrimitiveTopology::TriangleList,
+            target_format: output.format(),
+            depth_stencil: None,
+        })?;
 
-        let mut scheme = Scheme::new(&ctx);
-        let scene_rt = ctx.lease_render_target(width.max(1), height.max(1), format, None)?;
-        let bg_color = Color {
-            r: 0.1,
-            g: 0.1,
-            b: 0.2,
-            a: 1.0,
-        };
-        Self::record_pass(&mut scheme, &pipeline, &vertex_buffer, &scene_rt, bg_color);
-        let present = Self::bind_frame(&mut scheme, &scene_rt, surface.as_ref(), readback.as_ref())?;
-
-        self.ctx = Some(ctx);
-        self.device = Some(device);
-        self.vertex_buffer = Some(vertex_buffer);
-        self.shader = Some(shader);
-        self.pipeline = Some(pipeline);
-        self.surface = surface;
-        self.present = present;
-        self.capture = capture;
-        self.readback = readback;
-        self.scene_rt = Some(scene_rt);
-        self.scheme = Some(scheme);
+        self.gpu = Some(Gpu {
+            device,
+            queue,
+            output,
+            vertex_buffer,
+            pipeline,
+        });
         self.perf_start = Some(Instant::now());
         Ok(())
     }
@@ -192,16 +127,20 @@ impl App {
             }
         }
 
-        let scheme = self.scheme.as_mut().unwrap();
-        let mut submission = scheme.submit()?;
-        if let Some(present) = &self.present {
-            (&mut submission >> present).take()?;
-        } else {
-            let pixels = (&mut submission >> self.readback.as_ref().unwrap())
-                .take::<u8>()?
-                .to_vec();
-            self.capture.as_mut().unwrap().write_rgba(&pixels)?;
+        let gpu = self.gpu.as_mut().expect("gpu initialised");
+        let mut encoder = gpu.device.create_command_encoder(Some("triangle"));
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDesc {
+                label: Some("triangle"),
+                target: gpu.output.target(),
+                load: TargetLoad::Clear(BACKGROUND),
+                depth_clear: None,
+            });
+            pass.set_pipeline(&gpu.pipeline);
+            pass.set_vertex_buffer(0, &gpu.vertex_buffer, 0);
+            pass.draw(0..3, 0..1);
         }
+        gpu.output.present(&gpu.queue, encoder)?;
 
         self.frame_count += 1;
         if self.perf_start.is_some() {
@@ -211,46 +150,16 @@ impl App {
     }
 
     fn capture_done(&self) -> bool {
-        self.capture.as_ref().is_none_or(CaptureDump::finished)
+        self.gpu.as_ref().is_none_or(|gpu| gpu.output.finished())
     }
 
     fn handle_resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
         if new_size.width == 0 || new_size.height == 0 {
             return;
         }
-        let Some(surface) = self.surface.as_mut() else {
-            return;
-        };
-        let _ = surface.resize(new_size.width, new_size.height);
-        let format = surface.format();
-        let (width, height) = surface.size();
-        if let (Some(ctx), Some(device), Some(shader), Some(vertex_buffer)) = (
-            self.ctx.as_ref(),
-            self.device.as_ref(),
-            self.shader.as_ref(),
-            self.vertex_buffer.as_ref(),
-        ) {
-            if let Ok(pipeline) = Self::create_pipeline(device, shader, format) {
-                self.pipeline = Some(pipeline);
-                if let Some(pipeline) = self.pipeline.as_ref() {
-                    let mut scheme = Scheme::new(ctx);
-                    if let Ok(rt) = ctx.lease_render_target(width.max(1), height.max(1), format, None) {
-                        let bg_color = Color {
-                            r: 0.1,
-                            g: 0.1,
-                            b: 0.2,
-                            a: 1.0,
-                        };
-                        Self::record_pass(&mut scheme, pipeline, vertex_buffer, &rt, bg_color);
-                        if let Ok(present) =
-                            Self::bind_frame(&mut scheme, &rt, self.surface.as_ref(), self.readback.as_ref())
-                        {
-                            self.present = present;
-                            self.scheme = Some(scheme);
-                            self.scene_rt = Some(rt);
-                        }
-                    }
-                }
+        if let Some(gpu) = self.gpu.as_mut() {
+            if let Err(e) = gpu.output.resize(&gpu.device, new_size.width, new_size.height) {
+                tracing::error!("Failed to resize output: {e}");
             }
         }
     }
@@ -278,11 +187,7 @@ impl ApplicationHandler for App {
         if self.window.is_none() {
             let window = Arc::new(
                 event_loop
-                    .create_window(common::hidden_window(
-                        "Ngpu - Animated Triangle (Scheme + Present)",
-                        800,
-                        600,
-                    ))
+                    .create_window(common::hidden_window("Ngpu - Animated Triangle", 800, 600))
                     .unwrap(),
             );
             self.window = Some(window.clone());
@@ -341,7 +246,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Ngpu Triangle Example (Scheme + Present)");
+    println!("Ngpu Triangle Example");
     println!(
         "PresentMode::Auto (vsync). Auto-exits after {:.0}s soak.",
         App::soak_secs()

@@ -1,44 +1,14 @@
 //! Slang shader source code - single source of truth for all shaders.
 //!
 //! All shaders are written in Slang and included at compile time from the
-//! `shaders/` directory. Examples use these directly with the Slang compiler.
+//! `shaders/` directory.
 
 /// Simple 2D vertex + fragment shader for colored vertices.
-/// Used by: triangle, particles, starfield, bouncing_lines, spinning_cube, instancing, waveform
+/// Used by: triangle
 pub const VERTEX_COLOR_2D: &str = include_str!("../shaders/vertex_color_2d.slang");
 
 /// Simple colored triangle shader (procedural vertices from vertex ID)
 pub const TRIANGLE: &str = include_str!("../shaders/triangle.slang");
-
-/// Digital clock shader (uses vertex coloring)
-pub const DIGITAL_CLOCK: &str = include_str!("../shaders/digital_clock.slang");
-
-/// Plasma effect shader (uses preprocessor-based platform selection)
-pub const PLASMA: &str = include_str!("../shaders/plasma.slang");
-
-/// Gradient effect shader
-pub const GRADIENT: &str = include_str!("../shaders/gradient.slang");
-
-/// Mandelbrot fractal shader
-pub const MANDELBROT: &str = include_str!("../shaders/mandelbrot.slang");
-
-/// Tunnel effect shader
-pub const TUNNEL: &str = include_str!("../shaders/tunnel.slang");
-
-/// Metaballs effect shader
-pub const METABALLS: &str = include_str!("../shaders/metaballs.slang");
-
-/// Checkerboard pattern shader
-pub const CHECKERBOARD: &str = include_str!("../shaders/checkerboard.slang");
-
-/// Starfield effect shader
-pub const STARFIELD: &str = include_str!("../shaders/starfield.slang");
-
-/// Particles (rain/snow) effect shader
-pub const PARTICLES: &str = include_str!("../shaders/particles.slang");
-
-/// Spinning cube wireframe shader
-pub const SPINNING_CUBE: &str = include_str!("../shaders/spinning_cube.slang");
 
 /// Depth-testing shader: vertex carries (x, y, z) position + RGBA color.
 /// Used by depth occlusion tests and the depth_quads example.
@@ -55,35 +25,12 @@ mod tests {
     fn test_all_shaders_non_empty() {
         assert!(!VERTEX_COLOR_2D.is_empty(), "VERTEX_COLOR_2D shader is empty");
         assert!(!TRIANGLE.is_empty(), "TRIANGLE shader is empty");
-        assert!(!DIGITAL_CLOCK.is_empty(), "DIGITAL_CLOCK shader is empty");
-        assert!(!PLASMA.is_empty(), "PLASMA shader is empty");
-        assert!(!GRADIENT.is_empty(), "GRADIENT shader is empty");
-        assert!(!MANDELBROT.is_empty(), "MANDELBROT shader is empty");
-        assert!(!TUNNEL.is_empty(), "TUNNEL shader is empty");
-        assert!(!METABALLS.is_empty(), "METABALLS shader is empty");
-        assert!(!CHECKERBOARD.is_empty(), "CHECKERBOARD shader is empty");
-        assert!(!STARFIELD.is_empty(), "STARFIELD shader is empty");
-        assert!(!PARTICLES.is_empty(), "PARTICLES shader is empty");
-        assert!(!SPINNING_CUBE.is_empty(), "SPINNING_CUBE shader is empty");
     }
 
     /// Verify shaders contain Slang shader entry point markers
     #[test]
     fn test_shaders_have_entry_points() {
-        let shaders = [
-            ("VERTEX_COLOR_2D", VERTEX_COLOR_2D),
-            ("TRIANGLE", TRIANGLE),
-            ("DIGITAL_CLOCK", DIGITAL_CLOCK),
-            ("PLASMA", PLASMA),
-            ("GRADIENT", GRADIENT),
-            ("MANDELBROT", MANDELBROT),
-            ("TUNNEL", TUNNEL),
-            ("METABALLS", METABALLS),
-            ("CHECKERBOARD", CHECKERBOARD),
-            ("STARFIELD", STARFIELD),
-            ("PARTICLES", PARTICLES),
-            ("SPINNING_CUBE", SPINNING_CUBE),
-        ];
+        let shaders = [("VERTEX_COLOR_2D", VERTEX_COLOR_2D), ("TRIANGLE", TRIANGLE)];
 
         for (name, source) in shaders {
             assert!(
@@ -102,90 +49,11 @@ mod tests {
     /// Verify shaders contain vs_main and fs_main functions
     #[test]
     fn test_shaders_have_main_functions() {
-        let shaders = [
-            ("VERTEX_COLOR_2D", VERTEX_COLOR_2D),
-            ("TRIANGLE", TRIANGLE),
-            ("PLASMA", PLASMA),
-        ];
+        let shaders = [("VERTEX_COLOR_2D", VERTEX_COLOR_2D), ("TRIANGLE", TRIANGLE)];
 
         for (name, source) in shaders {
             assert!(source.contains("vs_main"), "{} missing vs_main function", name);
             assert!(source.contains("fs_main"), "{} missing fs_main function", name);
-        }
-    }
-
-    /// Verify PLASMA structure
-    #[test]
-    fn test_plasma_structure() {
-        assert!(
-            PLASMA.contains("ngpu_compute") || PLASMA.contains("ngpu_fragment"),
-            "PLASMA should use a ngpu_* entry point"
-        );
-        assert!(
-            PLASMA.contains("import ngpu_std"),
-            "PLASMA should import ngpu_std module"
-        );
-    }
-
-    /// Test that PLASMA compiles via Slang for all targets
-    ///
-    /// Requires `graphics`: `[ngpu_vertex]` / `[ngpu_fragment]` virtual-main lowering is
-    /// gated on that feature (compute-only CUDA builds skip the transform).
-    #[cfg(feature = "graphics")]
-    #[test]
-    fn test_plasma_compiles() {
-        use crate::slang::{ShaderTarget, SlangCompiler};
-
-        let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
-
-        crate::gpu_struct! {
-            struct TimeUniforms {
-                time: f32,
-            }
-        }
-        let source = format!("{}\n{}", TimeUniforms::GPU_TYPE.to_slang_source().unwrap(), PLASMA);
-
-        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let shader_path = manifest_dir.join("shaders");
-        let shader_path_str = shader_path.to_string_lossy();
-
-        let result = compiler.compile_bindless_with_reflection_and_defines(
-            &source,
-            ShaderTarget::Spirv,
-            &[],
-            &[&shader_path_str],
-            &[],
-            &[],
-            OptimizationLevel::Default,
-        );
-        assert!(result.is_ok(), "PLASMA failed to compile for SPIRV: {:?}", result.err());
-
-        #[cfg(windows)]
-        {
-            let result = compiler.compile_bindless_with_reflection_and_defines(
-                &source,
-                ShaderTarget::Dxil,
-                &[],
-                &[&shader_path_str],
-                &[],
-                &[],
-                OptimizationLevel::Default,
-            );
-            assert!(result.is_ok(), "PLASMA failed to compile for DXIL: {:?}", result.err());
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            let result = compiler.compile_bindless_with_reflection_and_defines(
-                &source,
-                ShaderTarget::Metal,
-                &[],
-                &[&shader_path_str],
-                &[],
-                &[],
-                OptimizationLevel::Default,
-            );
-            assert!(result.is_ok(), "PLASMA failed to compile for Metal: {:?}", result.err());
         }
     }
 
@@ -469,75 +337,5 @@ mod tests {
             "test_ngpu_std_interlocked failed to compile for CudaSource: {:?}",
             cuda.err()
         );
-    }
-
-    /// Test that IMonoid interface and generic groupshared T[N] function parameters
-    /// compile across all backends. This is the gate for the ngpu shader stdlib:
-    /// if this fails, the generic workgroup collectives strategy needs a fallback.
-    #[test]
-    fn test_rain_snow_compiles() {
-        use crate::slang::{ShaderTarget, SlangCompiler, SlangStage};
-
-        let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
-
-        crate::gpu_struct! {
-            struct Particle {
-                position: [f32; 2],
-                velocity: [f32; 2],
-                size: f32,
-            }
-        }
-        crate::gpu_struct! {
-            struct ParticleParams {
-                is_snow: f32,
-                frame: f32,
-            }
-        }
-        let test_shader = format!(
-            "{}{}\n{}",
-            Particle::GPU_TYPE.to_slang_source().unwrap(),
-            ParticleParams::GPU_TYPE.to_slang_source().unwrap(),
-            include_str!("../shaders/rain_snow_update.slang")
-        );
-        let shader_path = std::env::current_dir()
-            .unwrap()
-            .join("shaders")
-            .to_string_lossy()
-            .to_string();
-        let shader_path_str = shader_path.as_str();
-
-        let entry = &[("cs_main", SlangStage::Compute)];
-        let result = compiler.compile_bindless_with_reflection_and_defines(
-            &test_shader,
-            ShaderTarget::Spirv,
-            entry,
-            &[shader_path_str],
-            &[],
-            &[],
-            OptimizationLevel::Default,
-        );
-        assert!(
-            result.is_ok(),
-            "rain_snow_update failed to compile for SPIRV: {:?}",
-            result.err()
-        );
-
-        #[cfg(windows)]
-        {
-            let result = compiler.compile_bindless_with_reflection_and_defines(
-                &test_shader,
-                ShaderTarget::Dxil,
-                entry,
-                &[shader_path_str],
-                &[],
-                &[],
-                OptimizationLevel::Default,
-            );
-            assert!(
-                result.is_ok(),
-                "rain_snow_update failed to compile for DXIL: {:?}",
-                result.err()
-            );
-        }
     }
 }

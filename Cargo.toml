@@ -107,76 +107,6 @@ path = "examples/triangle.rs"
 required-features = ["examples"]
 
 [[example]]
-name = "digital_clock"
-path = "examples/digital_clock.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "gradient"
-path = "examples/gradient.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "plasma"
-path = "examples/plasma.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "starfield"
-path = "examples/starfield.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "mandelbrot"
-path = "examples/mandelbrot.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "bouncing_lines"
-path = "examples/bouncing_lines.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "spinning_cube"
-path = "examples/spinning_cube.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "metaballs"
-path = "examples/metaballs.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "checkerboard"
-path = "examples/checkerboard.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "instancing"
-path = "examples/instancing.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "particles"
-path = "examples/particles.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "waveform"
-path = "examples/waveform.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "tunnel"
-path = "examples/tunnel.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "multi_window"
-path = "examples/multi_window.rs"
-required-features = ["examples"]
-
-[[example]]
 name = "compute_particles"
 path = "examples/compute_particles.rs"
 required-features = ["examples"]
@@ -199,11 +129,6 @@ required-features = ["examples"]
 [[example]]
 name = "solid_cube"
 path = "examples/solid_cube.rs"
-required-features = ["examples"]
-
-[[example]]
-name = "mesh_triangle"
-path = "examples/mesh_triangle.rs"
 required-features = ["examples"]
 
 [[example]]

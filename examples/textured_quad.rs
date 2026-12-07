@@ -1,15 +1,19 @@
-//! Textured quad example — stage-local resources, automatic payload linking, named draw bindings.
+//! Textured quad example — stage-local resources and a sampled texture.
 //!
-//! The vertex stage has no bindless resources; the fragment stage declares `tex` and `smp`.
-//! Ngpu links `FullscreenVarying` and binds resources by pipeline name.
+//! The vertex stage has no bindless resources; the fragment stage declares `tex` and `smp`,
+//! bound in declaration order through `set_bindings`.
 //!
 //! Run with: cargo run --example `textured_quad`
 
+use anyhow::{Result, anyhow};
+use ngpu::api::{
+    BindlessId, Buffer, BufferInitDesc, Device, Queue, RenderPassDesc, RenderPipeline, RenderPipelineDesc, Sampler,
+    ShaderDesc, Texture, TextureDataLayout, TextureDesc,
+};
 use ngpu::{
-    Buffer, BufferKind, Color, Instance, Lease, LeaseRenderTarget, NodeAccess, Parcel, RenderPipeline,
-    RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Sampler, Scheme, ShaderBinding, ShaderModule,
-    SurfaceConfig, SurfaceExchange, TargetLoad, Texture, Transaction, Vertex2DUv,
-    types::{AddressMode, FilterMode, SamplerDesc, TextureFlags, TextureFormat, TextureKind},
+    BufferFlags, BufferKind, Color, Instance, PrimitiveTopology, RequestAdapterOptions, RuntimeDescriptor, TargetLoad,
+    Vertex2DUv,
+    types::{AddressMode, FilterMode, ResourceAccess, SamplerDesc, TextureFlags, TextureFormat, TextureKind},
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -21,7 +25,7 @@ use winit::{
     window::{Window, WindowId},
 };
 mod common;
-use common::CaptureDump;
+use common::Output;
 
 const TEXTURED_SHADER: &str = r"
 import ngpu_std;
@@ -85,197 +89,124 @@ const QUAD_VERTICES: [Vertex2DUv; 6] = [
     },
 ];
 
+struct Gpu {
+    device: Device,
+    queue: Queue,
+    output: Output,
+    pipeline: RenderPipeline,
+    vertex_buffer: Buffer,
+    texture_id: BindlessId,
+    sampler_id: BindlessId,
+    _texture: Texture,
+    _sampler: Sampler,
+}
+
 struct App {
     instance: Instance,
-    ctx: Option<ngpu::Context>,
-    device: Option<Arc<ngpu::Runtime>>,
-    pipeline: Option<RenderPipeline>,
-    shader: Option<ShaderModule>,
+    gpu: Option<Gpu>,
     window: Option<Arc<Window>>,
-    surface: Option<SurfaceExchange>,
-    present: Option<Transaction>,
-    capture: Option<CaptureDump>,
-    readback: Option<Texture>,
-    scene_rt: Option<Lease<LeaseRenderTarget>>,
-    scheme: Option<Scheme>,
-    vertex_buffer: Option<Buffer>,
-    texture: Option<Texture>,
-    sampler: Option<Sampler>,
     start_time: Instant,
     frame_count: u64,
 }
 
 impl App {
-    fn new() -> anyhow::Result<Self> {
+    fn new() -> Result<Self> {
         Ok(Self {
             instance: Instance::new()?,
-            ctx: None,
-            device: None,
-            pipeline: None,
-            shader: None,
+            gpu: None,
             window: None,
-            surface: None,
-            present: None,
-            capture: None,
-            readback: None,
-            scene_rt: None,
-            scheme: None,
-            vertex_buffer: None,
-            texture: None,
-            sampler: None,
             start_time: Instant::now(),
             frame_count: 0,
         })
     }
 
-    fn create_pipeline(
-        device: &ngpu::Runtime,
-        shader: &ShaderModule,
-        format: TextureFormat,
-    ) -> anyhow::Result<RenderPipeline> {
-        common::render_pipeline(
-            device,
-            shader,
-            format,
-            RenderPipelineDesc {
-                vertex_layout: Vertex2DUv::layout(),
-                ..Default::default()
-            },
-        )
-    }
-
-    fn record_pass(
-        scheme: &mut Scheme,
-        pipeline: &RenderPipeline,
-        vertex_buffer: &Buffer,
-        texture: &Parcel,
-        sampler: &Sampler,
-        scene_rt: &Lease<LeaseRenderTarget>,
-    ) {
-        let bindings = [
-            ShaderBinding::read("tex", texture),
-            ShaderBinding::sampler("smp", sampler),
-        ];
-
-        let mut pass = scheme.render_pass(
-            "textured_quad",
-            scene_rt,
-            TargetLoad::Clear(Color {
-                r: 0.1,
-                g: 0.1,
-                b: 0.15,
-                a: 1.0,
-            }),
-        );
-        pass.with_shader_bindings(&bindings);
-        pass.with_parcel(vertex_buffer, NodeAccess::Read);
-
-        pass.set_pipeline(pipeline);
-        pass.set_vertex_buffer(0, vertex_buffer);
-        pass.draw(0..6, 0..1);
-        pass.finish();
-    }
-
-    fn bind_frame(
-        scheme: &mut Scheme,
-        scene_rt: &Lease<LeaseRenderTarget>,
-        surface: Option<&SurfaceExchange>,
-        readback: Option<&Texture>,
-    ) -> anyhow::Result<Option<Transaction>> {
-        if let Some(surface) = surface {
-            let present = surface.bind_render_target(scheme, scene_rt)?;
-            Ok(Some(present))
-        } else {
-            let readback = readback.expect("capture readback");
-            scheme.copy_to_texture(scene_rt, readback)?;
-
-            Ok(None)
-        }
-    }
-
-    fn init_gpu(&mut self, window: Option<&Window>) -> anyhow::Result<()> {
-        let device = Arc::new(
-            self.instance
-                .request_adapter(&RequestAdapterOptions::default())?
-                .request_runtime(&RuntimeDescriptor::default())?,
-        );
-        let ctx = device.create_context()?;
-
-        let (surface, capture, readback, format, width, height) = if let Some(window) = window {
-            let surface = SurfaceExchange::new(&ctx, window, SurfaceConfig::default())?;
-            let format = surface.format();
-            let (width, height) = surface.size();
-            (Some(surface), None, None, format, width, height)
-        } else {
-            let capture = CaptureDump::from_env()?;
-            let (width, height) = capture.size();
-            let readback = common::capture_readback(&device, width, height)?;
-            (
-                None,
-                Some(capture),
-                Some(readback),
-                CaptureDump::format(),
-                width,
-                height,
-            )
+    fn init_gpu(&mut self, window: Option<&Window>) -> Result<()> {
+        let runtime = self
+            .instance
+            .request_adapter(&RequestAdapterOptions::default())?
+            .request_runtime(&RuntimeDescriptor::default())?;
+        let (device, queue) = Device::new(runtime)?;
+        let output = match window {
+            Some(window) => Output::window(&device, &queue, window)?,
+            None => Output::capture(&device, &queue)?,
         };
 
-        let shader = ShaderModule::from_slang(&device, TEXTURED_SHADER)?;
+        let shader = device.create_shader(&ShaderDesc {
+            label: Some("textured_quad"),
+            source: TEXTURED_SHADER,
+            gpu_types: &[],
+        })?;
 
-        let tex_width = 256u32;
-        let tex_height = 256u32;
-        let checker_data = generate_checkerboard(tex_width, tex_height, 32);
-
-        let texture = device.acquire_texture(
-            tex_width,
-            tex_height,
-            TextureFormat::Rgba8Unorm,
-            TextureKind::Interpolated,
-            TextureFlags::COPY_DST,
-            Some(&checker_data),
-        )?;
-
-        let sampler = Sampler::new(
-            &device,
-            &SamplerDesc {
-                mag_filter: FilterMode::Linear,
-                min_filter: FilterMode::Linear,
-                mipmap_filter: FilterMode::Nearest,
-                address_mode_u: AddressMode::Repeat,
-                address_mode_v: AddressMode::Repeat,
-                address_mode_w: AddressMode::Repeat,
-                max_anisotropy: 1.0,
-                compare: None,
-                lod_min_clamp: 0.0,
-                lod_max_clamp: 32.0,
+        let (tex_width, tex_height) = (256u32, 256u32);
+        let texture = device.create_texture(&TextureDesc {
+            label: Some("checkerboard"),
+            width: tex_width,
+            height: tex_height,
+            format: TextureFormat::Rgba8Unorm,
+            kind: TextureKind::Interpolated,
+            flags: TextureFlags::COPY_DST,
+        })?;
+        queue.write_texture(
+            &texture,
+            &generate_checkerboard(tex_width, tex_height, 32),
+            &TextureDataLayout {
+                x: 0,
+                y: 0,
+                width: tex_width,
+                height: tex_height,
             },
         )?;
 
-        let pipeline = Self::create_pipeline(&device, &shader, format)?;
+        let sampler = device.create_sampler(&SamplerDesc {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: FilterMode::Nearest,
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            address_mode_w: AddressMode::Repeat,
+            max_anisotropy: 1.0,
+            compare: None,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 32.0,
+        })?;
 
-        let vertex_buffer = device.acquire_buffer_with_data(&QUAD_VERTICES, BufferKind::Scattered)?;
-        let mut scheme = Scheme::new(&ctx);
-        let scene_rt = ctx.lease_render_target(width.max(1), height.max(1), format, None)?;
-        Self::record_pass(&mut scheme, &pipeline, &vertex_buffer, &texture, &sampler, &scene_rt);
-        let present = Self::bind_frame(&mut scheme, &scene_rt, surface.as_ref(), readback.as_ref())?;
+        let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+            vertex: &shader,
+            fragment: &shader,
+            vertex_layout: Vertex2DUv::layout(),
+            topology: PrimitiveTopology::TriangleList,
+            target_format: output.format(),
+            depth_stencil: None,
+        })?;
 
-        self.ctx = Some(ctx);
-        self.device = Some(device);
-        self.shader = Some(shader);
-        self.pipeline = Some(pipeline);
-        self.surface = surface;
-        self.present = present;
-        self.capture = capture;
-        self.readback = readback;
-        self.scene_rt = Some(scene_rt);
-        self.scheme = Some(scheme);
-        self.vertex_buffer = Some(vertex_buffer);
-        self.texture = Some(texture);
-        self.sampler = Some(sampler);
+        let vertex_buffer = device.create_buffer_init(&BufferInitDesc {
+            label: Some("quad_vertices"),
+            contents: bytemuck::cast_slice(&QUAD_VERTICES),
+            kind: BufferKind::Scattered,
+            element_stride: u32::try_from(size_of::<Vertex2DUv>()).ok(),
+            flags: BufferFlags::empty(),
+        })?;
+
+        let texture_id = texture
+            .bindless_id(ResourceAccess::Read)
+            .ok_or_else(|| anyhow!("texture has no read binding"))?;
+        let sampler_id = sampler.bindless_id().ok_or_else(|| anyhow!("sampler has no binding"))?;
+
+        self.gpu = Some(Gpu {
+            device,
+            queue,
+            output,
+            pipeline,
+            vertex_buffer,
+            texture_id,
+            sampler_id,
+            _texture: texture,
+            _sampler: sampler,
+        });
         Ok(())
     }
 
-    fn render_frame(&mut self) -> anyhow::Result<()> {
+    fn render_frame(&mut self) -> Result<()> {
         if let Some(window) = self.window.as_ref() {
             let size = window.inner_size();
             if size.width == 0 || size.height == 0 {
@@ -283,57 +214,41 @@ impl App {
             }
         }
 
-        let scheme = self.scheme.as_mut().unwrap();
-        let mut submission = scheme.submit()?;
-        if let Some(present) = &self.present {
-            (&mut submission >> present).take()?;
-        } else {
-            let pixels = (&mut submission >> self.readback.as_ref().unwrap())
-                .take::<u8>()?
-                .to_vec();
-            self.capture.as_mut().unwrap().write_rgba(&pixels)?;
+        let gpu = self.gpu.as_mut().expect("gpu initialised");
+        let mut encoder = gpu.device.create_command_encoder(Some("textured_quad"));
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDesc {
+                label: Some("textured_quad"),
+                target: gpu.output.target(),
+                load: TargetLoad::Clear(Color {
+                    r: 0.1,
+                    g: 0.1,
+                    b: 0.15,
+                    a: 1.0,
+                }),
+                depth_clear: None,
+            });
+            pass.set_pipeline(&gpu.pipeline);
+            pass.set_bindings(&[gpu.texture_id, gpu.sampler_id], &[]);
+            pass.set_vertex_buffer(0, &gpu.vertex_buffer, 0);
+            pass.draw(0..6, 0..1);
         }
+        gpu.output.present(&gpu.queue, encoder)?;
         self.frame_count += 1;
         Ok(())
     }
 
     fn capture_done(&self) -> bool {
-        self.capture.as_ref().is_none_or(CaptureDump::finished)
+        self.gpu.as_ref().is_none_or(|gpu| gpu.output.finished())
     }
 
     fn handle_resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
         if new_size.width == 0 || new_size.height == 0 {
             return;
         }
-        let Some(surface) = self.surface.as_mut() else {
-            return;
-        };
-        let _ = surface.resize(new_size.width, new_size.height);
-        let format = surface.format();
-        let (width, height) = surface.size();
-        if let (Some(ctx), Some(device), Some(shader), Some(vertex_buffer), Some(texture), Some(sampler)) = (
-            self.ctx.as_ref(),
-            self.device.as_ref(),
-            self.shader.as_ref(),
-            self.vertex_buffer.as_ref(),
-            self.texture.as_ref(),
-            self.sampler.as_ref(),
-        ) {
-            if let Ok(pipeline) = Self::create_pipeline(device, shader, format) {
-                self.pipeline = Some(pipeline);
-                if let Some(pipeline) = self.pipeline.as_ref() {
-                    let mut scheme = Scheme::new(ctx);
-                    if let Ok(rt) = ctx.lease_render_target(width.max(1), height.max(1), format, None) {
-                        Self::record_pass(&mut scheme, pipeline, vertex_buffer, texture, sampler, &rt);
-                        if let Ok(present) =
-                            Self::bind_frame(&mut scheme, &rt, self.surface.as_ref(), self.readback.as_ref())
-                        {
-                            self.present = present;
-                            self.scheme = Some(scheme);
-                            self.scene_rt = Some(rt);
-                        }
-                    }
-                }
+        if let Some(gpu) = self.gpu.as_mut() {
+            if let Err(e) = gpu.output.resize(&gpu.device, new_size.width, new_size.height) {
+                tracing::error!("Failed to resize output: {e}");
             }
         }
     }
@@ -359,11 +274,7 @@ impl ApplicationHandler for App {
         if self.window.is_none() {
             let window = Arc::new(
                 event_loop
-                    .create_window(common::hidden_window(
-                        "Ngpu - Textured Quad (Scheme + Present)",
-                        800,
-                        800,
-                    ))
+                    .create_window(common::hidden_window("Ngpu - Textured Quad", 800, 800))
                     .unwrap(),
             );
             self.window = Some(window.clone());
@@ -422,7 +333,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Ngpu Textured Quad Example (Scheme + Present)");
+    println!("Ngpu Textured Quad Example");
     println!("Press Escape to exit");
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
