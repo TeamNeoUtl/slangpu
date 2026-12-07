@@ -8,6 +8,8 @@ mod encoder;
 mod pipeline;
 mod queue;
 mod resource;
+#[cfg(feature = "graphics")]
+mod surface;
 
 pub use crate::shader::ShaderModule;
 pub use device::Device;
@@ -25,6 +27,8 @@ pub(crate) use resource::lock_backend;
 pub use resource::{
     BindlessId, Buffer, BufferDesc, BufferInitDesc, Sampler, ShaderDesc, Texture, TextureDataLayout, TextureDesc,
 };
+#[cfg(feature = "graphics")]
+pub use surface::{Surface, SurfaceFrame};
 
 /// 公開 API 共通の結果型。
 pub type Result<T> = std::result::Result<T, crate::NgpuError>;

@@ -268,6 +268,33 @@ impl Texture {
         })
     }
 
+    /// 所有しない外部テクスチャ（スワップチェーン用）。Drop で破棄しない。
+    #[cfg(feature = "graphics")]
+    pub(super) fn borrowed(
+        runtime: &Runtime,
+        handle: u64,
+        width: u32,
+        height: u32,
+        format: TextureFormat,
+    ) -> Result<Self> {
+        let backend = lock_backend(runtime)?;
+        let storage = backend.texture_bindless_index(handle);
+        let sampled = backend.texture_bindless_sampled_index(handle);
+        drop(backend);
+        Ok(Self {
+            shared: Arc::new(TextureShared {
+                owned: Owned::new(runtime, handle, |_backend, _handle| {}),
+                width,
+                height,
+                format,
+                kind: TextureKind::Direct,
+                flags: TextureFlags::empty(),
+                storage,
+                sampled,
+            }),
+        })
+    }
+
     pub(super) fn raw(&self) -> u64 {
         self.shared.owned.handle
     }

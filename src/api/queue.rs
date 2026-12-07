@@ -29,6 +29,16 @@ pub struct Queue {
     context: Context,
 }
 
+impl SubmissionIndex {
+    pub(crate) const fn from_value(value: TimelineValue) -> Self {
+        Self(value)
+    }
+
+    pub(crate) const fn value(self) -> TimelineValue {
+        self.0
+    }
+}
+
 impl Queue {
     pub(super) fn new(context: Context) -> Self {
         Self { context }
