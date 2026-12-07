@@ -5,41 +5,28 @@ resolver = "2"
 [package]
 name = "ngpu"
 version = "0.3.0"
-edition = "2021"
+edition = "2024"
 license = "MPL"
 description = "Slang-native wgpu-style GPU API for Rust (Vulkan, DX12, Metal)"
-repository = "https://github.com/koubaa/goldy"
-homepage = "https://koubaa.github.io/goldy/"
+repository = "https://github.com/zexero/ngpu"
+homepage = "https://github.com/zexero/ngpu"
 documentation = "https://docs.rs/ngpu"
 readme = "README.md"
 keywords = ["gpu", "graphics", "vulkan", "rendering"]
 categories = ["graphics", "rendering"]
 autoexamples = false
-exclude = [
-    ".cursor/",
-    ".github/",
-    "docker/",
-    "docs/",
-    "scripts/",
-    "AGENTS.md",
-    "DEBUGGING.md",
-    "PACKAGING.md",
-    "RELEASING.md",
-]
-
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(feature, values(\"cargo-clippy\"))"] }
+exclude = [".github/", "AGENTS.md"]
 
 [dependencies]
 ash = { version = "0.38", optional = true }
-
 libloading = "0.9"
-
 anyhow = "1.0"
 thiserror = "2.0.18"
 
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+tracing-subscriber = { version = "0.3", features = [
+    "env-filter",
+], optional = true }
 tracy-client = { version = "0.19", default-features = false, optional = true }
 
 bitflags = "2.6"
@@ -92,10 +79,27 @@ graphics = ["dep:raw-window-handle"]
 gpu = []
 vulkan = ["dep:ash", "graphics", "gpu"]
 dx12 = ["dep:windows", "graphics", "gpu"]
-metal = ["dep:metal", "dep:cocoa", "dep:objc", "dep:objc_exception", "dep:core-graphics-types", "dep:foreign-types", "dep:block", "graphics", "gpu"]
+metal = [
+    "dep:metal",
+    "dep:cocoa",
+    "dep:objc",
+    "dep:objc_exception",
+    "dep:core-graphics-types",
+    "dep:foreign-types",
+    "dep:block",
+    "graphics",
+    "gpu",
+]
 instrumentation = ["dep:tracing-subscriber"]
 examples = ["dep:winit", "graphics", "instrumentation"]
-tracy = ["dep:tracy-client", "tracy-client/enable", "tracy-client/ondemand", "tracy-client/broadcast", "tracy-client/system-tracing", "tracy-client/context-switch-tracing"]
+tracy = [
+    "dep:tracy-client",
+    "tracy-client/enable",
+    "tracy-client/ondemand",
+    "tracy-client/broadcast",
+    "tracy-client/system-tracing",
+    "tracy-client/context-switch-tracing",
+]
 
 [[example]]
 name = "triangle"

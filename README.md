@@ -11,4 +11,4 @@ Slang ネイティブの GPU API ラッパー。Vulkan 1.4 / DX12 Enhanced Barri
 | 範囲 | ライセンス |
 | --- | --- |
 | [`Goldy` 由来のソースコード](https://github.com/koubaa/goldy) | [MIT](LICENSE.MIT) |
-| [`ngpu` が変更・追加したソースコード](https://github.com/TeamNeoUtl/ngpu) | [MPL](LICENSE)
+| [`ngpu` が変更・追加したソースコード](https://github.com/zexero/ngpu) | [MPL](LICENSE)
