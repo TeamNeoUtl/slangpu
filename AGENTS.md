@@ -8,7 +8,7 @@
 
 ## 目的
 
-- UI クレート（9 パス Compute Shader UI）と映像編集ソフト（Zexero Compositor）の GPU 基盤
+- UI クレート（9 パス Compute Shader UI）と動画編集ソフト（Zexium）の GPU 基盤
 - Slang ネイティブ版 `wgpu`
 
 ## コアコンセプト
