@@ -180,7 +180,7 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
     let enable_if_present = |bit: vk::Bool32, name: &'static str| -> vk::Bool32 {
         if bit == vk::FALSE {
             tracing::warn!(
-                "{name} is not available. A shader that declares it is invalid here; Goldy does not reject that module before dispatch"
+                "{name} is not available. A shader that declares it is invalid here; Ngpu does not reject that module before dispatch"
             );
             vk::FALSE
         } else {
@@ -202,12 +202,12 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
     let shader_draw_parameters = supported_11.shader_draw_parameters == vk::TRUE;
     if !shader_float16 {
         tracing::warn!(
-            "shaderFloat16 is not available. A shader that declares Float16 is invalid here; Goldy does not reject that module before dispatch"
+            "shaderFloat16 is not available. A shader that declares Float16 is invalid here; Ngpu does not reject that module before dispatch"
         );
     }
     if !shader_int8 {
         tracing::warn!(
-            "shaderInt8 is not available. A shader that declares Int8 is invalid here; Goldy does not reject that module before dispatch"
+            "shaderInt8 is not available. A shader that declares Int8 is invalid here; Ngpu does not reject that module before dispatch"
         );
     }
     if !shader_draw_parameters {
@@ -269,7 +269,7 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
     if dev_major < 1 || (dev_major == 1 && dev_minor < 4) {
         let name = unsafe { CStr::from_ptr(physical_device.properties.device_name.as_ptr()) };
         anyhow::bail!(
-            "Adapter {} reports Vulkan {}.{}, but Goldy requires 1.4+",
+            "Adapter {} reports Vulkan {}.{}, but Ngpu requires 1.4+",
             name.to_string_lossy(),
             dev_major,
             dev_minor
@@ -670,7 +670,7 @@ pub(super) fn create(state: &mut VulkanState, adapter_id: u32) -> Result<DeviceH
     };
 
     let initial_pipeline_cache_bytes = dirs::cache_dir()
-        .map(|d| d.join("goldy").join(format!("pipeline_cache_{adapter_id}.bin")))
+        .map(|d| d.join("ngpu").join(format!("pipeline_cache_{adapter_id}.bin")))
         .and_then(|path| std::fs::read(path).ok())
         .unwrap_or_default();
     let pipeline_cache_ci = vk::PipelineCacheCreateInfo::default().initial_data(&initial_pipeline_cache_bytes);
@@ -1036,7 +1036,7 @@ pub(super) fn destroy(state: &mut VulkanState, device_handle: DeviceHandle) {
             }
 
             let pipeline_cache_disk_path = dirs::cache_dir().map(|d| {
-                d.join("goldy")
+                d.join("ngpu")
                     .join(format!("pipeline_cache_{}.bin", logical_device.adapter_id))
             });
             if logical_device.pipeline_cache != vk::PipelineCache::null() {

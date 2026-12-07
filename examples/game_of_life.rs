@@ -8,7 +8,7 @@
 //! Run with: `cargo run --example game_of_life`
 
 use anyhow::Result;
-use goldy::{
+use ngpu::{
     field, Buffer, ComputePipeline, Context, Init, Instance, Lease, LeaseRenderTarget, NodeAccess, PrimitiveTopology,
     RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, Submission,
     SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction, VertexBufferLayout,
@@ -418,7 +418,7 @@ impl Drop for RenderState {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }

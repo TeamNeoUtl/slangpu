@@ -6,7 +6,7 @@
 //! Run with: cargo run --example `ray_query` --features examples
 
 use anyhow::Result;
-use goldy::{
+use ngpu::{
     types::BufferFlags, AccelInstance, AccelerationStructure, Buffer, BufferKind, ComputePipeline, DepositTarget,
     DepositTransaction, Instance, MemoryExchange, NodeAccess, RequestAdapterOptions, RuntimeDescriptor, Scheme,
     ShaderModule, SurfaceConfig, SurfaceExchange, Texture, Transaction,
@@ -24,10 +24,10 @@ mod common;
 use common::CaptureDump;
 
 const RAY_SHADER: &str = r"
-import goldy_exp;
+import ngpu_std;
 
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(8, 8, 1)]
 void cs_main(BufRO<Uniforms> uniforms_buf, Accel scene, DirectSpatial<float4> output, ThreadId tid) {
     Uniforms u = uniforms_buf[0];
@@ -58,7 +58,7 @@ void cs_main(BufRO<Uniforms> uniforms_buf, Accel scene, DirectSpatial<float4> ou
 }
 ";
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct Uniforms {
         width: u32,
         height: u32,
@@ -91,7 +91,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    println!("Goldy — Compute Ray Query");
+    println!("Ngpu — Compute Ray Query");
     println!("=========================");
     println!("Press Escape to exit\n");
 
@@ -107,9 +107,9 @@ fn main() -> Result<()> {
 }
 
 struct GpuWarmup {
-    ctx: goldy::Context,
+    ctx: ngpu::Context,
     compute_pipeline: ComputePipeline,
-    device: Arc<goldy::Runtime>,
+    device: Arc<ngpu::Runtime>,
     verts: Buffer,
     blas: AccelerationStructure,
     tlas: AccelerationStructure,
@@ -152,7 +152,7 @@ struct App {
 
 struct RenderState {
     window: Option<Arc<Window>>,
-    ctx: goldy::Context,
+    ctx: ngpu::Context,
     surface: Option<SurfaceExchange>,
     present: Option<Transaction>,
     capture: Option<CaptureDump>,
@@ -330,7 +330,7 @@ impl Drop for RenderState {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -341,7 +341,7 @@ impl ApplicationHandler for App {
         if self.state.is_some() {
             return;
         }
-        let attrs = common::hidden_window("Goldy — Compute Ray Query", INITIAL_WIDTH, INITIAL_HEIGHT);
+        let attrs = common::hidden_window("Ngpu — Compute Ray Query", INITIAL_WIDTH, INITIAL_HEIGHT);
         let window = Arc::new(event_loop.create_window(attrs).unwrap());
         if let Err(e) = self.init(Some(window.clone())) {
             tracing::error!("Failed to initialize: {}", e);

@@ -1,4 +1,4 @@
-//! Build script for Goldy.
+//! Build script for Ngpu.
 //!
 //! Embeds Slang compiler binaries into the library using `include_bytes`!.
 //! Downloads Slang if vendored binaries are not present.
@@ -31,17 +31,17 @@ fn cargo_dir(name: &str) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{name} is not set")))
 }
 
-/// `GOLDY_CACHE_VERSION` for on-disk shader bytecode cache invalidation.
+/// `NGPU_CACHE_VERSION` for on-disk shader bytecode cache invalidation.
 ///
 /// Intentionally omits the git hash: per-entry cache keys are already content-addressed
 /// (shader source + defines + target + optimization level), so a real shader change produces
 /// a per-entry miss without wiping the whole file. Only a Slang upgrade or a package version
 /// bump should invalidate all entries.
-fn emit_goldy_cache_version(slang_semver_label: Option<&str>) {
+fn emit_ngpu_cache_version(slang_semver_label: Option<&str>) {
     let pkg = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
 
     let sl = slang_semver_label.unwrap_or("noslang");
-    println!("cargo:rustc-env=GOLDY_CACHE_VERSION=v{pkg}-slang{sl}");
+    println!("cargo:rustc-env=NGPU_CACHE_VERSION=v{pkg}-slang{sl}");
 }
 
 /// FNV-1a 64-bit hash (mirrors the implementation in `shader_cache.rs`).
@@ -58,16 +58,16 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     h
 }
 
-/// Hash all `*.slang` files under `shaders/goldy_exp/` (sorted by path for stability)
-/// and emit `GOLDY_EXP_HASH` as a 16-character lowercase hex string.
+/// Hash all `*.slang` files under `shaders/ngpu_std/` (sorted by path for stability)
+/// and emit `NGPU_STD_HASH` as a 16-character lowercase hex string.
 ///
-/// Algorithm must stay in sync with [`hash_goldy_exp_sources`] in `shader_cache.rs`
-/// (verified by `goldy_exp_hash_matches_built_constant`).
+/// Algorithm must stay in sync with [`hash_ngpu_std_sources`] in `shader_cache.rs`
+/// (verified by `ngpu_std_hash_matches_built_constant`).
 ///
 /// Each file path is also registered with `cargo:rerun-if-changed` so that any
-/// edit to a `goldy_exp` source triggers a rebuild and a new hash.
-fn emit_goldy_exp_hash(manifest_dir: &Path) {
-    let lib_dir = manifest_dir.join("shaders").join("goldy_exp");
+/// edit to a `ngpu_std` source triggers a rebuild and a new hash.
+fn emit_ngpu_std_hash(manifest_dir: &Path) {
+    let lib_dir = manifest_dir.join("shaders").join("ngpu_std");
 
     let mut files: Vec<PathBuf> = fs::read_dir(&lib_dir).map_or_else(
         |_| Vec::new(),
@@ -81,14 +81,14 @@ fn emit_goldy_exp_hash(manifest_dir: &Path) {
     );
     files.sort();
 
-    let mut combined: u64 = fnv1a_64(b"goldy_exp_v1");
+    let mut combined: u64 = fnv1a_64(b"ngpu_std_v1");
     for path in &files {
         println!("cargo:rerun-if-changed={}", path.display());
 
         let contents = match fs::read(path) {
             Ok(b) => b,
             Err(e) => {
-                println!("cargo:warning=goldy_exp hash: cannot read {}: {e}", path.display());
+                println!("cargo:warning=ngpu_std hash: cannot read {}: {e}", path.display());
                 continue;
             }
         };
@@ -97,7 +97,7 @@ fn emit_goldy_exp_hash(manifest_dir: &Path) {
         combined = fnv1a_64_mix(combined, &contents);
     }
 
-    println!("cargo:rustc-env=GOLDY_EXP_HASH={combined:016x}");
+    println!("cargo:rustc-env=NGPU_STD_HASH={combined:016x}");
 }
 
 /// Mix additional bytes into an existing FNV-1a state (chain hash).
@@ -111,12 +111,12 @@ fn fnv1a_64_mix(mut h: u64, bytes: &[u8]) -> u64 {
 }
 
 fn main() -> io::Result<()> {
-    println!("cargo:rerun-if-env-changed=GOLDY_SLANG_PATH");
+    println!("cargo:rerun-if-env-changed=NGPU_SLANG_PATH");
     println!("cargo:rerun-if-changed=slang/manifest.json");
 
     let manifest_dir = cargo_dir("CARGO_MANIFEST_DIR")?;
 
-    emit_goldy_exp_hash(&manifest_dir);
+    emit_ngpu_std_hash(&manifest_dir);
 
     let manifest_path = manifest_dir.join("slang").join("manifest.json");
 
@@ -125,28 +125,28 @@ fn main() -> io::Result<()> {
         Err(e) => {
             println!("cargo:warning=Failed to load slang/manifest.json: {}", e);
             generate_empty_embedded_module("unknown")?;
-            emit_goldy_cache_version(None);
+            emit_ngpu_cache_version(None);
             return Ok(());
         }
     };
 
     let platform_dir = get_platform_dir()?;
-    println!("cargo:warning=Goldy Slang embed platform: {}", platform_dir);
+    println!("cargo:warning=Ngpu Slang embed platform: {}", platform_dir);
     let Some(platform_info) = manifest.platforms.get(&platform_dir) else {
         println!("cargo:warning=Platform {} not in manifest", platform_dir);
         generate_empty_embedded_module(&platform_dir)?;
-        emit_goldy_cache_version(Some(manifest.version.as_str()));
+        emit_ngpu_cache_version(Some(manifest.version.as_str()));
         return Ok(());
     };
 
     let Some(slang_bin_dir) = resolve_slang_bin_dir(&manifest_dir, &platform_dir, &manifest, platform_info)? else {
         generate_empty_embedded_module(&platform_dir)?;
-        emit_goldy_cache_version(Some(manifest.version.as_str()));
+        emit_ngpu_cache_version(Some(manifest.version.as_str()));
         return Ok(());
     };
 
     generate_embedded_module(&manifest.version, &slang_bin_dir, platform_info, &platform_dir)?;
-    emit_goldy_cache_version(Some(manifest.version.as_str()));
+    emit_ngpu_cache_version(Some(manifest.version.as_str()));
     Ok(())
 }
 
@@ -230,7 +230,7 @@ fn dir_is_writable(dir: &Path) -> bool {
     if fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let probe = dir.join(".goldy_write_probe");
+    let probe = dir.join(".ngpu_write_probe");
     match fs::write(&probe, b"") {
         Ok(()) => {
             let _ = fs::remove_file(&probe);
@@ -373,7 +373,7 @@ fn extract_platform_info(json: &str, platform: &str) -> Option<PlatformInfo> {
 /// Slang zip/platform folder for the **cargo target**, not the machine running build.rs.
 /// Cross-compiling linux-aarch64 on an `x86_64` runner must embed linux-aarch64 libraries.
 fn get_platform_dir() -> io::Result<String> {
-    if let Ok(explicit) = env::var("GOLDY_SLANG_PLATFORM") {
+    if let Ok(explicit) = env::var("NGPU_SLANG_PLATFORM") {
         if !explicit.is_empty() {
             return Ok(explicit);
         }
@@ -391,7 +391,7 @@ fn get_platform_dir() -> io::Result<String> {
         (os, arch) => {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                format!("Unsupported Slang target {os}-{arch} (set GOLDY_SLANG_PLATFORM to override)"),
+                format!("Unsupported Slang target {os}-{arch} (set NGPU_SLANG_PLATFORM to override)"),
             ))
         }
     };

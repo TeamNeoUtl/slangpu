@@ -78,7 +78,7 @@ fn render_reflection_data(
     }
 }
 
-/// Highest instance API Goldy is designed to use. Physical devices are still
+/// Highest instance API Ngpu is designed to use. Physical devices are still
 /// filtered to Vulkan 1.4+; this value may be lowered to match an older
 /// `VK_LAYER_KHRONOS_validation` so the loader does not warn.
 const VULKAN_TARGET_API: u32 = vk::make_api_version(0, 1, 4, 0);
@@ -233,16 +233,16 @@ impl VulkanBackend {
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| {
                 tracing::warn!(
-                    target: "goldy::validation",
+                    target: "ngpu::validation",
                     "VK_INSTANCE_LAYERS enables VK_LAYER_KHRONOS_validation for every Vulkan \
                      instance, including ones created without GPU API validation"
                 );
             });
         }
         let app_info = vk::ApplicationInfo::default()
-            .application_name(c"goldy")
+            .application_name(c"ngpu")
             .application_version(vk::make_api_version(0, 0, 1, 0))
-            .engine_name(c"goldy")
+            .engine_name(c"ngpu")
             .engine_version(vk::make_api_version(0, 0, 1, 0))
             .api_version(instance_api_version(&entry, enable_validation));
 
@@ -358,7 +358,7 @@ impl VulkanBackend {
 
         if physical_devices.is_empty() {
             anyhow::bail!(
-                "Goldy requires Vulkan 1.4+, but no compatible devices found. Rejected: [{}]",
+                "Ngpu requires Vulkan 1.4+, but no compatible devices found. Rejected: [{}]",
                 rejected.join(", ")
             );
         }
@@ -1752,12 +1752,12 @@ mod validation_fatal_tests {
     use super::*;
     use ash::vk;
 
-    /// True when this process would select Vulkan as the Goldy backend.
+    /// True when this process would select Vulkan as the Ngpu backend.
     ///
     /// Non-Vulkan CI jobs (Metal, DX12, WebGPU) compile `feature = "vulkan"` but
     /// must not spawn a Khronos subprocess.
     fn selected_backend_is_vulkan() -> bool {
-        if let Ok(s) = std::env::var("GOLDY_BACKEND") {
+        if let Ok(s) = std::env::var("NGPU_BACKEND") {
             return matches!(s.to_ascii_lowercase().as_str(), "vulkan" | "vk");
         }
         #[cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
@@ -1783,7 +1783,7 @@ mod validation_fatal_tests {
 
     #[test]
     fn vk_validation_fatal_zero_size_buffer() {
-        if std::env::var("GOLDY_SUBPROC").is_err() {
+        if std::env::var("NGPU_SUBPROC").is_err() {
             if !selected_backend_is_vulkan() {
                 return;
             }
@@ -1794,17 +1794,17 @@ mod validation_fatal_tests {
             let exe = std::env::current_exe().expect("current_exe");
             let output = std::process::Command::new(exe)
                 .args([&test_name, "--exact", "--nocapture"])
-                .env("GOLDY_SUBPROC", "1")
-                .env("GOLDY_VALIDATION", "api")
-                .env("GOLDY_VALIDATION_FATAL", "1")
-                .env("GOLDY_BACKEND", "vk")
+                .env("NGPU_SUBPROC", "1")
+                .env("NGPU_VALIDATION", "api")
+                .env("NGPU_VALIDATION_FATAL", "1")
+                .env("NGPU_BACKEND", "vk")
                 .env_remove("VK_LAYER_PATH")
                 .output()
                 .expect("spawn validation-fatal subprocess");
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
             let combined = format!("{stdout}\n{stderr}");
-            if combined.contains("GOLDY_SKIP_VK_VALIDATION_FATAL") {
+            if combined.contains("NGPU_SKIP_VK_VALIDATION_FATAL") {
                 return;
             }
             assert!(
@@ -1813,7 +1813,7 @@ mod validation_fatal_tests {
                 output.status.code()
             );
             assert!(
-                combined.contains("GOLDY_VALIDATION_FATAL") || combined.contains("VUID"),
+                combined.contains("NGPU_VALIDATION_FATAL") || combined.contains("VUID"),
                 "expected validation fatal / VUID text\nstdout:\n{stdout}\nstderr:\n{stderr}"
             );
             return;
@@ -1822,7 +1822,7 @@ mod validation_fatal_tests {
         let mut backend = match VulkanBackend::with_validation(crate::Validation::from_env()) {
             Ok(backend) => backend,
             Err(e) => {
-                eprintln!("GOLDY_SKIP_VK_VALIDATION_FATAL: {e:#}");
+                eprintln!("NGPU_SKIP_VK_VALIDATION_FATAL: {e:#}");
                 return;
             }
         };
@@ -1849,7 +1849,7 @@ mod validation_fatal_tests {
             .expect_err("zero-size VkBuffer should record a fatal validation ERROR");
         let msg = format!("{err:#}");
         println!("{msg}");
-        assert!(msg.contains("GOLDY_VALIDATION_FATAL") || msg.contains("VUID"), "{msg}");
+        assert!(msg.contains("NGPU_VALIDATION_FATAL") || msg.contains("VUID"), "{msg}");
     }
 }
 

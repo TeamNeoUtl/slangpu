@@ -1,6 +1,6 @@
 //! Submission/timeline context for integration tests (`gpu_progress` / `wait_until`).
 
-use goldy::{types::BackendType, Context, Runtime};
+use ngpu::{types::BackendType, Context, Runtime};
 
 #[expect(dead_code)]
 pub fn submission_context(device: &Runtime) -> Context {
@@ -8,7 +8,7 @@ pub fn submission_context(device: &Runtime) -> Context {
 }
 
 /// DX12 WARP advertises DXR tiers but `BuildRaytracingAccelerationStructure`
-/// access-violates (0xC0000005) in Goldy CI and on local WARP. Skip GPU RT tests.
+/// access-violates (0xC0000005) in Ngpu CI and on local WARP. Skip GPU RT tests.
 #[expect(dead_code)]
 pub fn skip_dx12_warp_ray_tracing(device: &Runtime) -> bool {
     if device.backend_type() != BackendType::Dx12 {
@@ -17,7 +17,7 @@ pub fn skip_dx12_warp_ray_tracing(device: &Runtime) -> bool {
     let name = device.adapter().name().to_ascii_lowercase();
     let warp = name.contains("warp") || name.contains("microsoft basic render");
     #[cfg(all(feature = "dx12", target_os = "windows"))]
-    let warp = warp || device.adapter_id() == goldy::WARP_ADAPTER_ID;
+    let warp = warp || device.adapter_id() == ngpu::WARP_ADAPTER_ID;
     if warp {
         eprintln!("skip: DX12 WARP does not run ray-tracing tests");
         true
@@ -37,7 +37,7 @@ pub fn skip_dx12_warp_ray_tracing(device: &Runtime) -> bool {
 #[expect(dead_code)]
 pub fn clamp_test_threads(args: &mut libtest_mimic::Arguments, device: &Runtime) {
     #[cfg(all(feature = "dx12", target_os = "windows"))]
-    if device.backend_type() == BackendType::Dx12 && device.adapter_id() == goldy::WARP_ADAPTER_ID {
+    if device.backend_type() == BackendType::Dx12 && device.adapter_id() == ngpu::WARP_ADAPTER_ID {
         args.test_threads = Some(1);
         return;
     }

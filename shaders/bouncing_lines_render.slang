@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 
 struct VSOutput {
@@ -16,7 +16,7 @@ static const float4 colors[6] = {
     float4(0.0, 1.0, 1.0, 1.0),
 };
 
-[goldy_vertex]
+[ngpu_vertex]
 VSOutput vs_main(Scattered<Line> LINES, VertexId vertexID, InstanceId instanceID) {
     VSOutput output;
     
@@ -30,7 +30,7 @@ VSOutput vs_main(Scattered<Line> LINES, VertexId vertexID, InstanceId instanceID
     return output;
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(VSOutput input) : SV_Target {
     return input.color;
 }

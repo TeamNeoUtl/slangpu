@@ -354,7 +354,7 @@ fn dx12_try_create_gpu_profile(
         NodeMask: 0,
     };
     let mut heap_opt: Option<ID3D12QueryHeap> = None;
-    unsafe { device.CreateQueryHeap(&heap_desc, &mut heap_opt) }.context("CreateQueryHeap for GOLDY_GPU_PROFILE")?;
+    unsafe { device.CreateQueryHeap(&heap_desc, &mut heap_opt) }.context("CreateQueryHeap for NGPU_GPU_PROFILE")?;
     let heap = heap_opt.context("CreateQueryHeap returned null")?;
 
     let data_bytes = (query_count as u64).saturating_mul(8);
@@ -387,7 +387,7 @@ fn dx12_try_create_gpu_profile(
             &mut readback_opt,
         )
     }
-    .context("CreateCommittedResource readback for GOLDY_GPU_PROFILE")?;
+    .context("CreateCommittedResource readback for NGPU_GPU_PROFILE")?;
     let readback = readback_opt.context("readback resource null")?;
 
     Ok(Some(Dx12GpuProfileResources {
@@ -541,7 +541,7 @@ pub(super) fn create(
     };
 
     let pipeline_state: ID3D12PipelineState = {
-        let _tz = crate::tracy_zone!("goldy.dx12.CreateComputePipelineState");
+        let _tz = crate::tracy_zone!("ngpu.dx12.CreateComputePipelineState");
         let _st = crate::shader_timing::scope("dx12.CreateComputePipelineState", shader_debug_name.as_str());
         loop {
             match unsafe { logical_device.device.CreateComputePipelineState(&pso_desc) } {
@@ -2016,7 +2016,7 @@ fn execute_signal_and_finish(
             .devices()
             .get(&device_handle)
             .and_then(|dev| drain_info_queue(&dev.device))
-            .unwrap_or_else(|| "  (no debug-layer messages; enable GOLDY_DX12_DEBUG=1)\n".to_string());
+            .unwrap_or_else(|| "  (no debug-layer messages; enable NGPU_DX12_DEBUG=1)\n".to_string());
         return Err(anyhow::anyhow!(
             "Failed to close command list: {e}\nDebug layer messages:\n{diag}"
         ));
@@ -2098,7 +2098,7 @@ fn execute_signal_and_finish(
     }
 
     {
-        let _tz = crate::tracy_zone!("goldy.submit.dx12.deletion_drain");
+        let _tz = crate::tracy_zone!("ngpu.submit.dx12.deletion_drain");
         let ctx_completed = unsafe { ctx_fence.GetCompletedValue() };
         let mut sc_guard = scope.sc.lock().unwrap();
         super::context::drain_context_deletion_queue_up_to(logical_device, &mut sc_guard, ctx_completed);
@@ -2146,7 +2146,7 @@ fn execute_signal_and_finish(
     }
 
     {
-        let _tz = crate::tracy_zone!("goldy.submit.dx12.staging_finish");
+        let _tz = crate::tracy_zone!("ngpu.submit.dx12.staging_finish");
         let mut sc = scope.sc.lock().unwrap();
         sc.staging_belt.finish(fence_value);
         if !staged_texture_entries.is_empty() {
@@ -2183,7 +2183,7 @@ fn execute_signal_and_finish_device(
             .devices()
             .get(&device_handle)
             .and_then(|dev| drain_info_queue(&dev.device))
-            .unwrap_or_else(|| "  (no debug-layer messages; enable GOLDY_DX12_DEBUG=1)\n".to_string());
+            .unwrap_or_else(|| "  (no debug-layer messages; enable NGPU_DX12_DEBUG=1)\n".to_string());
         return Err(anyhow::anyhow!(
             "Failed to close device render command list: {e}\nDebug layer messages:\n{diag}"
         ));
@@ -2454,7 +2454,7 @@ pub(super) fn submit_with_scope(
         let prof = match dx12_try_create_gpu_profile(&logical_device_ref.device, dispatch_count, dispatch_labels) {
             Ok(p) => p,
             Err(e) => {
-                tracing::warn!("GOLDY_GPU_PROFILE: DX12 timestamp heap creation failed: {e}");
+                tracing::warn!("NGPU_GPU_PROFILE: DX12 timestamp heap creation failed: {e}");
                 None
             }
         };
@@ -2754,7 +2754,7 @@ pub(super) fn submit_graph_with_scope(
         let prof = match dx12_try_create_gpu_profile(&logical_device_ref.device, dispatch_count, dispatch_labels) {
             Ok(p) => p,
             Err(e) => {
-                tracing::warn!("GOLDY_GPU_PROFILE: DX12 timestamp heap creation failed: {e}");
+                tracing::warn!("NGPU_GPU_PROFILE: DX12 timestamp heap creation failed: {e}");
                 None
             }
         };
@@ -3099,7 +3099,7 @@ pub(super) fn try_resubmit_retained_with_scope(
         }
 
         {
-            let _tz = crate::tracy_zone!("goldy.submit.dx12.deletion_drain");
+            let _tz = crate::tracy_zone!("ngpu.submit.dx12.deletion_drain");
             let ctx_completed = unsafe { ctx_fence.GetCompletedValue() };
             super::context::drain_context_deletion_queue_up_to(
                 logical_device,

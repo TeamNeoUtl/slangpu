@@ -69,9 +69,9 @@ impl SubmissionWorker {
         let err_worker = Arc::clone(&latched_error);
         let notify_worker = Arc::clone(&wait_notify);
         let thread = thread::Builder::new()
-            .name("goldy-submit".into())
+            .name("ngpu-submit".into())
             .spawn(move || worker_loop(receiver, epoch_worker, pending_worker, err_worker, notify_worker))
-            .expect("spawn goldy submission worker");
+            .expect("spawn ngpu submission worker");
         Self {
             submitted_epoch,
             pending,
@@ -271,11 +271,11 @@ fn worker_loop(
     wait_notify: Arc<(Mutex<()>, Condvar)>,
 ) {
     #[cfg(feature = "tracy")]
-    crate::_tracy_client::set_thread_name!("goldy-submit");
+    crate::_tracy_client::set_thread_name!("ngpu-submit");
 
     loop {
         let msg = {
-            let _wait = crate::tracy_zone!("goldy.submit_worker.wait");
+            let _wait = crate::tracy_zone!("ngpu.submit_worker.wait");
             match receiver.recv() {
                 Ok(msg) => msg,
                 Err(_) => break,
@@ -283,7 +283,7 @@ fn worker_loop(
         };
         match msg {
             WorkerMessage::Submit { tv, work } => {
-                let _exec = crate::tracy_zone!("goldy.submit_worker.execute");
+                let _exec = crate::tracy_zone!("ngpu.submit_worker.execute");
                 match work.execute() {
                     Ok(()) => {
                         advance_submitted_epoch(&submitted_epoch, &wait_notify, tv);
@@ -292,9 +292,9 @@ fn worker_loop(
                         advance_submitted_epoch(&submitted_epoch, &wait_notify, tv);
                         let mut slot = latched_error.lock().unwrap();
                         if slot.is_none() {
-                            if tracing::enabled!(target: "goldy::submit", tracing::Level::WARN) {
+                            if tracing::enabled!(target: "ngpu::submit", tracing::Level::WARN) {
                                 tracing::warn!(
-                                    target: "goldy::submit",
+                                    target: "ngpu::submit",
                                     timeline = tv,
                                     error = %format_args!("{:#}", e),
                                     "submit worker job failed"
@@ -308,7 +308,7 @@ fn worker_loop(
                 pending.fetch_sub(1, Ordering::Release);
             }
             WorkerMessage::Flush { done } => {
-                let _flush = crate::tracy_zone!("goldy.submit_worker.flush");
+                let _flush = crate::tracy_zone!("ngpu.submit_worker.flush");
                 let res = if let Some(e) = latched_error.lock().unwrap().take() {
                     Err(e)
                 } else {

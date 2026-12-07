@@ -1,5 +1,5 @@
 
-implementing goldy_exp;
+implementing ngpu_std;
 
 
 /// Quad vertices in local space [-1, 1]

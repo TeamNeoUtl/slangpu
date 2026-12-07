@@ -41,7 +41,7 @@ fn apply_host_sidecar_before_gpu(sidecar: &MetalHostSidecar) -> Result<()> {
     if sidecar.host_observed.is_empty() && sidecar.deferred_writes.is_empty() {
         return Ok(());
     }
-    let _tz = crate::tracy_zone!("goldy.submit_worker.mtl.apply_host_sidecar_before_gpu");
+    let _tz = crate::tracy_zone!("ngpu.submit_worker.mtl.apply_host_sidecar_before_gpu");
     for (waiter, value) in &sidecar.host_observed {
         if !waiter.wait_until(*value, std::time::Duration::from_secs(120)) {
             anyhow::bail!("host-observed wait timed out waiting for timeline value {value}");
@@ -124,7 +124,7 @@ struct MetalCommitPendingSubmit {
 impl PendingSubmit for MetalCommitPendingSubmit {
     fn execute(self: Box<Self>) -> Result<()> {
         autoreleasepool(|| {
-            let _tz = crate::tracy_zone!("goldy.submit_worker.mtl.commit", self.log_kind);
+            let _tz = crate::tracy_zone!("ngpu.submit_worker.mtl.commit", self.log_kind);
             apply_host_sidecar_before_gpu(&self.host_sidecar)?;
             let command_buffer_ref = self.command_buffer.as_ref();
             let _queue_guard = self.logical_device.queue_lock.lock().unwrap();
@@ -177,7 +177,7 @@ impl PendingSubmit for MetalCommitPendingSubmit {
                 self.log_kind
             );
             {
-                let _commit = crate::tracy_zone!("goldy.submit_worker.mtl.execute_and_signal");
+                let _commit = crate::tracy_zone!("ngpu.submit_worker.mtl.execute_and_signal");
                 command_buffer_ref.commit();
             }
 
@@ -251,7 +251,7 @@ struct MetalPresentPendingSubmit {
 impl PendingSubmit for MetalPresentPendingSubmit {
     fn execute(self: Box<Self>) -> Result<()> {
         autoreleasepool(|| {
-            let _tz = crate::tracy_zone!("goldy.submit_worker.mtl.present");
+            let _tz = crate::tracy_zone!("ngpu.submit_worker.mtl.present");
 
             let command_buffer = self.command_buffer.as_ref();
             let _queue_guard = self.logical_device.queue_lock.lock().unwrap();
@@ -285,7 +285,7 @@ impl PendingSubmit for MetalPresentPendingSubmit {
                 super::api_log::log_present_drawable(signal_value);
             }
             {
-                let _commit = crate::tracy_zone!("goldy.submit_worker.mtl.execute_and_signal");
+                let _commit = crate::tracy_zone!("ngpu.submit_worker.mtl.execute_and_signal");
                 command_buffer.commit();
             }
 

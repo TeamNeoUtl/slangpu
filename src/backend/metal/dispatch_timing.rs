@@ -1,8 +1,8 @@
-//! Per-dispatch GPU timing for Metal, enabled by `GOLDY_METAL_DISPATCH_TIMING=<path>`.
+//! Per-dispatch GPU timing for Metal, enabled by `NGPU_METAL_DISPATCH_TIMING=<path>`.
 //!
 //! Apple GPUs sample counters only at encoder (stage) boundaries, and the driver
 //! merges adjacent compute encoders in Instruments, so neither Metal System Trace
-//! nor `GOLDY_GPU_PROFILE` can attribute time inside one encoder. While this
+//! nor `NGPU_GPU_PROFILE` can attribute time inside one encoder. While this
 //! variable is set, every dispatch gets its own compute encoder with
 //! start/end-of-encoder timestamp samples. When the command buffer completes, one
 //! NDJSON line per dispatch is appended to `<path>`:
@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 static PATH: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
-    std::env::var_os("GOLDY_METAL_DISPATCH_TIMING")
+    std::env::var_os("NGPU_METAL_DISPATCH_TIMING")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
 });
@@ -31,7 +31,7 @@ static FILE: LazyLock<Option<Mutex<std::fs::File>>> = LazyLock::new(|| {
     match std::fs::File::create(path) {
         Ok(f) => Some(Mutex::new(f)),
         Err(e) => {
-            tracing::warn!("GOLDY_METAL_DISPATCH_TIMING: cannot create {}: {e}", path.display());
+            tracing::warn!("NGPU_METAL_DISPATCH_TIMING: cannot create {}: {e}", path.display());
             None
         }
     }
@@ -57,7 +57,7 @@ impl DispatchTimer {
             return None;
         }
         if !device.supports_counter_sampling(mtl::MTLCounterSamplingPoint::AtStageBoundary) {
-            tracing::warn!("GOLDY_METAL_DISPATCH_TIMING: device cannot sample at stage boundaries");
+            tracing::warn!("NGPU_METAL_DISPATCH_TIMING: device cannot sample at stage boundaries");
             return None;
         }
         let sets = device.counter_sets();

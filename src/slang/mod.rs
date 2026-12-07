@@ -1,17 +1,17 @@
 //! Slang shader compiler integration.
 //!
 //! This module provides Rust bindings to the [Slang](https://shader-slang.org/) shader compiler.
-//! Slang is Goldy's sole shader language, supporting compilation to:
+//! Slang is Ngpu's sole shader language, supporting compilation to:
 //! - SPIR-V (Vulkan)
 //! - DXIL (DirectX 12)
 //! - MSL (Metal)
-//! - CUDA PTX / CUDA C++ (`GOLDY_DUMP_SHADERS`)
+//! - CUDA PTX / CUDA C++ (`NGPU_DUMP_SHADERS`)
 //!
 //! # Example
 //!
 //! ```rust,no_run
-//! use goldy::slang::{SlangCompiler, ShaderTarget, SlangStage};
-//! use goldy::types::OptimizationLevel;
+//! use ngpu::slang::{SlangCompiler, ShaderTarget, SlangStage};
+//! use ngpu::types::OptimizationLevel;
 //!
 //! let compiler = SlangCompiler::new().unwrap();
 //!

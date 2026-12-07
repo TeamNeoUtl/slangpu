@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Maximum resources per access-pattern category (must match
-/// `GOLDY_MAX_RESOURCES` in `bindless_resources.slang`).
+/// `NGPU_MAX_RESOURCES` in `bindless_resources.slang`).
 ///
 /// Raised from 4,096 to 16,384 so long-lived workloads can retain more than
 /// 4,096 storage buffers. The six-category argument buffer occupies 768 KiB,
@@ -44,11 +44,11 @@ pub const MAX_RESOURCES_PER_CATEGORY: u32 = 16_384;
 pub const ARGUMENT_BUFFER_SIZE: u64 = 6 * MAX_RESOURCES_PER_CATEGORY as u64 * std::mem::size_of::<u64>() as u64;
 
 /// Buffer slot for resource binding indices in shaders.
-/// Slang assigns uniform entry-point params to [[buffer(1)]] (gGoldy ParameterBlock takes [[buffer(0)]]).
+/// Slang assigns uniform entry-point params to [[buffer(1)]] (gNgpu ParameterBlock takes [[buffer(0)]]).
 pub const RESOURCE_SLOT_BUFFER: u64 = 1;
 
 /// Starting Metal buffer index for vertex attributes.
-/// Slots 0 and 1 are reserved for the argument buffer (gGoldy) and resource slots.
+/// Slots 0 and 1 are reserved for the argument buffer (gNgpu) and resource slots.
 /// Vertex data must use higher indices to avoid collisions.
 pub const VERTEX_BUFFER_START_SLOT: u64 = 2;
 
@@ -132,9 +132,9 @@ impl HeapAllocator {
             return Some(buf);
         }
 
-        if tracing::enabled!(target: "goldy::diag::alloc", tracing::Level::INFO) {
+        if tracing::enabled!(target: "ngpu::diag::alloc", tracing::Level::INFO) {
             tracing::info!(
-                target: "goldy::diag::alloc",
+                target: "ngpu::diag::alloc",
                 size_mb = size / (1024 * 1024),
                 primary_used_mb = self.primary.used_size() / (1024 * 1024),
                 primary_total_mb = self.primary_size / (1024 * 1024),
@@ -145,9 +145,9 @@ impl HeapAllocator {
 
         for (idx, heap) in self.overflow.iter().rev().enumerate() {
             if let Some(buf) = heap.new_buffer(size, options) {
-                if tracing::enabled!(target: "goldy::diag::alloc", tracing::Level::INFO) {
+                if tracing::enabled!(target: "ngpu::diag::alloc", tracing::Level::INFO) {
                     tracing::info!(
-                        target: "goldy::diag::alloc",
+                        target: "ngpu::diag::alloc",
                         size_mb = size / (1024 * 1024),
                         heap_idx = self.overflow.len() - 1 - idx,
                         overflow_count = self.overflow.len(),
@@ -167,7 +167,7 @@ impl HeapAllocator {
         let overflow_size = (size * 2).clamp(MIN_OVERFLOW_HEAP_SIZE, MAX_HEAP_SIZE);
         let new_heap = self.create_heap(overflow_size);
         tracing::info!(
-            target: "goldy::diag::alloc",
+            target: "ngpu::diag::alloc",
             "Created overflow buffer heap (size={}MB, overflow_count={}, request_mb={}, primary_used_mb={}/{}MB, hwm_mb={})",
             overflow_size / 1024 / 1024,
             self.overflow.len() + 1,
@@ -248,7 +248,7 @@ impl HeapAllocator {
             if new_size > self.primary_size {
                 let new_primary = self.create_heap(new_size);
                 tracing::info!(
-                    target: "goldy::diag::alloc",
+                    target: "ngpu::diag::alloc",
                     "Resized primary buffer heap: {}MB -> {}MB (high_water_mark={}MB)",
                     self.primary_size / 1024 / 1024,
                     new_size / 1024 / 1024,
@@ -260,9 +260,9 @@ impl HeapAllocator {
 
             let overflow_count = self.overflow.len();
             self.overflow.clear();
-            if tracing::enabled!(target: "goldy::diag::alloc", tracing::Level::INFO) {
+            if tracing::enabled!(target: "ngpu::diag::alloc", tracing::Level::INFO) {
                 tracing::info!(
-                    target: "goldy::diag::alloc",
+                    target: "ngpu::diag::alloc",
                     overflow_cleared = overflow_count,
                     primary_size_mb = self.primary_size / (1024 * 1024),
                     "heap.reset_for_frame"
@@ -282,9 +282,9 @@ impl HeapAllocator {
         self.overflow.retain(|heap| heap.used_size() > 0);
         let dropped = before - self.overflow.len();
         if dropped > 0 {
-            if tracing::enabled!(target: "goldy::diag::alloc", tracing::Level::INFO) {
+            if tracing::enabled!(target: "ngpu::diag::alloc", tracing::Level::INFO) {
                 tracing::info!(
-                    target: "goldy::diag::alloc",
+                    target: "ngpu::diag::alloc",
                     freed = dropped,
                     overflow_remaining = self.overflow.len(),
                     "heap.compact"
@@ -318,7 +318,7 @@ impl HeapAllocator {
         if too_small || too_large {
             let new_primary = self.create_heap(target);
             tracing::info!(
-                target: "goldy::diag::alloc",
+                target: "ngpu::diag::alloc",
                 "{} primary buffer heap: {}MB -> {}MB (requested={}MB)",
                 if too_small { "Grew" } else { "Shrank" },
                 self.primary_size / 1024 / 1024,
@@ -403,7 +403,7 @@ impl TextureHeapAllocator {
         let overflow_size = (alloc_size * 2).max(MIN_OVERFLOW_HEAP_SIZE);
         let new_heap = self.create_heap(overflow_size);
         tracing::info!(
-            target: "goldy::diag::alloc",
+            target: "ngpu::diag::alloc",
             "Created overflow texture heap (size={}MB, overflow_count={})",
             overflow_size / 1024 / 1024,
             self.overflow.len() + 1
@@ -887,7 +887,7 @@ use super::super::shared::SlotAllocator;
 
 /// Registry for tracking bindless resource indices
 ///
-/// The layout matches GoldyBindlessResources in bindless_resources.slang.
+/// The layout matches NgpuBindlessResources in bindless_resources.slang.
 /// Each category occupies [`MAX_RESOURCES_PER_CATEGORY`] slots:
 /// - storageBuffers at indices `0..N`   (Scattered access)
 /// - uniformBuffers at indices `N..2N`  (Broadcast access)
@@ -965,7 +965,7 @@ impl ResourceRegistry {
     /// If the local index would exceed [`MAX_RESOURCES_PER_CATEGORY`], the
     /// returned slot would silently bleed into the next category's
     /// argument-buffer region (uniform buffers at 64-127). The shader's
-    /// `goldy_buf_ro<T>(slot)` would then read undefined / zero bytes
+    /// `ngpu_buf_ro<T>(slot)` would then read undefined / zero bytes
     /// from a wrong heap entry — observed as binning's
     /// `config.lines_size == 0` and a spurious `STAGE_FLATTEN` overflow.
     /// Reserve low storage-buffer slots (frame-table selector + device table).
@@ -1633,7 +1633,7 @@ pub(crate) struct TextureState {
     /// that re-encodes its drawable each frame) and should NOT be released
     /// when this `TextureState` is dropped. The owner manages slot lifetime.
     pub slot_owned_externally: bool,
-    /// `true` when allocated from a Goldy-owned `MTLHeap` (texture_heap or
+    /// `true` when allocated from a Ngpu-owned `MTLHeap` (texture_heap or
     /// transient heap). Heap-resident textures are already covered by
     /// `use_heap` and don't need individual `use_resource` calls.
     #[allow(dead_code)]

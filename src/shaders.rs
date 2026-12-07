@@ -87,12 +87,12 @@ mod tests {
 
         for (name, source) in shaders {
             assert!(
-                source.contains("[goldy_vertex]"),
+                source.contains("[ngpu_vertex]"),
                 "{} missing vertex shader entry point",
                 name
             );
             assert!(
-                source.contains("[goldy_fragment]"),
+                source.contains("[ngpu_fragment]"),
                 "{} missing fragment shader entry point",
                 name
             );
@@ -118,18 +118,18 @@ mod tests {
     #[test]
     fn test_plasma_structure() {
         assert!(
-            PLASMA.contains("goldy_compute") || PLASMA.contains("goldy_fragment"),
-            "PLASMA should use a goldy_* entry point"
+            PLASMA.contains("ngpu_compute") || PLASMA.contains("ngpu_fragment"),
+            "PLASMA should use a ngpu_* entry point"
         );
         assert!(
-            PLASMA.contains("import goldy_exp"),
-            "PLASMA should import goldy_exp module"
+            PLASMA.contains("import ngpu_std"),
+            "PLASMA should import ngpu_std module"
         );
     }
 
     /// Test that PLASMA compiles via Slang for all targets
     ///
-    /// Requires `graphics`: `[goldy_vertex]` / `[goldy_fragment]` virtual-main lowering is
+    /// Requires `graphics`: `[ngpu_vertex]` / `[ngpu_fragment]` virtual-main lowering is
     /// gated on that feature (compute-only CUDA builds skip the transform).
     #[cfg(feature = "graphics")]
     #[test]
@@ -254,14 +254,14 @@ mod tests {
         );
     }
 
-    /// Test the unified access pattern functions (goldy_broadcast, etc.)
+    /// Test the unified access pattern functions (ngpu_broadcast, etc.)
     ///
     /// Verifies that:
-    /// - SPIRV: goldy_broadcast<T>() compiles and routes to Goldy's bindings
-    /// - DX12: goldy_broadcast<T>() compiles using DescriptorHandle
-    /// - Metal: goldy_broadcast<T>() works via ParameterBlock (Tier 2 required)
+    /// - SPIRV: ngpu_broadcast<T>() compiles and routes to Ngpu's bindings
+    /// - DX12: ngpu_broadcast<T>() compiles using DescriptorHandle
+    /// - Metal: ngpu_broadcast<T>() works via ParameterBlock (Tier 2 required)
     ///
-    /// Requires `graphics` (shader uses `[goldy_vertex]` / `[goldy_fragment]`).
+    /// Requires `graphics` (shader uses `[ngpu_vertex]` / `[ngpu_fragment]`).
     #[cfg(feature = "graphics")]
     #[test]
     fn test_access_functions_compiles() {
@@ -326,12 +326,12 @@ mod tests {
         );
     }
 
-    /// Test that goldy_exp math and primitives utilities compile for all targets.
+    /// Test that ngpu_std math and primitives utilities compile for all targets.
     ///
     /// Covers: `positive_mod` (float and float2), `modelview_right`,
     /// `billboard_cylindrical_offset`, `erf7`.
     #[test]
-    fn test_goldy_exp_math_compiles() {
+    fn test_ngpu_std_math_compiles() {
         use crate::slang::{ShaderTarget, SlangCompiler, SlangStage};
 
         let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
@@ -340,8 +340,8 @@ mod tests {
         let shader_path = manifest_dir.join("shaders");
         let shader_path_str = shader_path.to_string_lossy();
 
-        let test_shader = std::fs::read_to_string(shader_path.join("test_goldy_exp_math.slang"))
-            .expect("Failed to read test_goldy_exp_math.slang");
+        let test_shader = std::fs::read_to_string(shader_path.join("test_ngpu_std_math.slang"))
+            .expect("Failed to read test_ngpu_std_math.slang");
 
         let entry = &[("cs_main", SlangStage::Compute)];
 
@@ -356,7 +356,7 @@ mod tests {
         );
         assert!(
             result.is_ok(),
-            "test_goldy_exp_math failed to compile for SPIRV: {:?}",
+            "test_ngpu_std_math failed to compile for SPIRV: {:?}",
             result.err()
         );
 
@@ -373,7 +373,7 @@ mod tests {
             );
             assert!(
                 result.is_ok(),
-                "test_goldy_exp_math failed to compile for DXIL: {:?}",
+                "test_ngpu_std_math failed to compile for DXIL: {:?}",
                 result.err()
             );
         }
@@ -391,7 +391,7 @@ mod tests {
             );
             assert!(
                 result.is_ok(),
-                "test_goldy_exp_math failed to compile for Metal: {:?}",
+                "test_ngpu_std_math failed to compile for Metal: {:?}",
                 result.err()
             );
         }
@@ -400,7 +400,7 @@ mod tests {
     /// Portable `Interlocked<T>` cells: native Interlocked* on a scalar field,
     /// WGSL `Atomic<T>` methods. Covers storage + groupshared.
     #[test]
-    fn test_goldy_exp_interlocked_compiles() {
+    fn test_ngpu_std_interlocked_compiles() {
         use crate::slang::{ShaderTarget, SlangCompiler, SlangStage};
 
         let compiler = SlangCompiler::new().expect("Failed to create Slang compiler");
@@ -409,8 +409,8 @@ mod tests {
         let shader_path = manifest_dir.join("shaders");
         let shader_path_str = shader_path.to_string_lossy();
 
-        let test_shader = std::fs::read_to_string(shader_path.join("test_goldy_exp_interlocked.slang"))
-            .expect("Failed to read test_goldy_exp_interlocked.slang");
+        let test_shader = std::fs::read_to_string(shader_path.join("test_ngpu_std_interlocked.slang"))
+            .expect("Failed to read test_ngpu_std_interlocked.slang");
 
         let entry = &[("cs_main", SlangStage::Compute)];
 
@@ -426,7 +426,7 @@ mod tests {
             );
             assert!(
                 result.is_ok(),
-                "test_goldy_exp_interlocked failed to compile for {target:?}: {:?}",
+                "test_ngpu_std_interlocked failed to compile for {target:?}: {:?}",
                 result.err()
             );
         };
@@ -449,7 +449,7 @@ mod tests {
         );
         assert!(
             wgsl.is_ok(),
-            "test_goldy_exp_interlocked failed to compile for Wgsl: {:?}",
+            "test_ngpu_std_interlocked failed to compile for Wgsl: {:?}",
             wgsl.err()
         );
 
@@ -466,13 +466,13 @@ mod tests {
         );
         assert!(
             cuda.is_ok(),
-            "test_goldy_exp_interlocked failed to compile for CudaSource: {:?}",
+            "test_ngpu_std_interlocked failed to compile for CudaSource: {:?}",
             cuda.err()
         );
     }
 
     /// Test that IMonoid interface and generic groupshared T[N] function parameters
-    /// compile across all backends. This is the gate for the goldy shader stdlib:
+    /// compile across all backends. This is the gate for the ngpu shader stdlib:
     /// if this fails, the generic workgroup collectives strategy needs a fallback.
     #[test]
     fn test_rain_snow_compiles() {

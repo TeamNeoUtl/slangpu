@@ -34,7 +34,7 @@ impl TextureCopyFootprint {
     }
 }
 
-/// Low-level GPU texture allocation (internal to Goldy).
+/// Low-level GPU texture allocation (internal to Ngpu).
 ///
 /// [`Clone`] is intentionally a non-owning [`Self::borrow`]: bitwise-cloning an
 /// owning backing would make two drops call `destroy_texture` on the same handle.

@@ -10,7 +10,7 @@
 #[path = "common/submission.rs"]
 mod submission;
 
-use goldy::{
+use ngpu::{
     BackendType, Buffer, BufferKind, ComputePipeline, Context, Instance, NodeAccess, NodeId, RequestAdapterOptions,
     Runtime, RuntimeDescriptor, Scheme, ShaderModule,
 };
@@ -20,9 +20,9 @@ use std::time::Instant;
 static FRAME_RATE_LOCK: Mutex<()> = Mutex::new(());
 
 const COPY_SHADER: &str = r"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(8, 1, 1)]
 void cs_main(BufRO<uint> input, Scattered<uint> output, ThreadId id) {
     output[id.x] = input[id.x];
@@ -103,7 +103,7 @@ fn percentile(mut samples: Vec<f64>, p: f64) -> f64 {
 #[test]
 fn retained_worker_wait_every_frame_stays_under_a_millisecond() {
     let _serial = serialize_frame_rate_test();
-    let _cb = goldy::test_support::CbReuseOverride::force_enabled();
+    let _cb = ngpu::test_support::CbReuseOverride::force_enabled();
     let device = device();
     if !supports_frame_rate_test(&device) {
         return;
@@ -137,7 +137,7 @@ fn retained_worker_wait_every_frame_stays_under_a_millisecond() {
 #[test]
 fn retained_worker_two_in_flight_keeps_its_rate() {
     let _serial = serialize_frame_rate_test();
-    let _cb = goldy::test_support::CbReuseOverride::force_enabled();
+    let _cb = ngpu::test_support::CbReuseOverride::force_enabled();
     let device = device();
     if !supports_frame_rate_test(&device) {
         return;
@@ -167,7 +167,7 @@ fn retained_worker_two_in_flight_keeps_its_rate() {
 #[test]
 fn new_scheme_every_frame_stays_under_five_milliseconds() {
     let _serial = serialize_frame_rate_test();
-    let _cb = goldy::test_support::CbReuseOverride::force_enabled();
+    let _cb = ngpu::test_support::CbReuseOverride::force_enabled();
     let device = device();
     if !supports_frame_rate_test(&device) {
         return;
@@ -194,7 +194,7 @@ fn new_scheme_every_frame_stays_under_five_milliseconds() {
 #[test]
 fn changing_dispatch_size_does_not_stall_on_row_eviction() {
     let _serial = serialize_frame_rate_test();
-    let _cb = goldy::test_support::CbReuseOverride::force_enabled();
+    let _cb = ngpu::test_support::CbReuseOverride::force_enabled();
     let device = device();
     if !supports_frame_rate_test(&device) {
         return;

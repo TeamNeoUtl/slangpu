@@ -1,30 +1,30 @@
-//! `GOLDY_GPU_PROFILE` with batched dispatches.
+//! `NGPU_GPU_PROFILE` with batched dispatches.
 //!
 //! Independent same-pipeline nodes in one wave lower to a single `DispatchBatch`.
 //! The query pool reserves one pair per dispatch in that batch. Recording must
 //! advance the timestamp index once per dispatch, or a later command writes past
 //! the pool.
 //!
-//! Its own test binary: the profiler reads `GOLDY_GPU_PROFILE` once per process.
+//! Its own test binary: the profiler reads `NGPU_GPU_PROFILE` once per process.
 
 #[cfg(any(feature = "vulkan", feature = "dx12"))]
 #[test]
 fn batched_dispatches_profile_without_overrunning_queries() {
-    use goldy::{BufferKind, ComputePipeline, Instance, NodeAccess, Parcel, RequestAdapterOptions};
-    use goldy::{RuntimeDescriptor, Scheme, ShaderModule, Submission};
+    use ngpu::{BufferKind, ComputePipeline, Instance, NodeAccess, Parcel, RequestAdapterOptions};
+    use ngpu::{RuntimeDescriptor, Scheme, ShaderModule, Submission};
 
-    std::env::set_var("GOLDY_GPU_PROFILE", "1");
+    std::env::set_var("NGPU_GPU_PROFILE", "1");
 
     const OVERWRITE_SHADER: &str = r"
-import goldy_exp;
-[goldy_compute][numthreads(1,1,1)]
+import ngpu_std;
+[ngpu_compute][numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) {
     buf[id.x] = 42u;
 }
 ";
     const COPY_SHADER: &str = r"
-import goldy_exp;
-[goldy_compute][numthreads(1,1,1)]
+import ngpu_std;
+[ngpu_compute][numthreads(1,1,1)]
 void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
     dst[id.x] = src[id.x] + 1u;
 }

@@ -10,7 +10,7 @@ mod imp {
     //! that do not depend on `TaskGraph`.
 
     use crate::submission::submission_context;
-    use goldy::{
+    use ngpu::{
         types::{BackendType, BufferFlags},
         Buffer, BufferKind, ComputePipeline, Instance, NodeAccess, RequestAdapterOptions, Runtime, RuntimeDescriptor,
         Scheme, ShaderModule,
@@ -41,7 +41,7 @@ mod imp {
             .expect("acquire_buffer")
     }
 
-    fn test_alloc_buffer_with_data<T: goldy::StructuredBufferElement>(
+    fn test_alloc_buffer_with_data<T: ngpu::StructuredBufferElement>(
         device: &Runtime,
         data: &[T],
         kind: BufferKind,
@@ -52,16 +52,16 @@ mod imp {
     }
 
     /// Advance the context timeline with an empty scheme submission.
-    fn scheme_submit_empty(ctx: &goldy::Context) -> u64 {
+    fn scheme_submit_empty(ctx: &ngpu::Context) -> u64 {
         let mut scheme = Scheme::new(ctx);
-        goldy::test_support::submission_epoch(&scheme.submit().expect("submit empty"))
+        ngpu::test_support::submission_epoch(&scheme.submit().expect("submit empty"))
     }
 
     fn test_compute_pipeline_creation(device: &Runtime) {
         const DOUBLE_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] * 2;
@@ -115,9 +115,9 @@ mod imp {
         let exe = std::env::current_exe().expect("current_exe for subprocess");
         let output = std::process::Command::new(exe)
             .args([test_name, "--exact", "--nocapture"])
-            .env("GOLDY_SUBPROC", "1")
-            .env("GOLDY_VALIDATION", "api")
-            .env("GOLDY_BACKEND", "vk")
+            .env("NGPU_SUBPROC", "1")
+            .env("NGPU_VALIDATION", "api")
+            .env("NGPU_BACKEND", "vk")
             .env_remove("VK_LAYER_PATH")
             .output()
             .unwrap_or_else(|e| panic!("spawn subprocess for {test_name}: {e}"));
@@ -133,7 +133,7 @@ mod imp {
 
     #[cfg(feature = "vulkan")]
     fn vk_api_validation_timeline_semaphore() {
-        if std::env::var("GOLDY_SUBPROC").is_err() {
+        if std::env::var("NGPU_SUBPROC").is_err() {
             if !vk_api_validation_active_backend_is_vulkan() {
                 return;
             }
@@ -159,7 +159,7 @@ mod imp {
 
     #[cfg(feature = "vulkan")]
     fn vk_api_validation_two_device_teardown() {
-        if std::env::var("GOLDY_SUBPROC").is_err() {
+        if std::env::var("NGPU_SUBPROC").is_err() {
             if !vk_api_validation_active_backend_is_vulkan() {
                 return;
             }
@@ -202,9 +202,9 @@ mod imp {
 
     fn test_positive_mod_correctness(device: &Runtime) {
         const SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<float> out, ThreadId id) {
         out[0] = positive_mod(-1.0, 3.0);
@@ -256,9 +256,9 @@ mod imp {
 
     fn test_billboard_math(device: &Runtime) {
         const SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<float> out, ThreadId id) {
         float4x4 m = float4x4(
@@ -334,9 +334,9 @@ mod imp {
 
     fn test_heap_overflow_allocation(device: &Runtime) {
         const LARGE_COPY_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> input, Scattered<uint> output, ThreadId id) {
         uint idx = id.x;
@@ -389,7 +389,7 @@ mod imp {
         let ctx = submission_context(device);
         let buf = test_alloc_buffer(device, 256, BufferKind::Scattered, None, BufferFlags::empty());
         let tv = scheme_submit_empty(&ctx);
-        goldy::test_support::wait_until(&ctx, tv).expect("wait");
+        ngpu::test_support::wait_until(&ctx, tv).expect("wait");
 
         drop(buf);
         ctx.flush_deferred_deletions();
@@ -409,7 +409,7 @@ mod imp {
         drop(buf);
 
         ctx.flush_deferred_deletions();
-        goldy::test_support::wait_until(&ctx, tv).expect("wait");
+        ngpu::test_support::wait_until(&ctx, tv).expect("wait");
         ctx.flush_deferred_deletions();
 
         assert_eq!(

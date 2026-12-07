@@ -259,7 +259,7 @@ pub(super) fn destroy(state: &mut MetalState, surface: SurfaceHandle) {
 ///
 /// Calls `nextDrawable` on the CAMetalLayer inside an autorelease pool and
 /// registers the drawable's texture in the bindless descriptor set. The API
-/// returns autoreleased objects; Goldy retains exactly one strong drawable ref
+/// returns autoreleased objects; Ngpu retains exactly one strong drawable ref
 /// and one strong texture ref (via [`register_surface_texture`]) before the pool
 /// drains. The texture handle is available via `frame_texture()` until
 /// `present()` is called.
@@ -706,7 +706,7 @@ pub(super) fn format(state: &MetalState, surface: SurfaceHandle) -> TextureForma
 
 /// Register the current drawable's MTLTexture at the surface's pre-reserved
 /// bindless storage-image slot, so it's visible to compute shaders via
-/// `goldy_direct_spatial<T>(n)` and to the public API via
+/// `ngpu_direct_spatial<T>(n)` and to the public API via
 /// [`crate::surface::Frame::texture`].
 ///
 /// The slot (`bindless_slot`) is one of MAX_FRAMES_IN_FLIGHT rotating slots

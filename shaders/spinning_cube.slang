@@ -1,11 +1,11 @@
 
-import goldy_exp;
+import ngpu_std;
 
 struct TimeUniforms {
     float time;
 };
 
-[goldy_vertex]
+[ngpu_vertex]
 FullscreenVarying vs_main(FullscreenVertex input) {
     return vs_fullscreen(input);
 }
@@ -35,7 +35,7 @@ float line_dist(float2 p, float2 a, float2 b) {
     return length(pa - ba * h);
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(TimeUniforms uniforms, FullscreenVarying input) : SV_Target {
     float2 uv = (input.uv - 0.5) * 2.0;
     float t = uniforms.time;

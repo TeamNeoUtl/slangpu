@@ -3,14 +3,14 @@ members = ["."]
 resolver = "2"
 
 [package]
-name = "goldy"
+name = "ngpu"
 version = "0.3.0"
 edition = "2021"
-license = "MIT"
-description = "Fondaco Machine GPU runtime for Rust (Vulkan, DX12, Metal)"
+license = "MPL"
+description = "Slang-native wgpu-style GPU API for Rust (Vulkan, DX12, Metal)"
 repository = "https://github.com/koubaa/goldy"
 homepage = "https://koubaa.github.io/goldy/"
-documentation = "https://docs.rs/goldy"
+documentation = "https://docs.rs/ngpu"
 readme = "README.md"
 keywords = ["gpu", "graphics", "vulkan", "rendering"]
 categories = ["graphics", "rendering"]
@@ -25,7 +25,6 @@ exclude = [
     "DEBUGGING.md",
     "PACKAGING.md",
     "RELEASING.md",
-    "run_all_examples.sh",
 ]
 
 [lints.rust]
@@ -86,9 +85,6 @@ cocoa = { version = "0.27", optional = true }
 [dev-dependencies]
 tempfile = "3"
 libtest-mimic = "0.8"
-
-nv-flip = "0.1"
-png = "0.18"
 
 [features]
 default = ["vulkan", "metal", "dx12", "instrumentation", "graphics"]

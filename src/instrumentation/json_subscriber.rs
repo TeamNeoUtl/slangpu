@@ -20,7 +20,7 @@ use tracing_subscriber::registry::LookupSpan;
 /// {
 ///   "timestamp": 1234567890123,
 ///   "name": "render.frame.start",
-///   "target": "goldy",
+///   "target": "ngpu",
 ///   "level": "DEBUG",
 ///   "fields": { "frame_id": 42, "other_field": "value" }
 /// }

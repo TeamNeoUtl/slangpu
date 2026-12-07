@@ -1,5 +1,5 @@
 
-implementing goldy_exp;
+implementing ngpu_std;
 
 
 #if defined(__METAL__)
@@ -15,13 +15,13 @@ public typealias ByteAddressView = RWByteAddressBuffer;
 #endif
 
 #if defined(__METAL__) || defined(__CUDA__)
-void __goldy_atomic_min(StorageBuffer<uint> buf, uint word_idx, uint value, out uint original) {
+void __ngpu_atomic_min(StorageBuffer<uint> buf, uint word_idx, uint value, out uint original) {
     InterlockedMin(buf[word_idx], value, original);
 }
-void __goldy_atomic_max(StorageBuffer<uint> buf, uint word_idx, uint value, out uint original) {
+void __ngpu_atomic_max(StorageBuffer<uint> buf, uint word_idx, uint value, out uint original) {
     InterlockedMax(buf[word_idx], value, original);
 }
-void __goldy_atomic_cmpxchg(StorageBuffer<uint> buf, uint word_idx, uint compare, uint value, out uint original) {
+void __ngpu_atomic_cmpxchg(StorageBuffer<uint> buf, uint word_idx, uint compare, uint value, out uint original) {
     InterlockedCompareExchange(buf[word_idx], compare, value, original);
 }
 
@@ -44,17 +44,17 @@ public struct ByteAddressView {
 
     [ForceInline]
     public void InterlockedMin(uint addr, uint value, out uint original_value) {
-        __goldy_atomic_min(_ptr, addr >> 2u, value, original_value);
+        __ngpu_atomic_min(_ptr, addr >> 2u, value, original_value);
     }
 
     [ForceInline]
     public void InterlockedMax(uint addr, uint value, out uint original_value) {
-        __goldy_atomic_max(_ptr, addr >> 2u, value, original_value);
+        __ngpu_atomic_max(_ptr, addr >> 2u, value, original_value);
     }
 
     [ForceInline]
     public void InterlockedCompareExchange(uint addr, uint compare, uint value, out uint original_value) {
-        __goldy_atomic_cmpxchg(_ptr, addr >> 2u, compare, value, original_value);
+        __ngpu_atomic_cmpxchg(_ptr, addr >> 2u, compare, value, original_value);
     }
 };
 #endif
@@ -67,7 +67,7 @@ public struct ByteAddressView {
 /// `__subscript` for identity (`S == T`) and the float4↔rgba8 pair.
 ///
 /// Helpers that take `DirectSpatial<float4>` keep working for packed bindings because
-/// Goldy's CUDA specialization injects matching `DirectSpatial<float4, uint8_t4>` overloads.
+/// Ngpu's CUDA specialization injects matching `DirectSpatial<float4, uint8_t4>` overloads.
 public struct DirectSpatial<T : ITexelElement, S : ITexelElement = T>
 {
     RWTexture2D<S> _raw;
@@ -141,7 +141,7 @@ public typealias DirectSpatialFloat4Rgba8View = DirectSpatial<float4, uint8_t4>;
 #endif
 
 
-static const uint GOLDY_FRAME_TABLE_ROW_STRIDE = 32768;
+static const uint NGPU_FRAME_TABLE_ROW_STRIDE = 32768;
 
 /// Resolve bindless index `slot_k` for dispatch table base `dispatch_base`.
 ///
@@ -155,116 +155,116 @@ static const uint GOLDY_FRAME_TABLE_ROW_STRIDE = 32768;
 /// `dispatch_base` (= row * ROW_STRIDE + within-row offset), so no selector
 /// read is needed.  This avoids the shared-mutable-selector race that would
 /// occur when multiple command buffers are in flight simultaneously.
-public uint goldy_frame_table_index(uint dispatch_base, uint slot_k, uint selector_slot, uint table_slot)
+public uint ngpu_frame_table_index(uint dispatch_base, uint slot_k, uint selector_slot, uint table_slot)
 {
 #if defined(__WGSL__) || defined(__CUDA__)
     return 0;
 #elif defined(__METAL__)
-    return goldy_scattered<uint>(table_slot)[dispatch_base + slot_k];
+    return ngpu_scattered<uint>(table_slot)[dispatch_base + slot_k];
 #else
-    uint sel = goldy_scattered<uint>(selector_slot)[0];
-    uint row_offset = sel * GOLDY_FRAME_TABLE_ROW_STRIDE + dispatch_base + slot_k;
-    return goldy_scattered<uint>(table_slot)[row_offset];
+    uint sel = ngpu_scattered<uint>(selector_slot)[0];
+    uint row_offset = sel * NGPU_FRAME_TABLE_ROW_STRIDE + dispatch_base + slot_k;
+    return ngpu_scattered<uint>(table_slot)[row_offset];
 #endif
 }
 
 #ifdef __SPIRV__
 
-public T goldy_broadcast<T>(uint slot)
+public T ngpu_broadcast<T>(uint slot)
 {
-    return g_GoldyUniformHeap[slot].asOpaqueDescriptor<ConstantBuffer<T>>();
+    return g_NgpuUniformHeap[slot].asOpaqueDescriptor<ConstantBuffer<T>>();
 }
 
-public StorageBuffer<T> goldy_scattered<T>(uint slot)
+public StorageBuffer<T> ngpu_scattered<T>(uint slot)
 {
-    return g_GoldyStorageHeap[slot].asOpaqueDescriptor<RWStructuredBuffer<T>>();
+    return g_NgpuStorageHeap[slot].asOpaqueDescriptor<RWStructuredBuffer<T>>();
 }
 
-public ReadOnlyBuffer<T> goldy_buf_ro<T>(uint slot)
+public ReadOnlyBuffer<T> ngpu_buf_ro<T>(uint slot)
 {
-    return g_GoldyStorageHeap[slot].asOpaqueDescriptor<StructuredBuffer<T>>();
+    return g_NgpuStorageHeap[slot].asOpaqueDescriptor<StructuredBuffer<T>>();
 }
 
-public ByteAddressView goldy_byte_address(uint slot)
+public ByteAddressView ngpu_byte_address(uint slot)
 {
-    return g_GoldyStorageHeap[slot].asOpaqueDescriptor<RWByteAddressBuffer>();
+    return g_NgpuStorageHeap[slot].asOpaqueDescriptor<RWByteAddressBuffer>();
 }
 
-public Texture2D<T> goldy_interpolated<T : ITexelElement>(uint slot)
+public Texture2D<T> ngpu_interpolated<T : ITexelElement>(uint slot)
 {
-    return g_GoldyTextureHeap[slot].asOpaqueDescriptor<Texture2D<T>>();
+    return g_NgpuTextureHeap[slot].asOpaqueDescriptor<Texture2D<T>>();
 }
 
-public DirectSpatial<T> goldy_direct_spatial<T : ITexelElement>(uint slot)
+public DirectSpatial<T> ngpu_direct_spatial<T : ITexelElement>(uint slot)
 {
-    return DirectSpatial<T>(g_GoldyStorageImageHeap[slot].asOpaqueDescriptor<RWTexture2D<T>>());
+    return DirectSpatial<T>(g_NgpuStorageImageHeap[slot].asOpaqueDescriptor<RWTexture2D<T>>());
 }
 
-public SamplerState goldy_filter(uint slot)
+public SamplerState ngpu_filter(uint slot)
 {
-    return g_GoldySamplerHeap[slot].asOpaqueDescriptor<SamplerState>();
+    return g_NgpuSamplerHeap[slot].asOpaqueDescriptor<SamplerState>();
 }
 
-#if defined(GOLDY_RAY_QUERY)
-public RaytracingAccelerationStructure goldy_accel(uint slot)
+#if defined(NGPU_RAY_QUERY)
+public RaytracingAccelerationStructure ngpu_accel(uint slot)
 {
-    return g_GoldyAccelHeap[slot].asOpaqueDescriptor<RaytracingAccelerationStructure>();
+    return g_NgpuAccelHeap[slot].asOpaqueDescriptor<RaytracingAccelerationStructure>();
 }
 #endif
 
 #elif defined(__DX12__)
 
-public T goldy_broadcast<T>(uint slot)
+public T ngpu_broadcast<T>(uint slot)
 {
     DescriptorHandle<ConstantBuffer<T>> handle;
     handle = DescriptorHandle<ConstantBuffer<T>>(uint2(slot, 0));
     return *handle;
 }
 
-public StorageBuffer<T> goldy_scattered<T>(uint slot)
+public StorageBuffer<T> ngpu_scattered<T>(uint slot)
 {
     DescriptorHandle<RWStructuredBuffer<T>> handle;
     handle = DescriptorHandle<RWStructuredBuffer<T>>(uint2(slot, 0));
     return *handle;
 }
 
-public ReadOnlyBuffer<T> goldy_buf_ro<T>(uint slot)
+public ReadOnlyBuffer<T> ngpu_buf_ro<T>(uint slot)
 {
     DescriptorHandle<StructuredBuffer<T>> handle;
     handle = DescriptorHandle<StructuredBuffer<T>>(uint2(slot, 0));
     return *handle;
 }
 
-public ByteAddressView goldy_byte_address(uint slot)
+public ByteAddressView ngpu_byte_address(uint slot)
 {
     DescriptorHandle<RWByteAddressBuffer> handle;
     handle = DescriptorHandle<RWByteAddressBuffer>(uint2(slot, 0));
     return *handle;
 }
 
-public Texture2D<T> goldy_interpolated<T : ITexelElement>(uint slot)
+public Texture2D<T> ngpu_interpolated<T : ITexelElement>(uint slot)
 {
     DescriptorHandle<Texture2D<T>> handle;
     handle = DescriptorHandle<Texture2D<T>>(uint2(slot, 0));
     return *handle;
 }
 
-public DirectSpatial<T> goldy_direct_spatial<T : ITexelElement>(uint slot)
+public DirectSpatial<T> ngpu_direct_spatial<T : ITexelElement>(uint slot)
 {
     DescriptorHandle<RWTexture2D<T>> handle;
     handle = DescriptorHandle<RWTexture2D<T>>(uint2(slot, 0));
     return DirectSpatial<T>(*handle);
 }
 
-public SamplerState goldy_filter(uint slot)
+public SamplerState ngpu_filter(uint slot)
 {
     DescriptorHandle<SamplerState> handle;
     handle = DescriptorHandle<SamplerState>(uint2(slot, 0));
     return *handle;
 }
 
-#if defined(GOLDY_RAY_QUERY)
-public RaytracingAccelerationStructure goldy_accel(uint slot)
+#if defined(NGPU_RAY_QUERY)
+public RaytracingAccelerationStructure ngpu_accel(uint slot)
 {
     DescriptorHandle<RaytracingAccelerationStructure> handle;
     handle = DescriptorHandle<RaytracingAccelerationStructure>(uint2(slot, 0));
@@ -275,47 +275,47 @@ public RaytracingAccelerationStructure goldy_accel(uint slot)
 #elif defined(__METAL__)
 
 
-public T goldy_broadcast<T>(uint slot)
+public T ngpu_broadcast<T>(uint slot)
 {
-    uint* basePtr = gGoldy.uniformBuffers[slot];
+    uint* basePtr = gNgpu.uniformBuffers[slot];
     return ((Ptr<T, Access.ReadWrite, AddressSpace.Device>)basePtr)[0];
 }
 
-public StorageBuffer<T> goldy_scattered<T>(uint slot)
+public StorageBuffer<T> ngpu_scattered<T>(uint slot)
 {
-    uint* basePtr = gGoldy.storageBuffers[slot];
+    uint* basePtr = gNgpu.storageBuffers[slot];
     return (Ptr<T, Access.ReadWrite, AddressSpace.Device>)basePtr;
 }
 
-public ReadOnlyBuffer<T> goldy_buf_ro<T>(uint slot)
+public ReadOnlyBuffer<T> ngpu_buf_ro<T>(uint slot)
 {
-    uint* basePtr = gGoldy.storageBuffers[slot];
+    uint* basePtr = gNgpu.storageBuffers[slot];
     return (Ptr<T, Access.Read, AddressSpace.Device>)basePtr;
 }
 
-public ByteAddressView goldy_byte_address(uint slot)
+public ByteAddressView ngpu_byte_address(uint slot)
 {
-    return ByteAddressView(goldy_scattered<uint>(slot));
+    return ByteAddressView(ngpu_scattered<uint>(slot));
 }
 
-public Texture2D<T> goldy_interpolated<T : ITexelElement>(uint slot)
+public Texture2D<T> ngpu_interpolated<T : ITexelElement>(uint slot)
 {
-    return reinterpret<Texture2D<T>>(gGoldy.textures[slot]);
+    return reinterpret<Texture2D<T>>(gNgpu.textures[slot]);
 }
 
-public DirectSpatial<T> goldy_direct_spatial<T : ITexelElement>(uint slot)
+public DirectSpatial<T> ngpu_direct_spatial<T : ITexelElement>(uint slot)
 {
-    return DirectSpatial<T>(reinterpret<RWTexture2D<T>>(gGoldy.storageImages[slot]));
+    return DirectSpatial<T>(reinterpret<RWTexture2D<T>>(gNgpu.storageImages[slot]));
 }
 
-public SamplerState goldy_filter(uint slot)
+public SamplerState ngpu_filter(uint slot)
 {
-    return gGoldy.samplers[slot];
+    return gNgpu.samplers[slot];
 }
 
-public RaytracingAccelerationStructure goldy_accel(uint slot)
+public RaytracingAccelerationStructure ngpu_accel(uint slot)
 {
-    return gGoldy.accelerationStructures[slot];
+    return gNgpu.accelerationStructures[slot];
 }
 
 #elif defined(__CUDA__)
@@ -346,7 +346,7 @@ public typealias ByteAddress = ByteAddressView;
 /// Pass directly to texture `.Sample(filter, uv)` calls.
 public typealias Filter = SamplerState;
 
-#if defined(GOLDY_RAY_QUERY)
+#if defined(NGPU_RAY_QUERY)
 /// Top-level acceleration structure for inline `RayQuery`.
 public typealias Accel = RaytracingAccelerationStructure;
 #endif
@@ -356,7 +356,7 @@ public typealias Accel = RaytracingAccelerationStructure;
 /// Implemented via `GetDimensions` on SPIR-V / DX12.
 /// Metal / CUDA / WebGPU prototypes do not expose a portable length on pointer
 /// descriptors — pass an explicit `u32` count scalar on those backends for now.
-public uint goldy_buf_len<T>(Scattered<T> buf)
+public uint ngpu_buf_len<T>(Scattered<T> buf)
 {
 #if defined(__METAL__) || defined(__CUDA__) || defined(__WGSL__)
     return 0xFFFFFFFFu;
@@ -368,7 +368,7 @@ public uint goldy_buf_len<T>(Scattered<T> buf)
 #endif
 }
 
-public uint goldy_buf_len<T>(BufRO<T> buf)
+public uint ngpu_buf_len<T>(BufRO<T> buf)
 {
 #if defined(__METAL__) || defined(__CUDA__) || defined(__WGSL__)
     return 0xFFFFFFFFu;
@@ -441,7 +441,7 @@ public struct IsFrontFace {
     public __init(bool v) { value = v; }
 }
 
-public uint3 goldy_dispatch_rays_index() {
+public uint3 ngpu_dispatch_rays_index() {
     __target_switch
     {
     case hlsl: __intrinsic_asm "DispatchRaysIndex";
@@ -456,7 +456,7 @@ public uint3 goldy_dispatch_rays_index() {
     }
 }
 
-public uint3 goldy_dispatch_rays_dimensions() {
+public uint3 ngpu_dispatch_rays_dimensions() {
     __target_switch
     {
     case hlsl: __intrinsic_asm "DispatchRaysDimensions";

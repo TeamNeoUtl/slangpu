@@ -6,7 +6,7 @@
 //!
 //! # Thread Safety
 //!
-//! Goldy uses a single-threaded command submission model with lock-free command recording:
+//! Ngpu uses a single-threaded command submission model with lock-free command recording:
 //!
 //! - **Scheme Recording**: [`crate::Scheme`] records commands without touching the GPU backend.
 //!   You can build schemes on any thread.
@@ -29,7 +29,7 @@
 //! multi-queue support for parallel command submission if needed.
 
 use crate::backend::{self, GpuBackend};
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use crate::handles::DeviceHandle;
 use crate::shader_library::ShaderLibrary;
 use crate::slang::{ShaderTarget, SlangCompiler, StructLayout};
@@ -98,7 +98,7 @@ pub struct TextureHeapStats {
     pub overflow_count: usize,
 }
 
-/// GPU instance - entry point for Goldy.
+/// GPU instance - entry point for Ngpu.
 ///
 /// Create an instance to enumerate adapters and create devices.
 pub struct Instance {
@@ -106,19 +106,19 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// Create a new Goldy instance, validating as [`Validation::from_env`] requests.
+    /// Create a new Ngpu instance, validating as [`Validation::from_env`] requests.
     pub fn new() -> Result<Self> {
         Self::with_validation(Validation::from_env())
     }
 
-    /// Create a new Goldy instance whose backend and runtimes run the checks in `validation`.
+    /// Create a new Ngpu instance whose backend and runtimes run the checks in `validation`.
     ///
     /// Some API-level switches are process-wide by nature: Metal reads
     /// `MTL_SHADER_VALIDATION` once, before its first device exists.
     pub fn with_validation(validation: Validation) -> Result<Self> {
         let backend = backend::create_shared_backend(validation)?;
         let backend_type = backend.lock().unwrap().backend_type();
-        tracing::info!(?backend_type, ?validation, "Goldy instance created");
+        tracing::info!(?backend_type, ?validation, "Ngpu instance created");
         Ok(Self { backend })
     }
 
@@ -252,7 +252,7 @@ pub struct RuntimeDescriptor {
     ///
     /// `None` keeps the backend default ([`ComputePartitionSplit::None`] on Metal, CUDA,
     /// and WebGPU; [`ComputePartitionSplit::BarrierCost`] on Vulkan, DX12, and CPU).
-    /// `GOLDY_PARTITION_SPLIT` overrides this when it parses as `none`, `barrier`,
+    /// `NGPU_PARTITION_SPLIT` overrides this when it parses as `none`, `barrier`,
     /// `overlap`, or `overlap:<head>,<growth>`. An unrecognized value is logged and ignored.
     pub compute_partition_split: Option<ComputePartitionSplit>,
 
@@ -329,7 +329,7 @@ impl Adapter {
         drop(backend);
 
         let mut registry = ShaderLibraryRegistry::new();
-        registry.register(ShaderLibrary::goldy_experimental())?;
+        registry.register(ShaderLibrary::ngpu_stderimental())?;
 
         tracing::info!(
             adapter_id = self.inner.info.id,
@@ -419,7 +419,7 @@ impl ComputePartitionSplit {
     }
 }
 
-/// `GOLDY_PARTITION_SPLIT`, when it parses, wins over `requested` and `backend`.
+/// `NGPU_PARTITION_SPLIT`, when it parses, wins over `requested` and `backend`.
 ///
 /// An unrecognized value is logged once per runtime and ignored. The result is fixed
 /// when the runtime is created: retained partition plans are cached against it.
@@ -427,7 +427,7 @@ fn resolve_compute_partition_split(
     backend: ComputePartitionSplit,
     requested: Option<ComputePartitionSplit>,
 ) -> ComputePartitionSplit {
-    let env = std::env::var("GOLDY_PARTITION_SPLIT").ok();
+    let env = std::env::var("NGPU_PARTITION_SPLIT").ok();
     select_compute_partition_split(backend, requested, env.as_deref())
 }
 
@@ -445,7 +445,7 @@ fn select_compute_partition_split(
         None => {
             tracing::warn!(
                 %value,
-                "unrecognized GOLDY_PARTITION_SPLIT; using the runtime's partition split"
+                "unrecognized NGPU_PARTITION_SPLIT; using the runtime's partition split"
             );
             fallback
         }
@@ -501,7 +501,7 @@ pub struct RuntimeCapabilities {
     /// On an [`Adapter`] this is the backend default: [`ComputePartitionSplit::None`] on
     /// Metal, CUDA, and WebGPU, and [`ComputePartitionSplit::BarrierCost`] on Vulkan,
     /// DX12, and CPU. On a [`Runtime`] it is that default, then
-    /// [`RuntimeDescriptor::compute_partition_split`], then `GOLDY_PARTITION_SPLIT`
+    /// [`RuntimeDescriptor::compute_partition_split`], then `NGPU_PARTITION_SPLIT`
     /// when the variable parses.
     pub compute_partition_split: ComputePartitionSplit,
 
@@ -602,17 +602,17 @@ impl Default for RuntimeCapabilities {
 /// # Shader Libraries
 ///
 /// The device maintains a registry of shader libraries that are automatically
-/// available to all shaders compiled for this device. The built-in `goldy`
+/// available to all shaders compiled for this device. The built-in `ngpu`
 /// library is registered by default.
 ///
 /// ```rust,ignore
-/// use goldy::ShaderLibrary;
+/// use ngpu::ShaderLibrary;
 ///
 /// // Register a custom library
 /// runtime.register_library(ShaderLibrary::from_source("mylib", "module mylib;"))?;
 ///
 /// // Check if a library is registered
-/// assert!(runtime.has_library("goldy"));
+/// assert!(runtime.has_library("ngpu"));
 /// ```
 pub struct Runtime {
     pub(crate) inner: Arc<DeviceInner>,
@@ -700,7 +700,7 @@ impl ShaderLibraryRegistry {
 
         if self.temp_dir.is_none() {
             let unique_id = REGISTRY_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let temp_dir = std::env::temp_dir().join(format!("goldy-shaders-{}-{}", std::process::id(), unique_id));
+            let temp_dir = std::env::temp_dir().join(format!("ngpu-shaders-{}-{}", std::process::id(), unique_id));
             std::fs::create_dir_all(&temp_dir).context("Failed to create shader library temp directory")?;
             self.temp_dir = Some(temp_dir);
         }
@@ -962,7 +962,7 @@ impl Runtime {
     ///
     /// The context holds an `Arc` clone of the device substrate, so the device
     /// outlives the context. Submit, wait, signal, and reclamation APIs live on [`Context`].
-    pub fn create_context(&self) -> Result<crate::context::Context, GoldyError> {
+    pub fn create_context(&self) -> Result<crate::context::Context, NgpuError> {
         crate::context::Context::new(self.clone())
     }
 
@@ -997,18 +997,18 @@ impl Runtime {
     /// from external contexts they do not own.
     ///
     /// [`Context::wait_until`]: crate::Context::wait_until
-    pub(crate) fn wait_until_retired(&self, value: crate::timeline::TimelineValue) -> Result<(), GoldyError> {
+    pub(crate) fn wait_until_retired(&self, value: crate::timeline::TimelineValue) -> Result<(), NgpuError> {
         let mut backend = self.inner.backend.lock().unwrap();
         backend.device_wait_until(self.inner.handle, value).map_err(|e| {
             drop(backend);
-            GoldyError::Backend(e)
+            NgpuError::Backend(e)
         })
     }
 
     /// Returns `true` if the device has been permanently lost.
     ///
     /// After this returns `true`, all further submit / wait calls will fail with
-    /// [`GoldyError::DeviceLost`]. The device should be dropped and re-created.
+    /// [`NgpuError::DeviceLost`]. The device should be dropped and re-created.
     pub fn is_device_lost(&self) -> bool {
         self.inner.backend.lock().unwrap().is_device_lost(self.inner.handle)
     }
@@ -1091,7 +1091,7 @@ impl Runtime {
     /// # Example
     ///
     /// ```rust,no_run
-    /// use goldy::{RuntimeDescriptor, Instance, RequestAdapterOptions};
+    /// use ngpu::{RuntimeDescriptor, Instance, RequestAdapterOptions};
     ///
     /// let instance = Instance::new()?;
     /// let adapter = instance.request_adapter(&RequestAdapterOptions::default())?;
@@ -1132,7 +1132,7 @@ impl Runtime {
     /// # Example
     ///
     /// ```rust,ignore
-    /// use goldy::ShaderLibrary;
+    /// use ngpu::ShaderLibrary;
     ///
     /// let my_lib = ShaderLibrary::from_source("myutils", r#"
     ///     module myutils;
@@ -1155,7 +1155,7 @@ impl Runtime {
     ///
     /// # Note
     ///
-    /// Unregistering the built-in `goldy` library is allowed but not recommended,
+    /// Unregistering the built-in `ngpu` library is allowed but not recommended,
     /// as many shader utilities depend on it.
     pub fn unregister_library(&self, name: &str) -> bool {
         self.inner.library_registry.lock().unwrap().unregister(name)
@@ -1166,8 +1166,8 @@ impl Runtime {
     /// # Example
     ///
     /// ```rust,ignore
-    /// // The goldy library is registered by default
-    /// assert!(device.has_library("goldy"));
+    /// // The ngpu library is registered by default
+    /// assert!(device.has_library("ngpu"));
     /// ```
     pub fn has_library(&self, name: &str) -> bool {
         self.inner.library_registry.lock().unwrap().has(name)
@@ -1253,11 +1253,11 @@ impl Runtime {
         width: u32,
         height: u32,
         format: crate::types::TextureFormat,
-    ) -> Result<crate::texture::TextureCopyFootprint, GoldyError> {
+    ) -> Result<crate::texture::TextureCopyFootprint, NgpuError> {
         let backend = self.inner.backend.lock().unwrap();
         backend
             .query_texture_copy_footprint(self.inner.handle, width, height, format)
-            .map_err(GoldyError::Backend)
+            .map_err(NgpuError::Backend)
     }
 
     /// Get search paths for shader compilation (internal use).
@@ -1294,7 +1294,7 @@ impl Runtime {
             b.enumerate_adapters().into_iter().next().unwrap_or(AdapterInfo {
                 id: 0,
                 name: "Test GPU".to_string(),
-                vendor: "Goldy Test".to_string(),
+                vendor: "Ngpu Test".to_string(),
                 backend: BackendType::Vulkan,
                 device_type: DeviceType::Other,
             })
@@ -1315,7 +1315,7 @@ impl Runtime {
         };
 
         let mut registry = ShaderLibraryRegistry::new();
-        registry.register(ShaderLibrary::goldy_experimental())?;
+        registry.register(ShaderLibrary::ngpu_stderimental())?;
 
         Ok(Self {
             inner: Arc::new(DeviceInner {
@@ -1462,9 +1462,9 @@ mod tests {
     }
 
     #[test]
-    fn test_goldy_library_registered_by_default() {
+    fn test_ngpu_library_registered_by_default() {
         let device = test_device();
-        assert!(device.has_library("goldy_exp"));
+        assert!(device.has_library("ngpu_std"));
     }
 
     #[test]
@@ -1514,13 +1514,13 @@ mod tests {
         let device = test_device();
 
         let libs = device.list_libraries();
-        assert!(libs.contains(&"goldy_exp".to_string()));
+        assert!(libs.contains(&"ngpu_std".to_string()));
 
         device
             .register_library(ShaderLibrary::from_source("extra", "module extra;"))
             .unwrap();
         let libs = device.list_libraries();
-        assert!(libs.contains(&"goldy_exp".to_string()));
+        assert!(libs.contains(&"ngpu_std".to_string()));
         assert!(libs.contains(&"extra".to_string()));
     }
 
@@ -1531,13 +1531,13 @@ mod tests {
         let paths = device.get_shader_search_paths().unwrap();
         assert_eq!(paths.len(), 1);
 
-        let goldy_file = paths[0].join("goldy_exp.slang");
-        assert!(goldy_file.exists(), "goldy_exp.slang should exist at {:?}", goldy_file);
+        let ngpu_file = paths[0].join("ngpu_std.slang");
+        assert!(ngpu_file.exists(), "ngpu_std.slang should exist at {:?}", ngpu_file);
 
-        let math_file = paths[0].join("goldy_exp/math.slang");
+        let math_file = paths[0].join("ngpu_std/math.slang");
         assert!(
             math_file.exists(),
-            "goldy_exp/math.slang should exist at {:?}",
+            "ngpu_std/math.slang should exist at {:?}",
             math_file
         );
     }

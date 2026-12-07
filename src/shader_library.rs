@@ -6,10 +6,10 @@
 //!
 //! # Built-in Library
 //!
-//! Goldy ships with the `goldy` library, which is automatically registered:
+//! Ngpu ships with the `ngpu` library, which is automatically registered:
 //!
 //! ```slang
-//! import goldy;
+//! import ngpu;
 //!
 //! [shader("vertex")]
 //! FullscreenVarying vs_main(FullscreenVertex input) {
@@ -22,7 +22,7 @@
 //! You can create and register your own libraries:
 //!
 //! ```rust,ignore
-//! use goldy::ShaderLibrary;
+//! use ngpu::ShaderLibrary;
 //!
 //! let my_lib = ShaderLibrary::from_source("myutils", r#"
 //!     module myutils;
@@ -45,7 +45,7 @@ use std::path::Path;
 /// # Example
 ///
 /// ```rust
-/// use goldy::ShaderLibrary;
+/// use ngpu::ShaderLibrary;
 ///
 /// // Create a simple single-module library
 /// let lib = ShaderLibrary::from_source("mylib", r#"
@@ -75,7 +75,7 @@ impl ShaderLibrary {
     /// # Example
     ///
     /// ```rust
-    /// use goldy::ShaderLibrary;
+    /// use ngpu::ShaderLibrary;
     ///
     /// let lib = ShaderLibrary::from_source("effects", r#"
     ///     module effects;
@@ -120,7 +120,7 @@ impl ShaderLibrary {
     /// # Example
     ///
     /// ```rust
-    /// use goldy::ShaderLibrary;
+    /// use ngpu::ShaderLibrary;
     ///
     /// let lib = ShaderLibrary::from_embedded("mylib", &[
     ///     ("mylib", "module mylib; __include \"mylib/utils\";"),
@@ -153,7 +153,7 @@ impl ShaderLibrary {
     /// # Example
     ///
     /// ```rust,no_run
-    /// use goldy::ShaderLibrary;
+    /// use ngpu::ShaderLibrary;
     /// use std::path::Path;
     ///
     /// let lib = ShaderLibrary::from_directory("mylib", Path::new("shaders/mylib"))?;
@@ -218,7 +218,7 @@ impl ShaderLibrary {
         self.modules.contains_key(path)
     }
 
-    /// The built-in Goldy shader library (experimental).
+    /// The built-in Ngpu shader library (experimental).
     ///
     /// **⚠️ EXPERIMENTAL**: This library's API is unstable and may change
     /// significantly in future versions as we learn what abstractions work best.
@@ -232,7 +232,7 @@ impl ShaderLibrary {
     /// # Example
     ///
     /// ```slang
-    /// import goldy_exp;
+    /// import ngpu_std;
     ///
     /// [shader("vertex")]
     /// FullscreenVarying vs_main(FullscreenVertex input) {
@@ -245,36 +245,33 @@ impl ShaderLibrary {
     ///     return float4(rainbow(uv.x), 1.0);
     /// }
     /// ```
-    pub fn goldy_experimental() -> Self {
+    pub fn ngpu_stderimental() -> Self {
         Self::from_embedded(
-            "goldy_exp",
+            "ngpu_std",
             &[
-                ("goldy_exp", include_str!("../shaders/goldy_exp.slang")),
-                ("goldy_exp/math", include_str!("../shaders/goldy_exp/math.slang")),
-                ("goldy_exp/color", include_str!("../shaders/goldy_exp/color.slang")),
-                ("goldy_exp/vertex", include_str!("../shaders/goldy_exp/vertex.slang")),
-                ("goldy_exp/types", include_str!("../shaders/goldy_exp/types.slang")),
+                ("ngpu_std", include_str!("../shaders/ngpu_std.slang")),
+                ("ngpu_std/math", include_str!("../shaders/ngpu_std/math.slang")),
+                ("ngpu_std/color", include_str!("../shaders/ngpu_std/color.slang")),
+                ("ngpu_std/vertex", include_str!("../shaders/ngpu_std/vertex.slang")),
+                ("ngpu_std/types", include_str!("../shaders/ngpu_std/types.slang")),
                 (
-                    "goldy_exp/interlocked",
-                    include_str!("../shaders/goldy_exp/interlocked.slang"),
+                    "ngpu_std/interlocked",
+                    include_str!("../shaders/ngpu_std/interlocked.slang"),
                 ),
                 (
-                    "goldy_exp/primitives",
-                    include_str!("../shaders/goldy_exp/primitives.slang"),
+                    "ngpu_std/primitives",
+                    include_str!("../shaders/ngpu_std/primitives.slang"),
+                ),
+                ("ngpu_std/bindless", include_str!("../shaders/ngpu_std/bindless.slang")),
+                (
+                    "ngpu_std/descriptor_handle",
+                    include_str!("../shaders/ngpu_std/descriptor_handle.slang"),
                 ),
                 (
-                    "goldy_exp/bindless",
-                    include_str!("../shaders/goldy_exp/bindless.slang"),
+                    "ngpu_std/bindless_resources",
+                    include_str!("../shaders/ngpu_std/bindless_resources.slang"),
                 ),
-                (
-                    "goldy_exp/descriptor_handle",
-                    include_str!("../shaders/goldy_exp/descriptor_handle.slang"),
-                ),
-                (
-                    "goldy_exp/bindless_resources",
-                    include_str!("../shaders/goldy_exp/bindless_resources.slang"),
-                ),
-                ("goldy_exp/access", include_str!("../shaders/goldy_exp/access.slang")),
+                ("ngpu_std/access", include_str!("../shaders/ngpu_std/access.slang")),
             ],
         )
     }
@@ -323,37 +320,37 @@ mod tests {
     }
 
     #[test]
-    fn test_goldy_library_has_expected_modules() {
-        let lib = ShaderLibrary::goldy_experimental();
+    fn test_ngpu_library_has_expected_modules() {
+        let lib = ShaderLibrary::ngpu_stderimental();
 
-        assert_eq!(lib.name(), "goldy_exp");
-        assert!(lib.has_module("goldy_exp"));
-        assert!(lib.has_module("goldy_exp/math"));
-        assert!(lib.has_module("goldy_exp/color"));
-        assert!(lib.has_module("goldy_exp/vertex"));
-        assert!(lib.has_module("goldy_exp/types"));
-        assert!(lib.has_module("goldy_exp/interlocked"));
-        assert!(lib.has_module("goldy_exp/primitives"));
-        assert!(lib.has_module("goldy_exp/bindless"));
-        assert!(lib.has_module("goldy_exp/descriptor_handle"));
-        assert!(lib.has_module("goldy_exp/bindless_resources"));
-        assert!(lib.has_module("goldy_exp/access"));
+        assert_eq!(lib.name(), "ngpu_std");
+        assert!(lib.has_module("ngpu_std"));
+        assert!(lib.has_module("ngpu_std/math"));
+        assert!(lib.has_module("ngpu_std/color"));
+        assert!(lib.has_module("ngpu_std/vertex"));
+        assert!(lib.has_module("ngpu_std/types"));
+        assert!(lib.has_module("ngpu_std/interlocked"));
+        assert!(lib.has_module("ngpu_std/primitives"));
+        assert!(lib.has_module("ngpu_std/bindless"));
+        assert!(lib.has_module("ngpu_std/descriptor_handle"));
+        assert!(lib.has_module("ngpu_std/bindless_resources"));
+        assert!(lib.has_module("ngpu_std/access"));
     }
 
     #[test]
-    fn test_goldy_library_modules_are_valid() {
-        let lib = ShaderLibrary::goldy_experimental();
+    fn test_ngpu_library_modules_are_valid() {
+        let lib = ShaderLibrary::ngpu_stderimental();
 
-        let primary = lib.get_module("goldy_exp").unwrap();
-        assert!(primary.contains("module goldy_exp;"));
+        let primary = lib.get_module("ngpu_std").unwrap();
+        assert!(primary.contains("module ngpu_std;"));
 
-        let math = lib.get_module("goldy_exp/math").unwrap();
-        assert!(math.contains("implementing goldy_exp;"));
+        let math = lib.get_module("ngpu_std/math").unwrap();
+        assert!(math.contains("implementing ngpu_std;"));
 
-        let color = lib.get_module("goldy_exp/color").unwrap();
-        assert!(color.contains("implementing goldy_exp;"));
+        let color = lib.get_module("ngpu_std/color").unwrap();
+        assert!(color.contains("implementing ngpu_std;"));
 
-        let vertex = lib.get_module("goldy_exp/vertex").unwrap();
-        assert!(vertex.contains("implementing goldy_exp;"));
+        let vertex = lib.get_module("ngpu_std/vertex").unwrap();
+        assert!(vertex.contains("implementing ngpu_std;"));
     }
 }

@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 /// # Example
 ///
 /// ```rust,no_run
-/// # use goldy::{RenderPipelineDesc, TextureFormat};
+/// # use ngpu::{RenderPipelineDesc, TextureFormat};
 /// let desc = RenderPipelineDesc {
 ///     target_format: TextureFormat::Rgba8Unorm,
 ///     ..Default::default()
@@ -76,7 +76,7 @@ pub struct RenderPipeline {
 impl RenderPipeline {
     /// Create a new render pipeline.
     ///
-    /// Existing constructors link `[goldy_vertex]` / `[goldy_fragment]` stages automatically.
+    /// Existing constructors link `[ngpu_vertex]` / `[ngpu_fragment]` stages automatically.
     /// Prefer [`Self::builder`] when teaching the vertex → payload → fragment model.
     pub fn new(
         device: &Runtime,
@@ -265,11 +265,11 @@ pub struct MeshPipeline {
 
 /// Shader modules and raster state for [`MeshPipeline::new`].
 pub struct MeshPipelineDesc<'a> {
-    /// `[goldy_mesh]` / `mesh_main` module.
+    /// `[ngpu_mesh]` / `mesh_main` module.
     pub mesh: &'a ShaderModule,
-    /// `[goldy_fragment]` / `fs_main` module.
+    /// `[ngpu_fragment]` / `fs_main` module.
     pub fragment: &'a ShaderModule,
-    /// Optional `[goldy_amplification]` / `amp_main` module.
+    /// Optional `[ngpu_amplification]` / `amp_main` module.
     pub amplification: Option<&'a ShaderModule>,
     /// Pixel format of the render target — must match the leased target.
     pub target_format: TextureFormat,
@@ -738,14 +738,14 @@ mod tests {
     const LINKED_VS_FS: &str = r#"
 struct VertIn { float2 pos : POSITION; };
 struct Varying { float4 position : SV_Position; float2 uv : TEXCOORD0; };
-[goldy_vertex]
+[ngpu_vertex]
 Varying vs_main(VertexId vid) {
     Varying o;
     o.position = float4(0, 0, 0, 1);
     o.uv = float2(0, 0);
     return o;
 }
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(Interpolated<float4> tex, Filter smp, Varying input) : SV_Target {
     return tex.Sample(smp, input.uv);
 }

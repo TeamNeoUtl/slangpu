@@ -35,7 +35,7 @@ pub(super) fn enumerate(adapters: &[MetalAdapterInfo]) -> Vec<AdapterInfo> {
             let facts = device_facts(&entry.device);
             if let Some(reason) = facts.floor_rejection() {
                 eprintln!(
-                    "goldy: skipping Metal adapter '{}' ({reason}; apple={} metal3={} tier2={} rw_tier2={} os={} paravirtual={})",
+                    "ngpu: skipping Metal adapter '{}' ({reason}; apple={} metal3={} tier2={} rw_tier2={} os={} paravirtual={})",
                     entry.device.name(),
                     facts.apple_family,
                     facts.metal3,

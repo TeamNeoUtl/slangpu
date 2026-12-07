@@ -23,7 +23,7 @@ fn device_with_enhanced_barriers(device: ID3D12Device) -> Result<ID3D12Device10>
     }
     if !options12.EnhancedBarriersSupported.as_bool() {
         anyhow::bail!(
-            "Goldy DX12 requires D3D12 enhanced barriers (Windows 11 + WDDM 3.0+ driver, or WARP with GOLDY_DX12_ALLOW_WARP=1 on Win11)"
+            "Ngpu DX12 requires D3D12 enhanced barriers (Windows 11 + WDDM 3.0+ driver, or WARP with NGPU_DX12_ALLOW_WARP=1 on Win11)"
         );
     }
     device
@@ -54,7 +54,7 @@ pub(super) fn enumerate(adapters: &[DxgiAdapterInfo]) -> Vec<AdapterInfo> {
         .collect()
 }
 
-/// Probe tiled-buffer / RT / mesh features without creating a full Goldy device.
+/// Probe tiled-buffer / RT / mesh features without creating a full Ngpu device.
 #[derive(Clone, Copy, Default)]
 pub(super) struct AdapterGpuFeatures {
     pub supports_reserved_buffers: bool,
@@ -429,7 +429,7 @@ pub(super) fn create(state: &mut Dx12State, adapter_id: u32) -> Result<DeviceHan
         || (HashMap::new(), HashMap::new()),
         |cache_root| {
             pso_cache::load_maps(
-                &cache_root.join("goldy").join(format!("dx12_pso_{adapter_id}.bin")),
+                &cache_root.join("ngpu").join(format!("dx12_pso_{adapter_id}.bin")),
                 pso_identity,
             )
         },

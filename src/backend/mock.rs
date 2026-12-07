@@ -112,7 +112,7 @@ struct MockPendingSubmit {
 
 impl crate::backend::submission_worker::PendingSubmit for MockPendingSubmit {
     fn execute(self: Box<Self>) -> Result<()> {
-        let _tz = crate::tracy_zone!("goldy.submit_worker.mock");
+        let _tz = crate::tracy_zone!("ngpu.submit_worker.mock");
         let mut state = self.context_state.lock().unwrap();
         state.completed = self.tv;
         state.signal_queue.push_boundary_crossed(self.tv);
@@ -242,7 +242,7 @@ impl MockBackend {
             adapters: vec![AdapterInfo {
                 id: 0,
                 name: "Mock GPU".to_string(),
-                vendor: "Goldy Test".to_string(),
+                vendor: "Ngpu Test".to_string(),
                 backend: BackendType::Vulkan,
                 device_type: DeviceType::DiscreteGpu,
             }],

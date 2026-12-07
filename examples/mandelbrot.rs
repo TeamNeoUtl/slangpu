@@ -4,7 +4,7 @@
 //!
 //! Run with: `cargo run --example mandelbrot`
 
-use goldy::{
+use ngpu::{
     shaders, Buffer, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease, LeaseRenderTarget,
     MemoryExchange, NodeAccess, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme,
     ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction,
@@ -20,7 +20,7 @@ use winit::{
 mod common;
 use common::CaptureDump;
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct ViewUniforms {
         center: [f32; 2],
         zoom: f32,
@@ -29,8 +29,8 @@ goldy::gpu_struct! {
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     pipeline: Option<RenderPipeline>,
     shader: Option<ShaderModule>,
     uniform: Option<Buffer>,
@@ -75,7 +75,7 @@ impl App {
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -84,7 +84,7 @@ impl App {
             shader,
             format,
             RenderPipelineDesc {
-                vertex_layout: goldy::VertexBufferLayout::empty(),
+                vertex_layout: ngpu::VertexBufferLayout::empty(),
                 ..Default::default()
             },
         )
@@ -267,7 +267,7 @@ impl Drop for App {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -279,7 +279,7 @@ impl ApplicationHandler for App {
             let window = Arc::new(
                 event_loop
                     .create_window(common::hidden_window(
-                        "Goldy - Mandelbrot (Scheme + Present, Arrows=pan, +/-=zoom, R=reset)",
+                        "Ngpu - Mandelbrot (Scheme + Present, Arrows=pan, +/-=zoom, R=reset)",
                         800,
                         800,
                     ))
@@ -355,7 +355,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Mandelbrot Example");
+    println!("Ngpu Mandelbrot Example");
     println!("  Arrows - Pan");
     println!("  +/- - Zoom in/out");
     println!("  R - Reset view");

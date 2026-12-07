@@ -1,4 +1,4 @@
-//! Common types used throughout Goldy.
+//! Common types used throughout Ngpu.
 
 use bitflags::bitflags;
 use bytemuck::{Pod, Zeroable};
@@ -144,7 +144,7 @@ impl TextureFormat {
 
 /// Workgroup-count triple for compute dispatch (direct or indirect).
 ///
-/// Matches `goldy_exp.types.DispatchShape` in shaders. When held in a device
+/// Matches `ngpu_std.types.DispatchShape` in shaders. When held in a device
 /// parcel, the first 12 bytes at the parcel's byte offset are consumed by
 /// indirect dispatch commands (`vkCmdDispatchIndirect` / DX12 `ExecuteIndirect`).
 #[repr(C)]
@@ -259,29 +259,29 @@ pub enum BufferResizeCost {
 
 /// Category of a resource descriptor slot.
 ///
-/// Goldy's bindless argument buffers / descriptor heaps are organized into
+/// Ngpu's bindless argument buffers / descriptor heaps are organized into
 /// separate pools per access pattern. A resource index is only meaningful
 /// relative to its category — e.g. a `Scattered` slot #3 and a `Broadcast`
 /// slot #3 refer to different physical entries on Metal (`storageBuffers[3]`
 /// vs `uniformBuffers[3]`) even though the `u32` indices are identical.
 ///
 /// Capturing the category alongside the index lets the CPU API and the
-/// shader-side `goldy_exp` access functions be type-checked against each
+/// shader-side `ngpu_std` access functions be type-checked against each
 /// other — see [`ResourceHandle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ResourceCategory {
-    /// Storage-buffer slot. Used with `goldy_scattered<T>` / `goldy_buf_ro<T>`
+    /// Storage-buffer slot. Used with `ngpu_scattered<T>` / `ngpu_buf_ro<T>`
     /// (both shader functions index the same pool).
     Scattered,
-    /// Uniform / constant-buffer slot. Used with `goldy_broadcast<T>`.
+    /// Uniform / constant-buffer slot. Used with `ngpu_broadcast<T>`.
     Broadcast,
-    /// Storage-image (writable texture) slot. Used with `goldy_direct_spatial<T>`.
+    /// Storage-image (writable texture) slot. Used with `ngpu_direct_spatial<T>`.
     StorageImage,
-    /// Sampled-texture slot. Used with `goldy_interpolated<T>`.
+    /// Sampled-texture slot. Used with `ngpu_interpolated<T>`.
     Texture,
-    /// Sampler slot. Used with `goldy_filter`.
+    /// Sampler slot. Used with `ngpu_filter`.
     Sampler,
-    /// Acceleration-structure slot. Used with `goldy_accel` / `Accel`.
+    /// Acceleration-structure slot. Used with `ngpu_accel` / `Accel`.
     Accel,
 }
 
@@ -329,7 +329,7 @@ impl From<TextureKind> for ResourceCategory {
 
 /// Opaque typed resource descriptor identity: `(category, index)`.
 ///
-/// Goldy's resources (`Buffer`, `Texture`, `Sampler`) expose `handle(access)`
+/// Ngpu's resources (`Buffer`, `Texture`, `Sampler`) expose `handle(access)`
 /// which returns one of these. Equality and hashing are stable for a live
 /// descriptor identity, so callers may compare handles (for example retained-
 /// scheme staleness checks) without observing the underlying heap slot.
@@ -374,7 +374,7 @@ pub enum PresentMode {
     /// No sync: present immediately. May tear. Maximum throughput for benchmarks.
     /// Maps to Metal `displaySyncEnabled=NO`, Vulkan `IMMEDIATE`, DX12 `Present(0)`.
     Immediate,
-    /// Let Goldy choose (Mailbox if available, then Fifo).
+    /// Let Ngpu choose (Mailbox if available, then Fifo).
     #[default]
     Auto,
 }
@@ -537,7 +537,7 @@ impl VertexBufferLayout {
     /// # Example
     ///
     /// ```rust
-    /// use goldy::types::{VertexBufferLayout, VertexFormat};
+    /// use ngpu::types::{VertexBufferLayout, VertexFormat};
     ///
     /// #[repr(C)]
     /// struct MyVertex {

@@ -1,6 +1,6 @@
 //! Metal native-API call trace logger.
 //!
-//! Enabled by setting `GOLDY_API_LOG=<path>` (e.g. `GOLDY_API_LOG=/tmp/goldy.ndjson`).
+//! Enabled by setting `NGPU_API_LOG=<path>` (e.g. `NGPU_API_LOG=/tmp/ngpu.ndjson`).
 //! Each GPU API call appends one JSON object (NDJSON) to that file:
 //!
 //! ```text
@@ -17,7 +17,7 @@
 //! The file is written by a background thread to keep the hot path allocation-free:
 //! the foreground just formats a stack string and `try_send`s it.  On channel
 //! backpressure the record is dropped (visible as a gap) rather than blocking the
-//! render thread.  A `GOLDY_API_LOG_SYNC=1` env var forces synchronous writes for
+//! render thread.  A `NGPU_API_LOG_SYNC=1` env var forces synchronous writes for
 //! tests where every record must land.
 
 use std::path::PathBuf;
@@ -32,8 +32,8 @@ pub struct ApiLogConfig {
 
 impl ApiLogConfig {
     fn from_env() -> Option<Self> {
-        let path = std::env::var("GOLDY_API_LOG").ok().filter(|s| !s.is_empty())?;
-        let sync = std::env::var("GOLDY_API_LOG_SYNC").map(|v| v == "1").unwrap_or(false);
+        let path = std::env::var("NGPU_API_LOG").ok().filter(|s| !s.is_empty())?;
+        let sync = std::env::var("NGPU_API_LOG_SYNC").map(|v| v == "1").unwrap_or(false);
         Some(Self {
             path: PathBuf::from(path),
             sync,
@@ -62,7 +62,7 @@ static SENDER: OnceLock<std::sync::mpsc::SyncSender<String>> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Must be called once at backend initialisation (before any GPU work).
-/// Reads `GOLDY_API_LOG` and, if set, spawns the writer thread.
+/// Reads `NGPU_API_LOG` and, if set, spawns the writer thread.
 pub(super) fn init() {
     let Some(cfg) = ApiLogConfig::from_env() else {
         return;
@@ -76,12 +76,12 @@ pub(super) fn init() {
     {
         Ok(f) => f,
         Err(e) => {
-            tracing::warn!("GOLDY_API_LOG: cannot open {:?}: {e}", cfg.path);
+            tracing::warn!("NGPU_API_LOG: cannot open {:?}: {e}", cfg.path);
             return;
         }
     };
 
-    tracing::info!("GOLDY_API_LOG enabled → {:?}", cfg.path);
+    tracing::info!("NGPU_API_LOG enabled → {:?}", cfg.path);
     ENABLED.store(true, Ordering::Relaxed);
 
     if cfg.sync {
@@ -96,7 +96,7 @@ pub(super) fn init() {
     let _ = SENDER.set(tx);
 
     std::thread::Builder::new()
-        .name("goldy_api_log_writer".into())
+        .name("ngpu_api_log_writer".into())
         .spawn(move || {
             use std::io::Write;
             let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
@@ -109,7 +109,7 @@ pub(super) fn init() {
             }
             let _ = writer.flush();
         })
-        .expect("spawn goldy_api_log_writer");
+        .expect("spawn ngpu_api_log_writer");
 }
 
 static SYNC_WRITER: OnceLock<std::sync::Mutex<std::io::BufWriter<std::fs::File>>> = OnceLock::new();

@@ -5,7 +5,7 @@
 //! Run with: `cargo run --example starfield`
 
 use anyhow::Result;
-use goldy::{
+use ngpu::{
     Buffer, BufferFlags, BufferKind, Color, ComputePipeline, DepositTarget, DepositTransaction, Instance, Lease,
     LeaseRenderTarget, MemoryExchange, NodeAccess, PrimitiveTopology, RenderPipeline, RenderPipelineDesc,
     RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
@@ -29,7 +29,7 @@ const STAR_TYPE_GALAXY: f32 = 1.0;
 const STAR_TYPE_QUASAR: f32 = 2.0;
 const STAR_TYPE_WHITE_DWARF: f32 = 3.0;
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct Star {
         x: f32,
         y: f32,
@@ -38,7 +38,7 @@ goldy::gpu_struct! {
     }
 }
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct StarfieldParams {
         speed: f32,
         frame: f32,
@@ -69,7 +69,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Starfield Example");
+    println!("Ngpu Starfield Example");
     println!("  Up/Down - Change speed");
     println!("  Escape - Exit");
 
@@ -89,8 +89,8 @@ struct App {
 
 struct RenderState {
     window: Option<Arc<Window>>,
-    device: Arc<goldy::Runtime>,
-    ctx: goldy::Context,
+    device: Arc<ngpu::Runtime>,
+    ctx: ngpu::Context,
     surface: Option<SurfaceExchange>,
     capture: Option<CaptureDump>,
     readback: Option<Texture>,
@@ -111,7 +111,7 @@ struct RenderState {
 
 impl RenderState {
     fn create_render_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         render_shader: &ShaderModule,
         format: TextureFormat,
     ) -> Result<RenderPipeline> {
@@ -345,7 +345,7 @@ impl RenderState {
     fn change_speed(&mut self, delta: f32) {
         self.speed = (self.speed + delta).clamp(0.001, 0.1);
         if let Some(window) = &self.window {
-            window.set_title(&format!("Goldy - Starfield (speed: {:.1})", self.speed));
+            window.set_title(&format!("Ngpu - Starfield (speed: {:.1})", self.speed));
         }
     }
 }
@@ -359,7 +359,7 @@ impl Drop for RenderState {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count as u64
         );
     }
@@ -370,7 +370,7 @@ impl ApplicationHandler for App {
         if self.state.is_none() {
             let window = Arc::new(
                 event_loop
-                    .create_window(common::hidden_window("Goldy - Starfield", 1024, 768))
+                    .create_window(common::hidden_window("Ngpu - Starfield", 1024, 768))
                     .expect("Failed to create window"),
             );
 

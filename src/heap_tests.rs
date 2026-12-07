@@ -82,7 +82,7 @@ mod heap_tests {
             .alloc_buffer(4096, BufferKind::Scattered, None, BufferFlags::GPU_ONLY)
             .unwrap();
         let after = device.buffer_heap_stats().unwrap().buffer_count;
-        let discrete = std::env::var("GOLDY_METAL_PLACEMENT")
+        let discrete = std::env::var("NGPU_METAL_PLACEMENT")
             .ok()
             .is_some_and(|value| value.eq_ignore_ascii_case("discrete"));
         if discrete {

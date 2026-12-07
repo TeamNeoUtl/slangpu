@@ -1,9 +1,9 @@
 
-implementing goldy_exp;
+implementing ngpu_std;
 
 
 /// Workgroup-count triple for compute dispatch (direct or indirect).
-/// Rust equivalent: goldy::DispatchShape
+/// Rust equivalent: ngpu::DispatchShape
 public struct DispatchShape {
     public uint x;
     public uint y;
@@ -12,14 +12,14 @@ public struct DispatchShape {
 
 
 /// 2D particle with position and velocity
-/// Rust equivalent: goldy::Particle2D
+/// Rust equivalent: ngpu::Particle2D
 public struct Particle2D {
     public float2 position;
     public float2 velocity;
 };
 
 /// 3D particle with position, velocity, and lifetime
-/// Rust equivalent: goldy::Particle3D
+/// Rust equivalent: ngpu::Particle3D
 public struct Particle3D {
     public float3 position;
     public float3 velocity;
@@ -29,7 +29,7 @@ public struct Particle3D {
 
 
 /// Standard time/frame uniform block
-/// Rust equivalent: goldy::FrameUniforms
+/// Rust equivalent: ngpu::FrameUniforms
 public struct FrameUniforms {
     public float time;
     public float delta_time;

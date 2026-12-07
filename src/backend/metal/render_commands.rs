@@ -28,7 +28,7 @@ pub(super) fn render_stages_for_pass(is_mesh: bool) -> mtl::MTLRenderStages {
     mtl::MTLRenderStages::from_bits_truncate(bits)
 }
 
-fn bind_goldy_argument_buffer(
+fn bind_ngpu_argument_buffer(
     encoder: &mtl::RenderCommandEncoderRef,
     argument_buffer: &mtl::BufferRef,
     is_mesh: bool,
@@ -94,7 +94,7 @@ pub(super) fn declare_pass_resources(
             | RENDER_STAGE_OBJECT
             | RENDER_STAGE_MESH;
         eprintln!(
-            "[goldy-mesh] declare_pass_resources raw_stage_bits=0x{raw_bits:x} truncated=0x{:x}",
+            "[ngpu-mesh] declare_pass_resources raw_stage_bits=0x{raw_bits:x} truncated=0x{:x}",
             render_stages.bits()
         );
         let heap = logical_device.heap_allocator.lock().unwrap();
@@ -141,7 +141,7 @@ pub(super) fn declare_pass_resources(
             encoder.use_resource_at(ft.table_buffer(), mtl::MTLResourceUsage::Read, render_stages);
         }
     }
-    bind_goldy_argument_buffer(encoder, logical_device.gpu_argument_buffer(), is_mesh)?;
+    bind_ngpu_argument_buffer(encoder, logical_device.gpu_argument_buffer(), is_mesh)?;
     Ok(())
 }
 
@@ -305,7 +305,7 @@ pub(super) fn record(
                     "DispatchMesh requires a mesh pipeline (set_mesh_pipeline)"
                 );
                 eprintln!(
-                    "[goldy-mesh] draw_mesh_threadgroups grid=({x},{y},{z}) object_tg={:?} mesh_tg={:?}",
+                    "[ngpu-mesh] draw_mesh_threadgroups grid=({x},{y},{z}) object_tg={:?} mesh_tg={:?}",
                     current_object_tg, current_mesh_tg
                 );
                 super::objc_catch::catch_objc("draw_mesh_threadgroups", || {

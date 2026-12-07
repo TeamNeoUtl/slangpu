@@ -4,7 +4,7 @@
 //!
 //! Run with: cargo run --example `spinning_cube`
 
-use goldy::{
+use ngpu::{
     Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease, LeaseRenderTarget,
     MemoryExchange, NodeAccess, PrimitiveTopology, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions,
     RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat,
@@ -80,8 +80,8 @@ struct App {
     vertex_parcel: Option<Buffer>,
     pipeline: Option<RenderPipeline>,
     shader: Option<ShaderModule>,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     start_time: Instant,
     frame_count: u32,
 }
@@ -110,7 +110,7 @@ impl App {
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -194,7 +194,7 @@ impl App {
             )
         };
 
-        let shader = ShaderModule::from_slang(&device, goldy::shader::builtins::VERTEX_COLOR_2D)?;
+        let shader = ShaderModule::from_slang(&device, ngpu::shader::builtins::VERTEX_COLOR_2D)?;
         let pipeline = Self::create_pipeline(&device, &shader, format)?;
 
         let vertex_parcel = device.acquire_buffer_sized::<Vertex2D>(
@@ -336,7 +336,7 @@ impl Drop for App {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -348,7 +348,7 @@ impl ApplicationHandler for App {
             let window = Arc::new(
                 event_loop
                     .create_window(common::hidden_window(
-                        "Goldy - Spinning Cube (Scheme + Present)",
+                        "Ngpu - Spinning Cube (Scheme + Present)",
                         800,
                         800,
                     ))
@@ -410,7 +410,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Spinning Cube Example (Scheme + Present) - Press Escape to exit");
+    println!("Ngpu Spinning Cube Example (Scheme + Present) - Press Escape to exit");
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop.run_app(&mut App::new()?)?;

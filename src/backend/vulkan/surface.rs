@@ -19,7 +19,7 @@
 //!    CPU bookkeeping runs next.  The slot's `ScratchTextureSlot` is lazily
 //!    created and its `TextureHandle` is returned as the frame texture.
 //!
-//! 2. **Middle of frame** — Goldy's runtime submits compute work normally.
+//! 2. **Middle of frame** — Ngpu's runtime submits compute work normally.
 //!    Task-graph splitting/fusion remains a runtime decision; surface WSI
 //!    only observes the final timeline value. Compute writes to the scratch
 //!    image in `GENERAL` layout. The swapchain image is not touched.
@@ -355,7 +355,7 @@ pub(super) fn create(
         )
     };
 
-    let goldy_format = super::utils::vk_to_format(format.format).unwrap_or(TextureFormat::Bgra8UnormSrgb);
+    let ngpu_format = super::utils::vk_to_format(format.format).unwrap_or(TextureFormat::Bgra8UnormSrgb);
     let mut swapchain_texture_handles = Vec::with_capacity(swapchain_images.len());
     for &image in &swapchain_images {
         let th = register_surface_texture(
@@ -364,7 +364,7 @@ pub(super) fn create(
             device_handle,
             image,
             format.format,
-            goldy_format,
+            ngpu_format,
             extent.width,
             extent.height,
         )?;
@@ -1088,7 +1088,7 @@ pub(super) fn resize(
         )
     };
 
-    let goldy_format = super::utils::vk_to_format(format).unwrap_or(TextureFormat::Bgra8UnormSrgb);
+    let ngpu_format = super::utils::vk_to_format(format).unwrap_or(TextureFormat::Bgra8UnormSrgb);
     let mut new_texture_handles = Vec::with_capacity(swapchain_images.len());
     for &image in &swapchain_images {
         let th = register_surface_texture(
@@ -1097,7 +1097,7 @@ pub(super) fn resize(
             device_handle,
             image,
             format,
-            goldy_format,
+            ngpu_format,
             extent.width,
             extent.height,
         )?;
@@ -1402,7 +1402,7 @@ fn register_surface_texture(
     device_handle: DeviceHandle,
     image: vk::Image,
     vk_format: vk::Format,
-    goldy_format: TextureFormat,
+    ngpu_format: TextureFormat,
     width: u32,
     height: u32,
 ) -> Result<TextureHandle> {
@@ -1464,7 +1464,7 @@ fn register_surface_texture(
             device_handle,
             width,
             height,
-            format: goldy_format,
+            format: ngpu_format,
             image,
             memory: vk::DeviceMemory::null(),
             view,

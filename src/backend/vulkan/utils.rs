@@ -9,7 +9,7 @@ use crate::types::{
 };
 use ash::vk;
 
-/// Convert Goldy TextureFormat to Vulkan format.
+/// Convert Ngpu TextureFormat to Vulkan format.
 pub fn format_to_vk(format: TextureFormat) -> vk::Format {
     match format {
         TextureFormat::R8Unorm => vk::Format::R8_UNORM,
@@ -23,7 +23,7 @@ pub fn format_to_vk(format: TextureFormat) -> vk::Format {
     }
 }
 
-/// Convert Goldy VertexFormat to Vulkan format.
+/// Convert Ngpu VertexFormat to Vulkan format.
 pub fn vertex_format_to_vk(format: VertexFormat) -> vk::Format {
     match format {
         VertexFormat::Float32 => vk::Format::R32_SFLOAT,
@@ -37,7 +37,7 @@ pub fn vertex_format_to_vk(format: VertexFormat) -> vk::Format {
     }
 }
 
-/// Convert Goldy PrimitiveTopology to Vulkan topology.
+/// Convert Ngpu PrimitiveTopology to Vulkan topology.
 pub fn topology_to_vk(topology: PrimitiveTopology) -> vk::PrimitiveTopology {
     match topology {
         PrimitiveTopology::PointList => vk::PrimitiveTopology::POINT_LIST,
@@ -48,7 +48,7 @@ pub fn topology_to_vk(topology: PrimitiveTopology) -> vk::PrimitiveTopology {
     }
 }
 
-/// Convert Goldy IndexFormat to Vulkan index type.
+/// Convert Ngpu IndexFormat to Vulkan index type.
 pub fn index_format_to_vk(format: IndexFormat) -> vk::IndexType {
     match format {
         IndexFormat::Uint16 => vk::IndexType::UINT16,
@@ -56,7 +56,7 @@ pub fn index_format_to_vk(format: IndexFormat) -> vk::IndexType {
     }
 }
 
-/// Convert Vulkan format to Goldy TextureFormat.
+/// Convert Vulkan format to Ngpu TextureFormat.
 /// Returns None for unsupported formats.
 pub fn vk_to_format(format: vk::Format) -> Option<TextureFormat> {
     match format {
@@ -118,7 +118,7 @@ pub fn find_memory_type(
     None
 }
 
-/// Convert Goldy DepthFormat to Vulkan format.
+/// Convert Ngpu DepthFormat to Vulkan format.
 pub fn depth_format_to_vk(format: DepthFormat) -> vk::Format {
     match format {
         DepthFormat::Depth16Unorm => vk::Format::D16_UNORM,
@@ -138,7 +138,7 @@ pub fn depth_aspect_mask(format: DepthFormat) -> vk::ImageAspectFlags {
     }
 }
 
-/// Convert Goldy CompareFunction to Vulkan compare op.
+/// Convert Ngpu CompareFunction to Vulkan compare op.
 pub fn compare_to_vk(compare: CompareFunction) -> vk::CompareOp {
     match compare {
         CompareFunction::Never => vk::CompareOp::NEVER,
@@ -152,7 +152,7 @@ pub fn compare_to_vk(compare: CompareFunction) -> vk::CompareOp {
     }
 }
 
-/// Convert Goldy AddressMode to Vulkan sampler address mode.
+/// Convert Ngpu AddressMode to Vulkan sampler address mode.
 pub fn address_mode_to_vk(mode: AddressMode) -> vk::SamplerAddressMode {
     match mode {
         AddressMode::ClampToEdge => vk::SamplerAddressMode::CLAMP_TO_EDGE,
@@ -161,7 +161,7 @@ pub fn address_mode_to_vk(mode: AddressMode) -> vk::SamplerAddressMode {
     }
 }
 
-/// Convert Goldy FilterMode to Vulkan filter.
+/// Convert Ngpu FilterMode to Vulkan filter.
 pub fn filter_to_vk(mode: FilterMode) -> vk::Filter {
     match mode {
         FilterMode::Nearest => vk::Filter::NEAREST,
@@ -169,7 +169,7 @@ pub fn filter_to_vk(mode: FilterMode) -> vk::Filter {
     }
 }
 
-/// Convert Goldy FilterMode to Vulkan sampler mipmap mode.
+/// Convert Ngpu FilterMode to Vulkan sampler mipmap mode.
 pub fn mipmap_mode_to_vk(mode: FilterMode) -> vk::SamplerMipmapMode {
     match mode {
         FilterMode::Nearest => vk::SamplerMipmapMode::NEAREST,

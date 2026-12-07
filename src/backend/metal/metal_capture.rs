@@ -1,6 +1,6 @@
 //! Opt-in programmatic Metal GPU capture (`MTLCaptureManager`).
 //!
-//! Enable with `GOLDY_METAL_CAPTURE`:
+//! Enable with `NGPU_METAL_CAPTURE`:
 //!
 //! | Value | Behaviour |
 //! |-------|-----------|
@@ -13,7 +13,7 @@
 //!
 //! Example:
 //! ```bash
-//! GOLDY_METAL_CAPTURE=/tmp/capture.gputrace,skip=120,frames=1 \
+//! NGPU_METAL_CAPTURE=/tmp/capture.gputrace,skip=120,frames=1 \
 //!   target/release/with_winit_bin --no-vsync
 //! ```
 
@@ -23,7 +23,7 @@ use std::sync::LazyLock;
 
 use ::metal as mtl;
 
-/// Parsed `GOLDY_METAL_CAPTURE` configuration.
+/// Parsed `NGPU_METAL_CAPTURE` configuration.
 #[derive(Clone, Debug)]
 pub struct MetalCaptureConfig {
     /// `None` → Developer Tools destination; `Some(path)` → `.gputrace` file.
@@ -36,7 +36,7 @@ pub struct MetalCaptureConfig {
 
 impl MetalCaptureConfig {
     pub fn from_env() -> Option<Self> {
-        let Ok(raw) = std::env::var("GOLDY_METAL_CAPTURE") else {
+        let Ok(raw) = std::env::var("NGPU_METAL_CAPTURE") else {
             return None;
         };
         let trimmed = raw.trim();
@@ -98,7 +98,7 @@ pub fn enabled() -> bool {
 static DEBUG_GROUPS: LazyLock<bool> = LazyLock::new(|| {
     enabled()
         || [
-            "GOLDY_METAL_DEBUG_GROUPS",
+            "NGPU_METAL_DEBUG_GROUPS",
             "METAL_CAPTURE_ENABLED",
             "MTL_CAPTURE_ENABLED",
         ]
@@ -108,7 +108,7 @@ static DEBUG_GROUPS: LazyLock<bool> = LazyLock::new(|| {
 
 /// Whether dispatches carry their labels as encoder debug groups. Only a GPU capture
 /// shows them, and each costs an `NSString` and two encoder calls per dispatch, so they
-/// are on only when capture is enabled or `GOLDY_METAL_DEBUG_GROUPS` is set.
+/// are on only when capture is enabled or `NGPU_METAL_DEBUG_GROUPS` is set.
 #[inline]
 pub fn debug_groups() -> bool {
     *DEBUG_GROUPS
@@ -139,7 +139,7 @@ pub fn begin_submit(command_queue: &mtl::CommandQueueRef) -> bool {
 
     let manager = mtl::CaptureManager::shared();
     if manager.is_capturing() {
-        tracing::warn!("GOLDY_METAL_CAPTURE: CaptureManager already capturing; skipping start");
+        tracing::warn!("NGPU_METAL_CAPTURE: CaptureManager already capturing; skipping start");
         return false;
     }
 
@@ -150,7 +150,7 @@ pub fn begin_submit(command_queue: &mtl::CommandQueueRef) -> bool {
         Some(path) => {
             if !manager.supports_destination(mtl::MTLCaptureDestination::GpuTraceDocument) {
                 tracing::error!(
-                    "GOLDY_METAL_CAPTURE: GpuTraceDocument destination unsupported \
+                    "NGPU_METAL_CAPTURE: GpuTraceDocument destination unsupported \
                      (is METAL_CAPTURE_ENABLED=1 set?)"
                 );
                 FINISHED.store(true, Ordering::Relaxed);
@@ -172,7 +172,7 @@ pub fn begin_submit(command_queue: &mtl::CommandQueueRef) -> bool {
                 skip = cfg.skip,
                 frames = cfg.frames,
                 submit = n,
-                "GOLDY_METAL_CAPTURE: starting GpuTraceDocument capture"
+                "NGPU_METAL_CAPTURE: starting GpuTraceDocument capture"
             );
         }
         None => {
@@ -181,7 +181,7 @@ pub fn begin_submit(command_queue: &mtl::CommandQueueRef) -> bool {
                 skip = cfg.skip,
                 frames = cfg.frames,
                 submit = n,
-                "GOLDY_METAL_CAPTURE: starting DeveloperTools capture"
+                "NGPU_METAL_CAPTURE: starting DeveloperTools capture"
             );
         }
     }
@@ -192,7 +192,7 @@ pub fn begin_submit(command_queue: &mtl::CommandQueueRef) -> bool {
             true
         }
         Err(e) => {
-            tracing::error!("GOLDY_METAL_CAPTURE: start_capture failed: {e}");
+            tracing::error!("NGPU_METAL_CAPTURE: start_capture failed: {e}");
             FINISHED.store(true, Ordering::Relaxed);
             false
         }
@@ -212,7 +212,7 @@ pub fn end_submit() {
             done,
             total = cfg.frames,
             path = ?cfg.output.as_ref().map(|p| p.display().to_string()),
-            "GOLDY_METAL_CAPTURE: stopped capture"
+            "NGPU_METAL_CAPTURE: stopped capture"
         );
         if done >= cfg.frames {
             FINISHED.store(true, Ordering::Relaxed);

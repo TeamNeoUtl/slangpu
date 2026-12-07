@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 /// # Example
 ///
 /// ```rust,no_run
-/// use goldy::{Runtime, Sampler, SamplerDesc, FilterMode, AddressMode};
+/// use ngpu::{Runtime, Sampler, SamplerDesc, FilterMode, AddressMode};
 ///
 /// fn create_sampler(device: &Runtime) -> anyhow::Result<Sampler> {
 ///     Sampler::new(device, &SamplerDesc {

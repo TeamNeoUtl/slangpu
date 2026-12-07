@@ -10,16 +10,16 @@ use std::ffi::CStr;
 use std::os::raw::c_char;
 
 pub(super) fn catch_objc<T>(label: &str, f: impl FnOnce() -> T) -> Result<T> {
-    eprintln!("[goldy-mesh] enter {label}");
+    eprintln!("[ngpu-mesh] enter {label}");
     match unsafe { objc_exception::r#try(f) } {
         Ok(value) => {
-            eprintln!("[goldy-mesh] leave {label}");
+            eprintln!("[ngpu-mesh] leave {label}");
             Ok(value)
         }
         Err(exc) => {
             let owned = unsafe { objc::rc::StrongPtr::new(exc as *mut Object) };
             let msg = format_ns_exception(owned);
-            eprintln!("[goldy-mesh] NSException in {label}: {msg}");
+            eprintln!("[ngpu-mesh] NSException in {label}: {msg}");
             anyhow::bail!("Metal NSException in {label}: {msg}");
         }
     }

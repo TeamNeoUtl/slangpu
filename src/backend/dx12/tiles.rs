@@ -5,7 +5,7 @@
 //! `UpdateTileMappings` is executed on the [`ID3D12CommandQueue`] directly (not inside a command
 //! list). On a given queue, the D3D12 runtime orders these calls relative to
 //! [`ID3D12CommandQueue::ExecuteCommandLists`]: mappings become visible to subsequent executes on
-//! **that same queue**. Goldy uses a single `DIRECT` queue per device, so tile map/unmap done
+//! **that same queue**. Ngpu uses a single `DIRECT` queue per device, so tile map/unmap done
 //! during reserved-buffer creation, `set_logical_size`, or `hint_unused_above` in the `buffer`
 //! module is visible to the next compute/graphics submission without extra barriers. When a
 //! reserved buffer is migrated to a committed resource on resize, the copy command list is recorded

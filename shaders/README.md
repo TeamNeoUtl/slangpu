@@ -1,17 +1,17 @@
-# Goldy Shader Library
+# Ngpu Shader Library
 
 Slang shader sources for native GPU platforms (Vulkan, DX12, Metal).
 
-## Goldy Idioms
+## Ngpu Idioms
 
-Goldy encourages specific patterns that leverage modern GPU capabilities:
+Ngpu encourages specific patterns that leverage modern GPU capabilities:
 
 ### 1. Vertex-less Fullscreen Rendering
 
 For fullscreen effects (plasma, mandelbrot, etc.), use `vs_fullscreen_triangle()` instead of vertex buffers:
 
 ```slang
-import goldy_exp;
+import ngpu_std;
 
 [shader("vertex")]
 FullscreenVarying vs_main(uint vertex_id : SV_VertexID) {
@@ -56,7 +56,7 @@ render_pass.draw_quads(num_instances);  // 6 vertices per quad
 
 ### 3. Everything is a Buffer
 
-Goldy's bindless architecture treats all GPU data as indexed buffers:
+Ngpu's bindless architecture treats all GPU data as indexed buffers:
 
 - **Uniforms**: `ConstantBuffer<T>` arrays with resource bindings for indices
 - **Instance data**: `StructuredBuffer<T>` indexed by `SV_InstanceID`
@@ -64,15 +64,15 @@ Goldy's bindless architecture treats all GPU data as indexed buffers:
 
 This minimizes CPU-GPU synchronization and enables GPU-driven rendering.
 
-## Goldy Module (Experimental)
+## Ngpu Module (Experimental)
 
 > ⚠️ **EXPERIMENTAL**: This library's API is unstable and may change significantly
 > as we learn what abstractions work best for shader development.
 
-The `goldy_exp` module provides shared utilities that shaders can import:
+The `ngpu_std` module provides shared utilities that shaders can import:
 
 ```slang
-import goldy_exp;
+import ngpu_std;
 
 [shader("vertex")]
 FullscreenVarying vs_main(uint vertex_id : SV_VertexID) {
@@ -90,15 +90,15 @@ float4 fs_main(FullscreenVarying input) : SV_Target {
 
 | File | Contents |
 |------|----------|
-| `goldy_exp.slang` | Primary module entry point |
-| `goldy_exp/math.slang` | Math utilities: `PI`, `TAU`, `hash()`, `hash2()`, `center_uv()`, `scale_uv()`, `to_polar()`, `smootherstep()` |
-| `goldy_exp/color.slang` | Color utilities: `rainbow()`, `palette()`, `heat()`, `hsv_to_rgb()`, `luminance()`, `gamma_correct()` |
-| `goldy_exp/vertex.slang` | Vertex formats and shaders (see below) |
-| `goldy_exp/types.slang` | Common data types: `Particle2D`, `Particle3D`, `FrameUniforms`, `Transform2D` |
-| `goldy_exp/primitives.slang` | Procedural geometry: `quad_local()`, `quad_position()`, `quad_position_rotated()`, `billboard_position()`, `fullscreen_position()`, `fullscreen_uv()` |
-| `goldy_exp/descriptor_handle.slang` | Cross-platform `DescriptorHandle<T>` support (routes by access pattern) |
-| `goldy_exp/access.slang` | Resource type aliases (`Scattered<T>` = `StorageBuffer<T>`, `BufRO<T>`, `Interpolated<T>`, etc.) and SV types (`ThreadId`, `VertexId`, etc.). Declare any struct type directly as a parameter for implicit constant-buffer broadcast. |
-| `goldy_exp/bindless_resources.slang` | Metal Tier 2 ParameterBlock for bindless resources |
+| `ngpu_std.slang` | Primary module entry point |
+| `ngpu_std/math.slang` | Math utilities: `PI`, `TAU`, `hash()`, `hash2()`, `center_uv()`, `scale_uv()`, `to_polar()`, `smootherstep()` |
+| `ngpu_std/color.slang` | Color utilities: `rainbow()`, `palette()`, `heat()`, `hsv_to_rgb()`, `luminance()`, `gamma_correct()` |
+| `ngpu_std/vertex.slang` | Vertex formats and shaders (see below) |
+| `ngpu_std/types.slang` | Common data types: `Particle2D`, `Particle3D`, `FrameUniforms`, `Transform2D` |
+| `ngpu_std/primitives.slang` | Procedural geometry: `quad_local()`, `quad_position()`, `quad_position_rotated()`, `billboard_position()`, `fullscreen_position()`, `fullscreen_uv()` |
+| `ngpu_std/descriptor_handle.slang` | Cross-platform `DescriptorHandle<T>` support (routes by access pattern) |
+| `ngpu_std/access.slang` | Resource type aliases (`Scattered<T>` = `StorageBuffer<T>`, `BufRO<T>`, `Interpolated<T>`, etc.) and SV types (`ThreadId`, `VertexId`, etc.). Declare any struct type directly as a parameter for implicit constant-buffer broadcast. |
+| `ngpu_std/bindless_resources.slang` | Metal Tier 2 ParameterBlock for bindless resources |
 
 ### Vertex Formats
 
@@ -130,7 +130,7 @@ FullscreenTimeVarying  // Output: float4 position, float2 uv, float time
 vs_fullscreen_time()   // Standard vertex shader
 ```
 
-### Procedural Geometry (from goldy_exp.primitives)
+### Procedural Geometry (from ngpu_std.primitives)
 
 For instanced rendering, use these helpers instead of vertex buffers:
 
@@ -144,7 +144,7 @@ fullscreen_position(vertex_id)                         // Fullscreen clip-space
 fullscreen_uv(vertex_id)                               // Fullscreen UV
 ```
 
-### Common Types (from goldy_exp.types)
+### Common Types (from ngpu_std.types)
 
 Shader-side layouts for shared CPU/GPU structs. Define matching Rust types in the
 example that uses them (see `examples/instance2d.rs` for instancing).
@@ -160,24 +160,24 @@ Transform2D    // float2 position, float rotation, float2 scale, float _pad
 
 **Native (Rust):**
 
-The `goldy_exp` library is automatically registered when you create a `Runtime`:
+The `ngpu_std` library is automatically registered when you create a `Runtime`:
 
 ```rust
-use goldy::{RuntimeDescriptor, Instance, RequestAdapterOptions, ShaderModule, shaders};
+use ngpu::{RuntimeDescriptor, Instance, RequestAdapterOptions, ShaderModule, shaders};
 
 let instance = Instance::new()?;
 let device = instance
     .request_adapter(&RequestAdapterOptions::default())?
     .request_runtime(&RuntimeDescriptor::default())?;
 
-// The goldy_exp library is pre-registered - just use import goldy_exp;
+// The ngpu_std library is pre-registered - just use import ngpu_std;
 let shader = ShaderModule::from_slang(&device, shaders::PLASMA)?;
 ```
 
 **Custom Libraries:**
 
 ```rust
-use goldy::ShaderLibrary;
+use ngpu::ShaderLibrary;
 
 // Register your own library
 device.register_library(ShaderLibrary::from_source("myutils", r#"
@@ -193,18 +193,18 @@ device.register_library(ShaderLibrary::from_source("myutils", r#"
 
 | File | Description | Uses Module |
 |------|-------------|-------------|
-| `plasma.slang` | Classic demoscene plasma | ✓ `import goldy_exp` |
-| `mandelbrot.slang` | Fractal explorer with zoom | ✓ `import goldy_exp` |
-| `gradient.slang` | Animated color gradient | ✓ `import goldy_exp` |
-| `tunnel.slang` | Demoscene tunnel effect | ✓ `import goldy_exp` |
-| `checkerboard.slang` | Animated checker pattern | ✓ `import goldy_exp` |
-| `metaballs.slang` | Blending distance fields | ✓ `import goldy_exp` |
-| `spinning_cube.slang` | Wireframe 3D cube | ✓ `import goldy_exp` |
-| `particles.slang` | Rain/snow particle rendering | ✓ `import goldy_exp` |
-| `starfield_*.slang` | 3D starfield (compute + render) | ✓ `import goldy_exp` |
-| `game_of_life*.slang` | Conway's Game of Life (compute + render) | ✓ `import goldy_exp` |
-| `instancing_*.slang` | Instanced quad rendering (compute + render) | ✓ `import goldy_exp` |
-| `bouncing_lines_*.slang` | Bouncing lines demo (compute + render) | ✓ `import goldy_exp` |
+| `plasma.slang` | Classic demoscene plasma | ✓ `import ngpu_std` |
+| `mandelbrot.slang` | Fractal explorer with zoom | ✓ `import ngpu_std` |
+| `gradient.slang` | Animated color gradient | ✓ `import ngpu_std` |
+| `tunnel.slang` | Demoscene tunnel effect | ✓ `import ngpu_std` |
+| `checkerboard.slang` | Animated checker pattern | ✓ `import ngpu_std` |
+| `metaballs.slang` | Blending distance fields | ✓ `import ngpu_std` |
+| `spinning_cube.slang` | Wireframe 3D cube | ✓ `import ngpu_std` |
+| `particles.slang` | Rain/snow particle rendering | ✓ `import ngpu_std` |
+| `starfield_*.slang` | 3D starfield (compute + render) | ✓ `import ngpu_std` |
+| `game_of_life*.slang` | Conway's Game of Life (compute + render) | ✓ `import ngpu_std` |
+| `instancing_*.slang` | Instanced quad rendering (compute + render) | ✓ `import ngpu_std` |
+| `bouncing_lines_*.slang` | Bouncing lines demo (compute + render) | ✓ `import ngpu_std` |
 | `vertex_color_2d.slang` | Basic 2D position + color | — |
 | `digital_clock.slang` | 7-segment display shader | — |
 | `triangle.slang` | Procedural triangle from vertex ID | — |
@@ -218,7 +218,7 @@ All shaders compile via native slang.dll:
 
 ## Preprocessor Defines
 
-When compiling shaders, Goldy passes backend-specific preprocessor defines:
+When compiling shaders, Ngpu passes backend-specific preprocessor defines:
 
 | Define | When Set | Use For |
 |--------|----------|---------|
@@ -228,7 +228,7 @@ When compiling shaders, Goldy passes backend-specific preprocessor defines:
 
 ### Metal Requirements
 
-Goldy's supported Metal path is **Apple silicon** on macOS 13+ (Metal 3, Argument
+Ngpu's supported Metal path is **Apple silicon** on macOS 13+ (Metal 3, Argument
 Buffers Tier 2, read-write texture tier 2). Intel and AMD Macs are unsupported
 and untested. A best-effort placement exists for Metal 3 GPUs outside the Apple
 family; Polaris and anything older than macOS 13 are outside that floor.
@@ -261,16 +261,16 @@ Store raw `uint*` pointers in the ParameterBlock, then:
 
 ```slang
 // In bindless_resources.slang - store raw pointers
-struct GoldyBindlessResources {
-    uint* storageBuffers[GOLDY_MAX_RESOURCES];  // Runtime pointers
-    uint* uniformBuffers[GOLDY_MAX_RESOURCES];  // Runtime pointers
+struct NgpuBindlessResources {
+    uint* storageBuffers[NGPU_MAX_RESOURCES];  // Runtime pointers
+    uint* uniformBuffers[NGPU_MAX_RESOURCES];  // Runtime pointers
     // ... textures, samplers ...
 };
-ParameterBlock<GoldyBindlessResources> gGoldy;
+ParameterBlock<NgpuBindlessResources> gNgpu;
 
 // In access.slang - read data and reinterpret
-public T goldy_broadcast<T>(uint slot) {
-    uint* basePtr = gGoldy.uniformBuffers[slot];
+public T ngpu_broadcast<T>(uint slot) {
+    uint* basePtr = gNgpu.uniformBuffers[slot];
     __target_switch {
     case metal:
         return reinterpret<T>(*basePtr);  // Reinterpret DATA, not pointer
@@ -286,11 +286,11 @@ This works because:
 - Reading through `uint*` is valid Metal — it's just a pointer dereference
 - `reinterpret<T>(*basePtr)` generates valid `as_type<T>(uint)` for value types
 
-For `goldy_scattered<T>()` (returning `RWStructuredBuffer<T>` for indexed access):
+For `ngpu_scattered<T>()` (returning `RWStructuredBuffer<T>` for indexed access):
 
 ```slang
-public RWStructuredBuffer<T> goldy_scattered<T>(uint slot) {
-    uint* basePtr = gGoldy.storageBuffers[slot];
+public RWStructuredBuffer<T> ngpu_scattered<T>(uint slot) {
+    uint* basePtr = gNgpu.storageBuffers[slot];
     return reinterpret<RWStructuredBuffer<T>>(basePtr);
 }
 ```
@@ -301,19 +301,19 @@ Slang's `reinterpret<>` handles buffer types specially, avoiding the problematic
 
 ### Cross-Platform Resource Binding
 
-Goldy's bindless architecture passes resource slot indices as small `uniform uint` resource
+Ngpu's bindless architecture passes resource slot indices as small `uniform uint` resource
 bindings. The preferred way to write bindless shaders is the **virtual main** system:
 
 ```slang
-import goldy_exp;
+import ngpu_std;
 
 struct TimeUniforms { float time; };
 struct Particle { float2 pos; float2 vel; };
 
-// [goldy_compute] generates the real [shader("compute")] entry point automatically.
+// [ngpu_compute] generates the real [shader("compute")] entry point automatically.
 // Resource handles and SV types are resolved automatically. Any plain struct type
 // is treated as a constant-buffer broadcast — no wrapper needed.
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(TimeUniforms params, Scattered<Particle> particles, ThreadId id) {
     Particle p = particles[id.x];
@@ -334,7 +334,7 @@ pass.bind_resources_raw(&[
 Plain scalar params (e.g. `uint offset`) are also resource bindings — no wrapper needed:
 
 ```slang
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<uint> data, uint offset, ThreadId id) {
     data[id.x + offset] += 1;
@@ -351,22 +351,22 @@ void cs_main(Scattered<uint> data, uint offset, ThreadId id) {
 For more control, you can also use Slang's `DescriptorHandle<T>` directly:
 
 ```slang
-// Works on SPIRV and DX12 (Metal uses goldy_broadcast instead)
+// Works on SPIRV and DX12 (Metal uses ngpu_broadcast instead)
 uniform ConstantBuffer<TimeUniforms>.Handle uniforms;
 float t = (*uniforms).time;  // Dereference to access
 ```
 
-The `goldy_exp` module overrides `getDescriptorFromHandle` for SPIRV to route
-to Goldy's binding layout. DX12 uses Slang's default `ResourceDescriptorHeap`.
+The `ngpu_std` module overrides `getDescriptorFromHandle` for SPIRV to route
+to Ngpu's binding layout. DX12 uses Slang's default `ResourceDescriptorHeap`.
 
 <details>
 <summary>Technical Details: Vulkan Descriptor Override</summary>
 
-The `goldy_exp` module includes `goldy_exp/descriptor_handle.slang` which provides a custom
-`getDescriptorFromHandle<T>` override for SPIRV. Slang's default bindings don't match Goldy's
+The `ngpu_std` module includes `ngpu_std/descriptor_handle.slang` which provides a custom
+`getDescriptorFromHandle<T>` override for SPIRV. Slang's default bindings don't match Ngpu's
 Vulkan descriptor layout.
 
-**Goldy's bindings are organized by ACCESS PATTERN:**
+**Ngpu's bindings are organized by ACCESS PATTERN:**
 
 | Binding | Access Pattern | What Hardware Does | Slang Types |
 |---------|----------------|-------------------|-------------|
@@ -377,10 +377,10 @@ Vulkan descriptor layout.
 | 4 | **Filter Config** | Settings for interpolated access (not data) | `SamplerState` |
 
 The custom `getDescriptorFromHandle<T>` uses Slang's `__DynamicResource<T>` type to declare
-arrays at Goldy's specific bindings, then routes based on `T.kind` (Sampler, Texture,
+arrays at Ngpu's specific bindings, then routes based on `T.kind` (Sampler, Texture,
 ConstantBuffer, StorageBuffer, etc.) and `T.descriptorAccess` (Read vs ReadWrite).
 
-This is transparent to shader code — just `import goldy_exp` and use `DescriptorHandle<T>`.
+This is transparent to shader code — just `import ngpu_std` and use `DescriptorHandle<T>`.
 
 </details>
 
@@ -388,7 +388,7 @@ This is transparent to shader code — just `import goldy_exp` and use `Descript
 
 1. **Preprocessor defines don't propagate to imported modules** — this is a deliberate design decision in Slang, not a limitation. The module system (`import`, `__include`) isolates preprocessor state to enable true separate compilation and clean module boundaries. Think of `import foo;` as closer to `using namespace foo;` in C++ rather than `#include`.
 
-   **However, session-level macros DO propagate!** Macros passed via `-D` flag or the API's `PreprocessorMacroDesc` are visible to ALL modules, including imports. This is why Goldy's backend defines (`__METAL__`, `__SPIRV__`, `__DX12__`) work — they're passed at the session level.
+   **However, session-level macros DO propagate!** Macros passed via `-D` flag or the API's `PreprocessorMacroDesc` are visible to ALL modules, including imports. This is why Ngpu's backend defines (`__METAL__`, `__SPIRV__`, `__DX12__`) work — they're passed at the session level.
 
    | Macro Source | Visible in Imports? |
    |--------------|---------------------|
@@ -397,7 +397,7 @@ This is transparent to shader code — just `import goldy_exp` and use `Descript
    | Traditional `#include` | ✅ Yes — behaves like C/C++ |
 
    **Solutions for module-level configuration:**
-   - Use session-level `-D` flags for feature toggles (Goldy does this automatically)
+   - Use session-level `-D` flags for feature toggles (Ngpu does this automatically)
    - Use functions instead of macros (functions export, macros don't)
    - Don't use guards in modules that are only imported when needed
 
@@ -435,33 +435,33 @@ This is transparent to shader code — just `import goldy_exp` and use `Descript
 
 4. **Metal uses `ParameterBlock`, not push constants**. Unlike Vulkan/DX12 which use push/root constants to pass buffer indices, Metal uses `ParameterBlock` which Slang compiles to argument buffers. For indexed bindless access, use raw `uint*` pointers (see "Technical Details: Metal Tier 2 Bindless Implementation" above):
    ```slang
-   struct GoldyBindlessResources {
+   struct NgpuBindlessResources {
        uint* uniformBuffers[MAX_RESOURCES];  // Raw pointers, cast in access functions
        Array<Texture2D<float4>, MAX_RESOURCES> textures;  // Textures work directly
    };
-   ParameterBlock<GoldyBindlessResources> gGoldy;
+   ParameterBlock<NgpuBindlessResources> gNgpu;
    ```
    
-   The Goldy backend uses `ArgumentEncoder.setBuffer()` to write native device pointers to the argument buffer. When using `bind_resources()` in Rust with a Metal ParameterBlock shader, the backend automatically handles this translation.
+   The Ngpu backend uses `ArgumentEncoder.setBuffer()` to write native device pointers to the argument buffer. When using `bind_resources()` in Rust with a Metal ParameterBlock shader, the backend automatically handles this translation.
 
 ## Module System
 
-Goldy uses Slang's module system for code sharing. Unlike `#include`, Slang modules provide true separate compilation — modules can be precompiled to `.slang-module` files and imported code behaves consistently regardless of where it's imported from.
+Ngpu uses Slang's module system for code sharing. Unlike `#include`, Slang modules provide true separate compilation — modules can be precompiled to `.slang-module` files and imported code behaves consistently regardless of where it's imported from.
 
 ```
 shaders/
-├── goldy_exp.slang           # module goldy_exp;
-├── goldy_exp/
-│   ├── math.slang            # implementing goldy_exp;
-│   ├── color.slang           # implementing goldy_exp;
-│   └── vertex.slang          # implementing goldy_exp;
-├── plasma.slang              # import goldy_exp;
-└── mandelbrot.slang          # import goldy_exp;
+├── ngpu_std.slang           # module ngpu_std;
+├── ngpu_std/
+│   ├── math.slang            # implementing ngpu_std;
+│   ├── color.slang           # implementing ngpu_std;
+│   └── vertex.slang          # implementing ngpu_std;
+├── plasma.slang              # import ngpu_std;
+└── mandelbrot.slang          # import ngpu_std;
 ```
 
 ### How Library Registration Works
 
-1. When a `Runtime` is created, the `goldy_exp` library is automatically registered
+1. When a `Runtime` is created, the `ngpu_std` library is automatically registered
 2. The library source files are written to a temp directory
 3. The Slang compiler uses this directory to resolve `import` statements
 4. When the `Runtime` is dropped, the temp files are cleaned up
@@ -469,9 +469,9 @@ shaders/
 ### Creating a Shader That Uses the Library
 
 ```rust
-// The goldy_exp library is pre-registered - just import it in your shader
+// The ngpu_std library is pre-registered - just import it in your shader
 let shader = ShaderModule::from_slang(&device, r#"
-    import goldy_exp;
+    import ngpu_std;
 
     [shader("vertex")]
     FullscreenVarying vs_main(FullscreenVertex input) {
@@ -494,11 +494,11 @@ for name in device.list_libraries() {
 }
 
 // Query specific library
-assert!(device.has_library("goldy_exp"));
+assert!(device.has_library("ngpu_std"));
 
 // Register your own
 device.register_library(ShaderLibrary::from_source("mylib", "..."))?;
 
-// Unregister (not recommended for goldy_exp)
+// Unregister (not recommended for ngpu_std)
 device.unregister_library("mylib");
 ```

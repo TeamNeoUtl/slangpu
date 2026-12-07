@@ -195,7 +195,7 @@ impl MetalFrameTable {
     /// The row number is returned so the record path can embed the absolute table
     /// offset (`row * ROW_STRIDE + dispatch_base`) directly into `_reserved[0]`.
     /// The selector buffer (slot 0) is intentionally left unwritten on Metal:
-    /// `goldy_frame_table_index` on Metal bypasses the selector read entirely and
+    /// `ngpu_frame_table_index` on Metal bypasses the selector read entirely and
     /// uses `dispatch_base` as the absolute offset, avoiding the shared-mutable-
     /// selector race when multiple command buffers are in flight simultaneously.
     pub(super) fn run_prologue(

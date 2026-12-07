@@ -36,7 +36,7 @@ pub enum HeapStorage {
 ///
 /// Both placements use Shared storage. Shared buffers are legal on discrete
 /// Macs; Managed buffers would also be legal but require `didModifyRange`
-/// after every CPU write and `synchronize` before every CPU read. Goldy's
+/// after every CPU write and `synchronize` before every CPU read. Ngpu's
 /// `contents()` contract (including `CPU_WRITABLE`) is the Shared one, so
 /// discrete GPUs get a standalone Shared buffer instead of a Managed one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +48,7 @@ pub enum HostVisibleBufferPlacement {
     SharedStandalone,
 }
 
-/// Storage mode for sampled and storage textures allocated by Goldy.
+/// Storage mode for sampled and storage textures allocated by Ngpu.
 ///
 /// Uploads are blit copies from Shared staging buffers, so discrete GPUs can
 /// keep the texture Private inside the Private texture heap. Managed is not
@@ -62,7 +62,7 @@ pub enum TextureStorage {
 /// Placement chosen for one device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MetalStoragePlan {
-    /// Non-Apple placement, or `GOLDY_METAL_PLACEMENT=discrete` on any GPU.
+    /// Non-Apple placement, or `NGPU_METAL_PLACEMENT=discrete` on any GPU.
     pub discrete: bool,
     pub heap: HeapStorage,
     pub host_visible_buffer: HostVisibleBufferPlacement,
@@ -92,12 +92,12 @@ impl MetalBufferPlacement {
     }
 }
 
-/// `GOLDY_METAL_PLACEMENT=discrete` forces the non-Apple path on Apple silicon
+/// `NGPU_METAL_PLACEMENT=discrete` forces the non-Apple path on Apple silicon
 /// so CI can run it. `apple` forces the Apple path. Anything else is unset.
 pub fn forced_discrete() -> bool {
     static FORCE: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
     FORCE
-        .get_or_init(|| match std::env::var("GOLDY_METAL_PLACEMENT") {
+        .get_or_init(|| match std::env::var("NGPU_METAL_PLACEMENT") {
             Ok(value) if value.eq_ignore_ascii_case("discrete") => Some(true),
             Ok(value) if value.eq_ignore_ascii_case("apple") => Some(false),
             _ => None,
@@ -152,16 +152,16 @@ impl MetalDeviceFacts {
     /// `None` when the device meets the floor. The string is a clean error, not a panic.
     pub fn floor_rejection(self) -> Option<&'static str> {
         if self.os_major > 0 && self.os_major < 13 {
-            return Some("Goldy Metal requires macOS 13 or newer (C-layout argument buffers)");
+            return Some("Ngpu Metal requires macOS 13 or newer (C-layout argument buffers)");
         }
         if !self.apple_family && !self.metal3 {
-            return Some("Goldy Metal requires a Metal 3 GPU (Polaris and older are outside the floor)");
+            return Some("Ngpu Metal requires a Metal 3 GPU (Polaris and older are outside the floor)");
         }
         if !self.argument_buffers_tier2 {
-            return Some("Goldy Metal requires Argument Buffers Tier 2");
+            return Some("Ngpu Metal requires Argument Buffers Tier 2");
         }
         if !self.apple_family && !self.read_write_texture_tier2 {
-            return Some("Goldy Metal requires read-write texture tier 2");
+            return Some("Ngpu Metal requires read-write texture tier 2");
         }
         None
     }
@@ -379,7 +379,7 @@ mod tests {
         };
         assert_eq!(
             polaris.floor_rejection(),
-            Some("Goldy Metal requires a Metal 3 GPU (Polaris and older are outside the floor)")
+            Some("Ngpu Metal requires a Metal 3 GPU (Polaris and older are outside the floor)")
         );
         assert!(!polaris.mesh_shaders());
 

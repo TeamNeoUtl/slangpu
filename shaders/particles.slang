@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 struct ParticleParams {
     float time;
@@ -8,7 +8,7 @@ struct ParticleParams {
     float _pad2;
 };
 
-[goldy_vertex]
+[ngpu_vertex]
 FullscreenVarying vs_main(FullscreenVertex input) {
     return vs_fullscreen(input);
 }
@@ -17,7 +17,7 @@ float hash(float p) {
     return frac(sin(p * 127.1) * 43758.5453);
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(ParticleParams params, FullscreenVarying input) : SV_Target {
     float2 uv = input.uv;
     bool snow = params.is_snow > 0.5;

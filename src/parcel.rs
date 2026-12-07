@@ -49,7 +49,7 @@ pub(crate) struct ParcelStamp {
     /// Live host-read views (`HostView`) holding a public CPU claim on this parcel.
     host_claims: Arc<std::sync::atomic::AtomicU32>,
     /// Cleared when the owning retained-pool [`Buffer`]/[`Texture`] is dropped.
-    /// Schemes that still bind this stamp must fail submit with [`crate::GoldyError::StaleResource`].
+    /// Schemes that still bind this stamp must fail submit with [`crate::NgpuError::StaleResource`].
     alive: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -278,7 +278,7 @@ enum ParcelBacking {
 
     /// BufferRange is a sub-region of a partitioned buffer.
     ///
-    /// This is an internal Goldy type. The public API is [`crate::Runtime::acquire_record`]
+    /// This is an internal Ngpu type. The public API is [`crate::Runtime::acquire_record`]
     /// with [`ordinal`] / [`field`] descriptors; the resulting [`Buffer`] yields
     /// `BufferRange`-backed parcels via [`Buffer::unit`] / [`Buffer::field`].
     /// [`Parcel::from_buffer_range`] is intentionally `pub(crate)`.
@@ -464,7 +464,7 @@ impl Parcel {
     }
 
     /// Block until no in-flight GPU work still references this parcel.
-    pub fn wait_until_settled(&self) -> Result<(), crate::error::GoldyError> {
+    pub fn wait_until_settled(&self) -> Result<(), crate::error::NgpuError> {
         let Some(inner) = self.stamp.home_device.upgrade() else {
             return Ok(());
         };
@@ -495,7 +495,7 @@ impl Parcel {
     /// End the current deed when returning this parcel to a pool.
     ///
     /// Marks the live stamp dead so any scheme that still binds it fails submit with
-    /// [`crate::GoldyError::StaleResource`], then mints a fresh stamp so a later
+    /// [`crate::NgpuError::StaleResource`], then mints a fresh stamp so a later
     /// re-acquire is a new live deed (same GPU resource, new identity).
     pub(crate) fn retire_stamp_for_pool_return(&mut self) {
         let home = self.stamp.home_device.clone();
@@ -793,7 +793,7 @@ impl Buffer {
         self.units.iter().all(|u| u.is_settled())
     }
 
-    pub fn wait_until_settled(&self) -> Result<(), crate::error::GoldyError> {
+    pub fn wait_until_settled(&self) -> Result<(), crate::error::NgpuError> {
         for unit in &self.units {
             unit.wait_until_settled()?;
         }
@@ -1038,7 +1038,7 @@ impl Texture {
         self.parcel.is_settled()
     }
 
-    pub fn wait_until_settled(&self) -> Result<(), crate::error::GoldyError> {
+    pub fn wait_until_settled(&self) -> Result<(), crate::error::NgpuError> {
         self.parcel.wait_until_settled()
     }
 

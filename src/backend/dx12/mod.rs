@@ -5,7 +5,7 @@
 //!
 //! ## WARP (software D3D12)
 //!
-//! Set **`GOLDY_DX12_FORCE_WARP=1`** to run on the DX12 WARP software rasterizer.
+//! Set **`NGPU_DX12_FORCE_WARP=1`** to run on the DX12 WARP software rasterizer.
 //! This registers WARP with DXGI and redirects [`Instance::request_adapter`](crate::Instance::request_adapter)
 //! to it, even when hardware GPUs are present. Use on headless CI (no GPU) or locally to
 //! reproduce WARP-specific rendering bugs.
@@ -13,7 +13,7 @@
 //! Each submission context owns a **COMPUTE** queue. Graphics (`RenderPass`) and
 //! present run on the device **DIRECT** queue (`LogicalDevice::command_queue`).
 //!
-//! After the first WARP device is created, Goldy logs one stderr line showing which
+//! After the first WARP device is created, Ngpu logs one stderr line showing which
 //! `d3d10warp.dll` was loaded — useful to confirm a side-loaded NuGet build is active.
 //!
 //! See `docs/src/architecture/backends.md` (DX12 / WARP section) for NuGet side-loading
@@ -21,7 +21,7 @@
 //!
 //! ## Reserved (tiled) buffers
 //!
-//! When **`GOLDY_DX12_DISABLE_RESERVED_BUFFERS=1`**, oversize `Buffer::new_with_capacity_hint`
+//! When **`NGPU_DX12_DISABLE_RESERVED_BUFFERS=1`**, oversize `Buffer::new_with_capacity_hint`
 //! uses committed resources instead of reserved resources and tile heap mapping. Runtime
 //! capabilities report `buffer_resize_cost` as `Copy` in that mode. Use this if a driver stack
 //! faults during tile mapping; capture a GPU hang dump / enable the D3D12 debug layer first.
@@ -67,15 +67,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// Adapter ID for the WARP device from `IDXGIFactory4::EnumWarpAdapter`.
-/// Used when `GOLDY_DX12_FORCE_WARP=1`.
+/// Used when `NGPU_DX12_FORCE_WARP=1`.
 pub const WARP_ADAPTER_ID: u32 = u32::MAX;
 
-/// Whether `GOLDY_DX12_FORCE_WARP=1` is set.
+/// Whether `NGPU_DX12_FORCE_WARP=1` is set.
 ///
 /// Registers WARP with DXGI and redirects [`Instance::request_adapter`](crate::Instance::request_adapter)
 /// to the WARP adapter regardless of what hardware GPUs are present.
 pub(crate) fn env_force_warp() -> bool {
-    std::env::var("GOLDY_DX12_FORCE_WARP").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    std::env::var("NGPU_DX12_FORCE_WARP").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 /// UAV layout tag for storage textures.
@@ -123,11 +123,11 @@ fn env_allow_warp() -> bool {
 
 /// Reserved (`CreateReservedResource`) buffers can be disabled for troubleshooting.
 ///
-/// Set **`GOLDY_DX12_DISABLE_RESERVED_BUFFERS=1`** to use committed oversize allocations instead of
+/// Set **`NGPU_DX12_DISABLE_RESERVED_BUFFERS=1`** to use committed oversize allocations instead of
 /// tile heaps + [`UpdateTileMappings`]. In that mode, [`Dx12Backend::adapter_capabilities`] reports
 /// `buffer_resize_cost` as [`crate::types::BufferResizeCost::Copy`] (not `PageBind`).
 pub(crate) fn env_disable_reserved_buffers() -> bool {
-    std::env::var("GOLDY_DX12_DISABLE_RESERVED_BUFFERS")
+    std::env::var("NGPU_DX12_DISABLE_RESERVED_BUFFERS")
         .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes"))
 }
 
@@ -175,17 +175,17 @@ pub(super) fn install_debug_layer_exception_handler() {
     });
 }
 
-/// True when the D3D12 debug layer will be enabled (debug build or GOLDY_DX12_DEBUG=1).
+/// True when the D3D12 debug layer will be enabled (debug build or NGPU_DX12_DEBUG=1).
 pub(crate) fn is_debug_mode() -> bool {
-    let no_debug = std::env::var("GOLDY_DX12_NO_DEBUG").is_ok_and(|v| v == "1" || v == "true");
-    !no_debug && (cfg!(debug_assertions) || std::env::var("GOLDY_DX12_DEBUG").is_ok_and(|v| v == "1" || v == "true"))
+    let no_debug = std::env::var("NGPU_DX12_NO_DEBUG").is_ok_and(|v| v == "1" || v == "true");
+    !no_debug && (cfg!(debug_assertions) || std::env::var("NGPU_DX12_DEBUG").is_ok_and(|v| v == "1" || v == "true"))
 }
 
 pub(crate) fn env_enable_dred() -> bool {
-    if std::env::var("GOLDY_DX12_NO_DRED").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
+    if std::env::var("NGPU_DX12_NO_DRED").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
         return false;
     }
-    is_debug_mode() || std::env::var("GOLDY_DX12_DRED").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    is_debug_mode() || std::env::var("NGPU_DX12_DRED").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 /// Get or create a DX12 backend for one [`crate::Instance`].
@@ -216,9 +216,9 @@ impl Dx12Backend {
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| {
                 tracing::warn!(
-                    target: "goldy::validation",
+                    target: "ngpu::validation",
                     "GPU API validation was requested but the D3D12 debug layer is off (release \
-                     build or GOLDY_DX12_NO_DEBUG); set GOLDY_DX12_DEBUG=1 before the first DX12 \
+                     build or NGPU_DX12_NO_DEBUG); set NGPU_DX12_DEBUG=1 before the first DX12 \
                      instance to enable it"
                 );
             });
@@ -308,7 +308,7 @@ impl Dx12Backend {
             if pso_cache.dirty {
                 if let Some(cache_root) = dirs::cache_dir() {
                     let path = cache_root
-                        .join("goldy")
+                        .join("ngpu")
                         .join(format!("dx12_pso_{}.bin", logical_device.adapter_id));
                     let identity = pso_cache::PsoCacheIdentity {
                         driver_version: pso_cache.driver_version,

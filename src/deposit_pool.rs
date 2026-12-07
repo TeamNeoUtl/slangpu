@@ -6,7 +6,7 @@
 
 use crate::backend::BufferHandle;
 use crate::context::Context;
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use crate::timeline::TimelineValue;
 use crate::types::{BufferFlags, BufferKind};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -45,7 +45,7 @@ impl DepositExchangePool {
     }
 
     /// Checkout a settled best-fit backing, preferring `affinity`, or allocate.
-    pub(crate) fn take_or_alloc(&self, ctx: &Context, need: u64, affinity: u64) -> Result<BufferHandle, GoldyError> {
+    pub(crate) fn take_or_alloc(&self, ctx: &Context, need: u64, affinity: u64) -> Result<BufferHandle, NgpuError> {
         let progress = ctx.gpu_progress();
         {
             let mut entries = self.lock();
@@ -95,7 +95,7 @@ impl DepositExchangePool {
         handle: BufferHandle,
         offset: u64,
         data: &[u8],
-    ) -> Result<(), GoldyError> {
+    ) -> Result<(), NgpuError> {
         let result = {
             let mut backend = ctx.runtime().inner.backend.lock().unwrap();
             backend.write_buffer(handle, offset, data)

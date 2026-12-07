@@ -10,12 +10,12 @@ use super::ir::{GraphIR, NodeAccess, NodeKind};
 use super::ResourceId;
 #[cfg(feature = "graphics")]
 use crate::backend::RenderCommand;
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use std::collections::{HashMap, HashSet};
 
 /// Fail submit when the IR cannot be executed as recorded.
 #[cfg(test)]
-pub(crate) fn validate_graph(ir: &GraphIR) -> Result<(), GoldyError> {
+pub(crate) fn validate_graph(ir: &GraphIR) -> Result<(), NgpuError> {
     validate_graph_with_prior_built_accels(ir, &HashSet::new(), crate::Validation::NONE)
 }
 
@@ -24,7 +24,7 @@ pub(crate) fn validate_graph_with_prior_built_accels(
     ir: &GraphIR,
     prior_built_accels: &HashSet<u64>,
     validation: crate::Validation,
-) -> Result<(), GoldyError> {
+) -> Result<(), NgpuError> {
     let edges = build_edges(ir);
     validate_extra_edges(ir)?;
     validate_acyclic(ir, &edges)?;
@@ -36,11 +36,11 @@ pub(crate) fn validate_graph_with_prior_built_accels(
     Ok(())
 }
 
-fn validation(msg: String) -> GoldyError {
-    GoldyError::Validation(msg)
+fn validation(msg: String) -> NgpuError {
+    NgpuError::Validation(msg)
 }
 
-fn validate_extra_edges(ir: &GraphIR) -> Result<(), GoldyError> {
+fn validate_extra_edges(ir: &GraphIR) -> Result<(), NgpuError> {
     for &(from, to) in &ir.extra_edges {
         if from >= to || to >= ir.nodes.len() {
             return Err(validation(format!(
@@ -73,7 +73,7 @@ fn validate_extra_edges(ir: &GraphIR) -> Result<(), GoldyError> {
     Ok(())
 }
 
-fn validate_acyclic(ir: &GraphIR, edges: &[(usize, usize)]) -> Result<(), GoldyError> {
+fn validate_acyclic(ir: &GraphIR, edges: &[(usize, usize)]) -> Result<(), NgpuError> {
     let n = ir.nodes.len();
     if n == 0 {
         return Ok(());
@@ -112,7 +112,7 @@ fn validate_acyclic(ir: &GraphIR, edges: &[(usize, usize)]) -> Result<(), GoldyE
 }
 
 #[cfg(feature = "graphics")]
-fn validate_render_pass_commands(ir: &GraphIR) -> Result<(), GoldyError> {
+fn validate_render_pass_commands(ir: &GraphIR) -> Result<(), NgpuError> {
     for node in &ir.nodes {
         let NodeKind::RenderPass { commands, .. } = &node.kind else {
             continue;
@@ -177,12 +177,12 @@ fn validate_render_pass_commands(ir: &GraphIR) -> Result<(), GoldyError> {
 }
 
 #[cfg(not(feature = "graphics"))]
-fn validate_render_pass_commands(_ir: &GraphIR) -> Result<(), GoldyError> {
+fn validate_render_pass_commands(_ir: &GraphIR) -> Result<(), NgpuError> {
     Ok(())
 }
 
 /// Shader `Accel` parameters and TLAS builds must not use a BLAS handle as the dest/scene.
-fn validate_accel_kind_uses(ir: &GraphIR) -> Result<(), GoldyError> {
+fn validate_accel_kind_uses(ir: &GraphIR) -> Result<(), NgpuError> {
     let mut kinds: HashMap<u64, bool> = HashMap::new();
     for node in &ir.nodes {
         if let NodeKind::BuildAccelerationStructure(cmd) = &node.kind {
@@ -228,7 +228,7 @@ fn validate_accel_kind_uses(ir: &GraphIR) -> Result<(), GoldyError> {
     Ok(())
 }
 
-fn validate_scheme_strict(ir: &GraphIR, prior_built_accels: &HashSet<u64>) -> Result<(), GoldyError> {
+fn validate_scheme_strict(ir: &GraphIR, prior_built_accels: &HashSet<u64>) -> Result<(), NgpuError> {
     let mut built: HashSet<u64> = prior_built_accels.clone();
     for node in &ir.nodes {
         if let NodeKind::BuildAccelerationStructure(cmd) = &node.kind {

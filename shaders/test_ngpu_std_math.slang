@@ -1,8 +1,8 @@
 
 
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(1, 1, 1)]
 void cs_main(Scattered<float> OUT, ThreadId id) {
     OUT[0] = positive_mod(-1.0, 3.0);
@@ -63,8 +63,8 @@ void cs_main(Scattered<float> OUT, ThreadId id) {
 
     OUT[23] = luminance(float3(1.0, 0.0, 0.0));
 
-    OUT[24] = goldy_tanh(0.5);
-    OUT[25] = goldy_tanh(-30.0);
-    OUT[26] = goldy_sigmoid(-40.0);
-    OUT[27] = goldy_sigmoid(1.0e10);
+    OUT[24] = ngpu_tanh(0.5);
+    OUT[25] = ngpu_tanh(-30.0);
+    OUT[26] = ngpu_sigmoid(-40.0);
+    OUT[27] = ngpu_sigmoid(1.0e10);
 }

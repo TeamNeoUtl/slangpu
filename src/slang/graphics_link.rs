@@ -1,4 +1,4 @@
-//! Automatic reflected linking for Goldy graphics pipelines.
+//! Automatic reflected linking for Ngpu graphics pipelines.
 //!
 //! A graphics pipeline is a typed connection:
 //! vertex input → vertex/mesh stage → interpolated payload → fragment stage.
@@ -843,8 +843,8 @@ pub fn link_raster_pipeline(
     if vs.is_none() && fs.is_none() {
         return Ok(None);
     }
-    let vs = vs.context("raster pipeline is missing a [goldy_vertex] entry point")?;
-    let fs = fs.context("raster pipeline is missing a [goldy_fragment] entry point")?;
+    let vs = vs.context("raster pipeline is missing a [ngpu_vertex] entry point")?;
+    let fs = fs.context("raster pipeline is missing a [ngpu_fragment] entry point")?;
 
     let sources = [vs_source, fs_source];
     let vs_out = payload_outputs_for(&vs, &sources);
@@ -889,8 +889,8 @@ pub fn link_mesh_pipeline(
     if mesh.is_none() && fs.is_none() {
         return Ok(None);
     }
-    let mesh = mesh.context("mesh pipeline is missing a [goldy_mesh] entry point")?;
-    let fs = fs.context("mesh pipeline is missing a [goldy_fragment] entry point")?;
+    let mesh = mesh.context("mesh pipeline is missing a [ngpu_mesh] entry point")?;
+    let fs = fs.context("mesh pipeline is missing a [ngpu_fragment] entry point")?;
     let amp = amp_source.and_then(|src| entry_for_stage(src, Stage::Amplification));
 
     let mut sources = vec![mesh_source, fs_source];
@@ -989,7 +989,7 @@ mod tests {
     use crate::types::VertexAttribute;
 
     const VS_FS: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
 struct VertIn {
     float3 pos : POSITION;
@@ -1002,7 +1002,7 @@ struct Varying {
     float  extra    : TEXCOORD1;
 };
 
-[goldy_vertex]
+[ngpu_vertex]
 Varying vs_main(SceneUniforms scene, VertIn input) {
     Varying o;
     o.position = float4(input.pos, 1);
@@ -1011,7 +1011,7 @@ Varying vs_main(SceneUniforms scene, VertIn input) {
     return o;
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(Interpolated<float4> tex, Filter smp, Varying input) : SV_Target {
     return tex.Sample(smp, input.uv);
 }
@@ -1037,12 +1037,12 @@ float4 fs_main(Interpolated<float4> tex, Filter smp, Varying input) : SV_Target 
         let vs = r#"
 struct VertIn { float2 pos : POSITION; };
 struct VsOut { float4 position : SV_Position; float2 uv : TEXCOORD0; };
-[goldy_vertex]
+[ngpu_vertex]
 VsOut vs_main(VertIn input) { VsOut o; return o; }
 "#;
         let fs = r#"
 struct FsIn { float4 position : SV_Position; float2 uv : TEXCOORD0; };
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(FsIn input) : SV_Target { return float4(input.uv, 0, 1); }
 "#;
         let linked = link_raster_pipeline(vs, fs, None).unwrap().unwrap();
@@ -1054,12 +1054,12 @@ float4 fs_main(FsIn input) : SV_Target { return float4(input.uv, 0, 1); }
         let vs = r#"
 struct VertIn { float2 pos : POSITION; };
 struct VsOut { float4 position : SV_Position; float2 uv : TEXCOORD0; float extra : TEXCOORD1; };
-[goldy_vertex]
+[ngpu_vertex]
 VsOut vs_main(VertIn input) { VsOut o; return o; }
 "#;
         let fs = r#"
 struct FsIn { float4 position : SV_Position; float2 uv : TEXCOORD0; };
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(FsIn input) : SV_Target { return float4(1,0,0,1); }
 "#;
         link_raster_pipeline(vs, fs, None).unwrap().unwrap();
@@ -1070,12 +1070,12 @@ float4 fs_main(FsIn input) : SV_Target { return float4(1,0,0,1); }
         let vs = r#"
 struct VertIn { float2 pos : POSITION; };
 struct VsOut { float4 position : SV_Position; };
-[goldy_vertex]
+[ngpu_vertex]
 VsOut vs_main(VertIn input) { VsOut o; return o; }
 "#;
         let fs = r#"
 struct FsIn { float4 position : SV_Position; float2 uv : TEXCOORD0; };
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(FsIn input) : SV_Target { return float4(1,0,0,1); }
 "#;
         let err = link_raster_pipeline(vs, fs, None).unwrap_err().to_string();
@@ -1089,12 +1089,12 @@ float4 fs_main(FsIn input) : SV_Target { return float4(1,0,0,1); }
         let vs = r#"
 struct VertIn { float2 pos : POSITION; };
 struct VsOut { float4 position : SV_Position; float2 uv : TEXCOORD0; };
-[goldy_vertex]
+[ngpu_vertex]
 VsOut vs_main(VertIn input) { VsOut o; return o; }
 "#;
         let fs = r#"
 struct FsIn { float4 position : SV_Position; float uv : TEXCOORD0; };
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(FsIn input) : SV_Target { return float4(1,0,0,1); }
 "#;
         let err = link_raster_pipeline(vs, fs, None).unwrap_err().to_string();
@@ -1106,12 +1106,12 @@ float4 fs_main(FsIn input) : SV_Target { return float4(1,0,0,1); }
         let vs = r#"
 struct VertIn { float2 pos : POSITION; };
 struct VsOut { float4 position : SV_Position; float2 uv : TEXCOORD0; };
-[goldy_vertex]
+[ngpu_vertex]
 VsOut vs_main(VertIn input) { VsOut o; return o; }
 "#;
         let fs = r#"
 struct FsIn { float4 position : SV_Position; nointerpolation float2 uv : TEXCOORD0; };
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(FsIn input) : SV_Target { return float4(1,0,0,1); }
 "#;
         let err = link_raster_pipeline(vs, fs, None).unwrap_err().to_string();
@@ -1126,12 +1126,12 @@ float4 fs_main(FsIn input) : SV_Target { return float4(1,0,0,1); }
         let vs = r#"
 struct VertIn { float2 pos : POSITION; };
 struct Varying { float4 position : SV_Position; };
-[goldy_vertex]
+[ngpu_vertex]
 Varying vs_main(SceneUniforms scene, VertIn input) { Varying o; return o; }
 "#;
         let fs = r#"
 struct Varying { float4 position : SV_Position; };
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(BufRO<uint> scene, Varying input) : SV_Target { return float4(1,0,0,1); }
 "#;
         let err = link_raster_pipeline(vs, fs, None).unwrap_err().to_string();
@@ -1144,11 +1144,11 @@ float4 fs_main(BufRO<uint> scene, Varying input) : SV_Target { return float4(1,0
         let src = r#"
 struct MeshOut { float4 pos : SV_Position; float4 color : COLOR; };
 struct FsIn { float4 pos : SV_Position; float4 color : COLOR; };
-[goldy_mesh]
+[ngpu_mesh]
 [numthreads(1,1,1)]
 [outputtopology("triangle")]
 void mesh_main(out vertices MeshOut verts[3], out indices uint3 tris[1]) {}
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(FsIn input) : SV_Target { return input.color; }
 "#;
         let linked = link_mesh_pipeline(src, src, None).unwrap().unwrap();
@@ -1159,21 +1159,21 @@ float4 fs_main(FsIn input) : SV_Target { return input.color; }
     fn amplification_payload_mismatch() {
         let amp = r#"
 struct AmpOut { uint count; };
-[goldy_amplification]
+[ngpu_amplification]
 [numthreads(1,1,1)]
 void amp_main(out payload AmpOut p) { p.count = 1; }
 "#;
         let mesh = r#"
 struct Other { float x; };
 struct MeshOut { float4 pos : SV_Position; };
-[goldy_mesh]
+[ngpu_mesh]
 [numthreads(1,1,1)]
 [outputtopology("triangle")]
 void mesh_main(in payload Other p, out vertices MeshOut verts[1], out indices uint3 tris[1]) {}
 "#;
         let fs = r#"
 struct MeshOut { float4 pos : SV_Position; };
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(MeshOut input) : SV_Target { return float4(1,0,0,1); }
 "#;
         let err = link_mesh_pipeline(mesh, fs, Some(amp)).unwrap_err().to_string();
@@ -1234,9 +1234,9 @@ float4 fs_main(MeshOut input) : SV_Target { return float4(1,0,0,1); }
         let src = r#"
 struct VertIn { float2 pos : POSITION; };
 struct Varying { float4 position : SV_Position; };
-[goldy_vertex]
+[ngpu_vertex]
 Varying vs_main(SceneUniforms scene, VertIn input) { Varying o; return o; }
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(SceneUniforms scene, Varying input) : SV_Target { return float4(1,0,0,1); }
 "#;
         let linked = link_raster_pipeline(src, src, None).unwrap().unwrap();

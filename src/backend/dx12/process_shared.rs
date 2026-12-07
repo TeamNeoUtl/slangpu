@@ -52,7 +52,7 @@ fn init_process_shared() -> Result<Dx12ProcessShared> {
                     }
 
                     let enable_gbv =
-                        std::env::var("GOLDY_DX12_GBV").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                        std::env::var("NGPU_DX12_GBV").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
                     if enable_gbv {
                         if let Ok(debug1) = d.cast::<ID3D12Debug1>() {
                             unsafe { debug1.SetEnableGPUBasedValidation(true) };

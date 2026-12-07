@@ -1,12 +1,12 @@
-//! Mesh-shader triangle — `[goldy_mesh]` + `dispatch_mesh` with automatic payload linking.
+//! Mesh-shader triangle — `[ngpu_mesh]` + `dispatch_mesh` with automatic payload linking.
 //!
-//! `MeshOutput` and `FsIn` use different struct names; Goldy links them by `SV_Position` / `COLOR`.
+//! `MeshOutput` and `FsIn` use different struct names; Ngpu links them by `SV_Position` / `COLOR`.
 //!
 //! Skips (exit 0) when `RuntimeCapabilities::mesh_shaders` is false.
 //!
 //! Run with: cargo run --example `mesh_triangle` --features examples
 
-use goldy::{
+use ngpu::{
     Color, Instance, Lease, LeaseRenderTarget, MeshPipeline, RequestAdapterOptions, RuntimeDescriptor, Scheme,
     ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction,
 };
@@ -23,14 +23,14 @@ mod common;
 use common::{CaptureDump, FpsWindow};
 
 const MESH_SLANG: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
 struct MeshOutput {
     float4 pos : SV_Position;
     float4 color : COLOR;
 };
 
-[goldy_mesh]
+[ngpu_mesh]
 [numthreads(1, 1, 1)]
 [outputtopology("triangle")]
 void mesh_main(out vertices MeshOutput verts[3], out indices uint3 tris[1]) {
@@ -46,7 +46,7 @@ struct FsIn {
     float4 color : COLOR;
 };
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(FsIn input) : SV_Target {
     return input.color;
 }
@@ -54,8 +54,8 @@ float4 fs_main(FsIn input) : SV_Target {
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     pipeline: Option<MeshPipeline>,
     shader: Option<ShaderModule>,
     window: Option<Arc<Window>>,
@@ -100,7 +100,7 @@ impl App {
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<MeshPipeline> {
@@ -269,7 +269,7 @@ impl Drop for App {
         let elapsed = perf_start.elapsed().as_secs_f64();
         let (window_frames, window_secs, fps) = self.fps_window.stats(now).unwrap_or((0, 0.0, 0.0));
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s last_{:.0}s_fps={fps:.1} (window_frames={window_frames} window_secs={window_secs:.2} present=Auto soak={:.0}s)",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s last_{:.0}s_fps={fps:.1} (window_frames={window_frames} window_secs={window_secs:.2} present=Auto soak={:.0}s)",
             self.frame_count,
             Self::fps_window_secs(),
             Self::soak_secs()
@@ -282,7 +282,7 @@ impl ApplicationHandler for App {
         if self.window.is_none() {
             let window = Arc::new(
                 event_loop
-                    .create_window(common::hidden_window("Goldy - Mesh Triangle", 800, 600))
+                    .create_window(common::hidden_window("Ngpu - Mesh Triangle", 800, 600))
                     .unwrap(),
             );
             self.window = Some(window.clone());
@@ -341,7 +341,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Mesh Triangle (set_mesh_pipeline + dispatch_mesh)");
+    println!("Ngpu Mesh Triangle (set_mesh_pipeline + dispatch_mesh)");
     println!("Press Escape or close window to exit.\n");
 
     let event_loop = EventLoop::new()?;

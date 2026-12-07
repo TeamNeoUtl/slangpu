@@ -1,14 +1,14 @@
 //! Shared helpers for interactive examples (run limits, perf reporting, book captures).
 //!
-//! Set `GOLDY_EXAMPLE_CAPTURE` to a raw-RGBA output path to render headlessly
+//! Set `NGPU_EXAMPLE_CAPTURE` to a raw-RGBA output path to render headlessly
 //! into pixels that `scripts/record_example_captures.sh` stitches with ffmpeg.
-//! Optional: `GOLDY_EXAMPLE_CAPTURE_FRAMES` (default 75), `GOLDY_EXAMPLE_CAPTURE_FPS`
-//! (default 15), `GOLDY_EXAMPLE_CAPTURE_WIDTH` / `HEIGHT` (default 640×480).
+//! Optional: `NGPU_EXAMPLE_CAPTURE_FRAMES` (default 75), `NGPU_EXAMPLE_CAPTURE_FPS`
+//! (default 15), `NGPU_EXAMPLE_CAPTURE_WIDTH` / `HEIGHT` (default 640×480).
 //!
 //! Capture is file I/O plus a retained RGBA texture. Present still goes through
 //! [`SurfaceExchange`] / [`MemoryExchange`] in each example.
 
-use goldy::{
+use ngpu::{
     RenderPipeline, RenderPipelineDesc, Runtime, ShaderModule, SurfaceExchange, Texture, TextureFlags, TextureFormat,
     TextureKind,
 };
@@ -109,7 +109,7 @@ pub fn render_pipeline_for_surface(
 
 /// True when this process should dump frames instead of opening a window.
 pub fn capture_requested() -> bool {
-    match std::env::var("GOLDY_EXAMPLE_CAPTURE") {
+    match std::env::var("NGPU_EXAMPLE_CAPTURE") {
         Ok(path) => !path.is_empty(),
         Err(_) => false,
     }
@@ -131,7 +131,7 @@ fn env_f32(key: &str, default: f32) -> f32 {
         .unwrap_or(default)
 }
 
-/// Packed-RGBA dump for mdBook clips (`GOLDY_EXAMPLE_CAPTURE`). Not a Goldy type.
+/// Packed-RGBA dump for mdBook clips (`NGPU_EXAMPLE_CAPTURE`). Not a Ngpu type.
 pub struct CaptureDump {
     path: PathBuf,
     writer: Option<BufWriter<File>>,
@@ -147,16 +147,16 @@ pub struct CaptureDump {
 impl CaptureDump {
     fn capture_size() -> (u32, u32, u32, f32) {
         (
-            env_u32("GOLDY_EXAMPLE_CAPTURE_WIDTH", 640),
-            env_u32("GOLDY_EXAMPLE_CAPTURE_HEIGHT", 480),
-            env_u32("GOLDY_EXAMPLE_CAPTURE_FRAMES", 75),
-            env_f32("GOLDY_EXAMPLE_CAPTURE_FPS", 15.0),
+            env_u32("NGPU_EXAMPLE_CAPTURE_WIDTH", 640),
+            env_u32("NGPU_EXAMPLE_CAPTURE_HEIGHT", 480),
+            env_u32("NGPU_EXAMPLE_CAPTURE_FRAMES", 75),
+            env_f32("NGPU_EXAMPLE_CAPTURE_FPS", 15.0),
         )
     }
 
-    /// File dump from `GOLDY_EXAMPLE_CAPTURE`.
+    /// File dump from `NGPU_EXAMPLE_CAPTURE`.
     pub fn from_env() -> anyhow::Result<Self> {
-        let path = std::env::var("GOLDY_EXAMPLE_CAPTURE").expect("GOLDY_EXAMPLE_CAPTURE");
+        let path = std::env::var("NGPU_EXAMPLE_CAPTURE").expect("NGPU_EXAMPLE_CAPTURE");
         let path = PathBuf::from(path);
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -179,7 +179,7 @@ impl CaptureDump {
 
     /// In-memory frames only (e.g. `multi_window` panels before hstack).
     pub fn memory(width: u32, height: u32) -> Self {
-        let fps = env_f32("GOLDY_EXAMPLE_CAPTURE_FPS", 15.0);
+        let fps = env_f32("NGPU_EXAMPLE_CAPTURE_FPS", 15.0);
         Self {
             path: PathBuf::new(),
             writer: None,
@@ -241,7 +241,7 @@ impl CaptureDump {
             if self.written >= self.frames {
                 file.flush()?;
                 println!(
-                    "GOLDY_CAPTURE: wrote {} frames ({}x{} rgba) to {}",
+                    "NGPU_CAPTURE: wrote {} frames ({}x{} rgba) to {}",
                     self.written,
                     self.width,
                     self.height,
@@ -294,9 +294,9 @@ pub fn hstack_rgba(panels: &[&[u8]], width: u32, height: u32) -> anyhow::Result<
     Ok(out)
 }
 
-/// Run limit in seconds from `GOLDY_EXAMPLE_TIMEOUT` or `EXAMPLE_TIMEOUT`.
+/// Run limit in seconds from `NGPU_EXAMPLE_TIMEOUT` or `EXAMPLE_TIMEOUT`.
 pub fn run_limit_secs() -> Option<f64> {
-    for key in ["GOLDY_EXAMPLE_TIMEOUT", "EXAMPLE_TIMEOUT"] {
+    for key in ["NGPU_EXAMPLE_TIMEOUT", "EXAMPLE_TIMEOUT"] {
         if let Ok(raw) = std::env::var(key) {
             if let Ok(secs) = raw.parse::<f64>() {
                 if secs > 0.0 {
@@ -308,7 +308,7 @@ pub fn run_limit_secs() -> Option<f64> {
     None
 }
 
-/// Exit the event loop once the run limit elapses so `Drop` can print `GOLDY_PERF`.
+/// Exit the event loop once the run limit elapses so `Drop` can print `NGPU_PERF`.
 pub fn exit_if_timed_out(event_loop: &ActiveEventLoop, start: Instant) {
     if let Some(limit) = run_limit_secs() {
         if start.elapsed() >= Duration::from_secs_f64(limit) {

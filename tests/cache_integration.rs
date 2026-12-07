@@ -1,14 +1,14 @@
 //! Pipeline and shader bytecode cache integration checks.
 
-use goldy::shader_cache::{ShaderBytecodeDiskCache, GOLDY_SHADER_CACHE_MAGIC};
+use ngpu::shader_cache::{ShaderBytecodeDiskCache, NGPU_SHADER_CACHE_MAGIC};
 #[cfg(feature = "vulkan")]
-use goldy::types::BackendType;
-use goldy::{ComputePipeline, Instance, RequestAdapterOptions, RuntimeDescriptor, ShaderModule};
+use ngpu::types::BackendType;
+use ngpu::{ComputePipeline, Instance, RequestAdapterOptions, RuntimeDescriptor, ShaderModule};
 /// Simple compute shader (same intent as [`compute_integration::DOUBLE_SHADER`]).
 const CACHE_TEST_COMPUTE: &str = r"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<uint> data, ThreadId id) {
     data[id.x] = data[id.x] * 2;
@@ -16,7 +16,7 @@ void cs_main(Scattered<uint> data, ThreadId id) {
 ";
 
 #[cfg(feature = "vulkan")]
-fn try_vulkan_gpu() -> Option<(Instance, goldy::Runtime)> {
+fn try_vulkan_gpu() -> Option<(Instance, ngpu::Runtime)> {
     let instance = Instance::new().ok()?;
     let device = instance
         .request_adapter(&RequestAdapterOptions::default())
@@ -37,9 +37,7 @@ fn vk_pipeline_cache_file_written_on_drop() {
         return;
     };
     let adapter_id = device.adapter_id();
-    let expected = cache_root
-        .join("goldy")
-        .join(format!("pipeline_cache_{adapter_id}.bin"));
+    let expected = cache_root.join("ngpu").join(format!("pipeline_cache_{adapter_id}.bin"));
 
     let shader = ShaderModule::from_slang(&device, CACHE_TEST_COMPUTE).expect("compile CACHE_TEST_COMPUTE");
     let _pipeline = ComputePipeline::new(&device, &shader).expect("compute pipeline");
@@ -86,7 +84,7 @@ fn shader_cache_survives_runtime_reload() {
     let Some(cache_root) = dirs::cache_dir() else {
         return;
     };
-    let path = cache_root.join("goldy").join("shader_cache.bin.zst");
+    let path = cache_root.join("ngpu").join("shader_cache.bin.zst");
 
     let instance = match Instance::new() {
         Ok(i) => i,
@@ -143,8 +141,8 @@ fn shader_cache_stale_version_is_ignored() {
     let td = tempfile::TempDir::new().expect("tempdir");
     let path = td.path().join("shader_cache.bin.zst");
     let mut uncompressed = Vec::new();
-    uncompressed.extend_from_slice(GOLDY_SHADER_CACHE_MAGIC.as_slice());
-    uncompressed.extend_from_slice(b"fictional-stale-goldy-version\n");
+    uncompressed.extend_from_slice(NGPU_SHADER_CACHE_MAGIC.as_slice());
+    uncompressed.extend_from_slice(b"fictional-stale-ngpu-version\n");
     uncompressed.extend_from_slice(&0u64.to_le_bytes());
     let compressed = zstd::encode_all(uncompressed.as_slice(), 10).expect("zstd encode");
     std::fs::write(&path, compressed).expect("write test cache blob");

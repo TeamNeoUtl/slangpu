@@ -29,7 +29,7 @@ use crate::backend::BufferHandle;
 use crate::buffer::StructuredBufferElement;
 use crate::context::Context;
 use crate::deposit_pool::DepositExchangePool;
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use crate::parcel::Parcel;
 #[cfg(feature = "graphics")]
 use crate::scheme::{Lease, LeaseRenderTarget, Transaction};
@@ -52,8 +52,8 @@ use std::sync::{Arc, Mutex};
 /// Object-safe per-submission foreign handoff (surface present today).
 #[cfg(feature = "graphics")]
 pub(crate) trait ClaimImpl: Send {
-    fn consume(self: Box<Self>) -> Result<(), GoldyError>;
-    fn discard(self: Box<Self>) -> Result<(), GoldyError>;
+    fn consume(self: Box<Self>) -> Result<(), NgpuError>;
+    fn discard(self: Box<Self>) -> Result<(), NgpuError>;
     fn discard_best_effort(self: Box<Self>);
 
     #[cfg(test)]
@@ -82,15 +82,15 @@ impl SurfaceClaimImpl {
 
 #[cfg(feature = "graphics")]
 impl ClaimImpl for SurfaceClaimImpl {
-    fn consume(mut self: Box<Self>) -> Result<(), GoldyError> {
+    fn consume(mut self: Box<Self>) -> Result<(), NgpuError> {
         let frame = self
             .frame
             .take()
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("surface claim already settled")))?;
-        frame.present().map(|_| ()).map_err(GoldyError::Backend)
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("surface claim already settled")))?;
+        frame.present().map(|_| ()).map_err(NgpuError::Backend)
     }
 
-    fn discard(mut self: Box<Self>) -> Result<(), GoldyError> {
+    fn discard(mut self: Box<Self>) -> Result<(), NgpuError> {
         if let Some(frame) = self.frame.take() {
             frame.cancel();
         }
@@ -135,20 +135,20 @@ impl Claim {
     /// Perform the transaction's external handoff.
     ///
     /// Terminal even when it returns an error.
-    pub fn consume(mut self) -> Result<(), GoldyError> {
+    pub fn consume(mut self) -> Result<(), NgpuError> {
         self.implementation
             .take()
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("claim already settled")))?
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("claim already settled")))?
             .consume()
     }
 
     /// Settle without intentionally performing the useful external operation.
     ///
     /// Terminal even when it returns an error.
-    pub fn discard(mut self) -> Result<(), GoldyError> {
+    pub fn discard(mut self) -> Result<(), NgpuError> {
         self.implementation
             .take()
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("claim already settled")))?
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("claim already settled")))?
             .discard()
     }
 }
@@ -182,7 +182,7 @@ impl SurfaceExchange {
     /// Create a surface exchange bound to `window` on `context`.
     ///
     /// Uses an in-flight depth of 3. Prefer [`Self::new_with_depth`] to choose pacing depth.
-    pub fn new<W>(context: &Context, window: &W, config: SurfaceConfig) -> Result<Self, GoldyError>
+    pub fn new<W>(context: &Context, window: &W, config: SurfaceConfig) -> Result<Self, NgpuError>
     where
         W: HasWindowHandle + HasDisplayHandle,
     {
@@ -195,11 +195,11 @@ impl SurfaceExchange {
         window: &W,
         depth: u32,
         config: SurfaceConfig,
-    ) -> Result<Self, GoldyError>
+    ) -> Result<Self, NgpuError>
     where
         W: HasWindowHandle + HasDisplayHandle,
     {
-        let pool = SwapchainPool::new_with_config(context, window, depth, config).map_err(GoldyError::Backend)?;
+        let pool = SwapchainPool::new_with_config(context, window, depth, config).map_err(NgpuError::Backend)?;
         Ok(Self { pool })
     }
 
@@ -211,10 +211,10 @@ impl SurfaceExchange {
         self.pool.lease()
     }
 
-    fn ensure_unbound(&self, scheme: &Scheme) -> Result<PresentLease, GoldyError> {
+    fn ensure_unbound(&self, scheme: &Scheme) -> Result<PresentLease, NgpuError> {
         let lease = self.pool.lease();
         if scheme.has_present_transaction_for(&lease) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "SurfaceExchange: lease already bound in this scheme"
             )));
         }
@@ -226,7 +226,7 @@ impl SurfaceExchange {
     /// Does not acquire a drawable. Each surface lease may be bound at most once per
     /// scheme; a second bind for the same lease returns an error rather than
     /// appending another copy that would share one claim slot.
-    pub fn bind(&self, scheme: &mut Scheme, source: &Texture) -> Result<Transaction, GoldyError> {
+    pub fn bind(&self, scheme: &mut Scheme, source: &Texture) -> Result<Transaction, NgpuError> {
         let lease = self.ensure_unbound(scheme)?;
         scheme.copy_texture_to_present(source, &lease);
         Ok(scheme.register_present_exchange(&lease))
@@ -237,7 +237,7 @@ impl SurfaceExchange {
         &self,
         scheme: &mut Scheme,
         source: &Lease<LeaseRenderTarget>,
-    ) -> Result<Transaction, GoldyError> {
+    ) -> Result<Transaction, NgpuError> {
         let lease = self.ensure_unbound(scheme)?;
         scheme.copy_to_present(source, &lease);
         Ok(scheme.register_present_exchange(&lease))
@@ -247,7 +247,7 @@ impl SurfaceExchange {
     ///
     /// Returns the lease for [`Scheme`] node binding (for example `with_present`) and
     /// the erased transaction for claim extraction after submit.
-    pub fn bind_destination(&self, scheme: &mut Scheme) -> Result<(PresentLease, Transaction), GoldyError> {
+    pub fn bind_destination(&self, scheme: &mut Scheme) -> Result<(PresentLease, Transaction), NgpuError> {
         let lease = self.ensure_unbound(scheme)?;
         let transaction = scheme.register_present_exchange(&lease);
         Ok((lease, transaction))
@@ -257,12 +257,12 @@ impl SurfaceExchange {
     ///
     /// Advances this exchange's backing generation so claims and retained variants
     /// published under the previous generation become stale.
-    pub fn resize(&self, width: u32, height: u32) -> Result<(), GoldyError> {
-        self.pool.resize(width, height).map_err(GoldyError::Backend)
+    pub fn resize(&self, width: u32, height: u32) -> Result<(), NgpuError> {
+        self.pool.resize(width, height).map_err(NgpuError::Backend)
     }
 
-    pub fn set_present_mode(&self, mode: PresentMode) -> Result<(), GoldyError> {
-        self.pool.set_present_mode(mode).map_err(GoldyError::Backend)
+    pub fn set_present_mode(&self, mode: PresentMode) -> Result<(), NgpuError> {
+        self.pool.set_present_mode(mode).map_err(NgpuError::Backend)
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -291,9 +291,9 @@ impl SurfaceExchange {
     /// Pass the result to [`Scheme::submit_with_acquired_presents`] so submit does
     /// not wait again at the present partition. Prefer deferred acquire via plain
     /// [`Scheme::submit`] unless matching classic frame-start acquire timing.
-    pub fn acquire_present(&self) -> Result<crate::swapchain_pool::AcquiredPresent, GoldyError> {
+    pub fn acquire_present(&self) -> Result<crate::swapchain_pool::AcquiredPresent, NgpuError> {
         let lease = self.pool.lease();
-        self.pool.acquire_present(&lease).map_err(GoldyError::Backend)
+        self.pool.acquire_present(&lease).map_err(NgpuError::Backend)
     }
 
     /// Test-only: force the next deferred acquire on this exchange to fail once.
@@ -325,7 +325,7 @@ impl Transaction {
     ///
     /// The common consume path is [`std::ops::Shr`] sugar: `(&mut submission >> &transaction).take()?`.
     /// This method remains for explicit multi-step settlement (`consume` / `discard`).
-    pub fn claim(&self, submission: &mut Submission) -> Result<Claim, GoldyError> {
+    pub fn claim(&self, submission: &mut Submission) -> Result<Claim, NgpuError> {
         submission.take_present_claim(self.scheme_id, self.key, self.binding_id, self.generation())
     }
 }
@@ -339,7 +339,7 @@ impl Transaction {
 #[cfg(feature = "graphics")]
 #[must_use = "call take() to present, or drop to discard"]
 pub struct PendingClaim {
-    inner: Result<Claim, GoldyError>,
+    inner: Result<Claim, NgpuError>,
 }
 
 #[cfg(feature = "graphics")]
@@ -349,7 +349,7 @@ impl PendingClaim {
     /// Equivalent to [`Transaction::claim`] followed by [`Claim::consume`].
     /// Selection errors (wrong scheme, stale generation, already taken) and present
     /// errors both surface here.
-    pub fn take(self) -> Result<(), GoldyError> {
+    pub fn take(self) -> Result<(), NgpuError> {
         self.inner?.consume()
     }
 }
@@ -400,7 +400,7 @@ impl MemoryExchange {
         &self,
         scheme: &mut Scheme,
         target: DepositTarget<'_>,
-    ) -> Result<DepositTransaction, GoldyError> {
+    ) -> Result<DepositTransaction, NgpuError> {
         let _ = &self.ctx;
         scheme.register_deposit(target)
     }
@@ -419,9 +419,9 @@ impl MemoryExchange {
     /// timeline). For N-frame-behind non-blocking feedback, retain the
     /// [`Submission`], poll [`Submission::is_settled`], and withdraw only once
     /// settled.
-    pub fn bind_host_sink(&self, scheme: &mut Scheme, source: &Parcel) -> Result<HostSink, GoldyError> {
+    pub fn bind_host_sink(&self, scheme: &mut Scheme, source: &Parcel) -> Result<HostSink, NgpuError> {
         if !std::sync::Arc::ptr_eq(&self.ctx.inner, &scheme.context().inner) {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "MemoryExchange and Scheme belong to different contexts".into(),
             ));
         }
@@ -620,14 +620,14 @@ impl DepositTransaction {
     ///
     /// Never waits: if every prior backing is still in flight, allocates another.
     /// Must be called before [`Scheme::submit`] for every deposit referenced this frame.
-    pub fn write(&self, offset: u64, data: &[u8]) -> Result<(), GoldyError> {
+    pub fn write(&self, offset: u64, data: &[u8]) -> Result<(), NgpuError> {
         if !self.inner.scheme_alive.load(Ordering::Acquire) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "DepositTransaction belongs to a dropped scheme"
             )));
         }
         if offset.saturating_add(data.len() as u64) > self.inner.capacity {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "deposit write: [{offset}..{}] exceeds declaration size {}",
                 offset + data.len() as u64,
                 self.inner.capacity
@@ -649,13 +649,13 @@ impl DepositTransaction {
 
     /// Write typed elements, packed for [`struct@crate::GpuType`] the same way as
     /// [`crate::Runtime::acquire_buffer_with_data`].
-    pub fn write_data<T: StructuredBufferElement>(&self, offset: u64, data: &[T]) -> Result<(), GoldyError> {
+    pub fn write_data<T: StructuredBufferElement>(&self, offset: u64, data: &[T]) -> Result<(), NgpuError> {
         let encoded = T::gpu_encode_slice(data);
         self.write(offset, encoded.as_ref())
     }
 
     /// Write `data` at offset 0.
-    pub fn write_bytes(&self, data: &[u8]) -> Result<(), GoldyError> {
+    pub fn write_bytes(&self, data: &[u8]) -> Result<(), NgpuError> {
         self.write(0, data)
     }
 }
@@ -686,7 +686,7 @@ impl std::hash::Hash for DepositTransaction {
 }
 
 impl<T: StructuredBufferElement> Shl<&T> for &DepositTransaction {
-    type Output = Result<(), GoldyError>;
+    type Output = Result<(), NgpuError>;
 
     fn shl(self, data: &T) -> Self::Output {
         self.write_data(0, std::slice::from_ref(data))
@@ -694,7 +694,7 @@ impl<T: StructuredBufferElement> Shl<&T> for &DepositTransaction {
 }
 
 impl<T: StructuredBufferElement> Shl<&[T]> for &DepositTransaction {
-    type Output = Result<(), GoldyError>;
+    type Output = Result<(), NgpuError>;
 
     fn shl(self, data: &[T]) -> Self::Output {
         self.write_data(0, data)
@@ -702,7 +702,7 @@ impl<T: StructuredBufferElement> Shl<&[T]> for &DepositTransaction {
 }
 
 impl Shl<&[u8]> for &DepositTransaction {
-    type Output = Result<(), GoldyError>;
+    type Output = Result<(), NgpuError>;
 
     fn shl(self, data: &[u8]) -> Self::Output {
         self.write(0, data)
@@ -785,7 +785,7 @@ impl MemoryExchange {
         scheme: &mut Scheme,
         destination: &Buffer,
         capacity: u64,
-    ) -> Result<DepositTransaction, GoldyError> {
+    ) -> Result<DepositTransaction, NgpuError> {
         self.bind_deposit(scheme, DepositTarget::buffer(destination.whole(), capacity))
     }
 }

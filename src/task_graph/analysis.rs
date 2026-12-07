@@ -682,7 +682,7 @@ pub(crate) fn emit_waves_to_commands(
     ir: &GraphIR,
     waves: &[Wave],
     resolver: Option<&SlotResolver>,
-) -> Result<Vec<GpuCommand>, crate::error::GoldyError> {
+) -> Result<Vec<GpuCommand>, crate::error::NgpuError> {
     let mut commands = Vec::new();
     let mut frame_table = FrameTableStaging::new();
 
@@ -1541,7 +1541,7 @@ pub(crate) fn emit_graph_commands_for_waves(
     ir: &GraphIR,
     waves: &[Wave],
     resolver: Option<&SlotResolver>,
-) -> Result<Vec<GraphCommand>, crate::error::GoldyError> {
+) -> Result<Vec<GraphCommand>, crate::error::NgpuError> {
     let mut commands = Vec::new();
     let mut frame_table = FrameTableStaging::new();
 

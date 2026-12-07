@@ -389,12 +389,12 @@ pub(super) fn drain_pending_gpu_profiles_up_to(
     if sc.pending_gpu_profiles.is_empty() {
         return;
     }
-    let _tz = crate::tracy_zone!("goldy.gpu_profile_readback");
+    let _tz = crate::tracy_zone!("ngpu.gpu_profile_readback");
     let (ready, pending): (Vec<_>, Vec<_>) = sc.pending_gpu_profiles.drain(..).partition(|(tv, _)| *tv <= completed);
     sc.pending_gpu_profiles = pending;
     for (tv, prof) in ready {
         if let Err(e) = super::compute::dx12_readback_gpu_profile(&ld.command_queue, tv, prof) {
-            tracing::warn!("GOLDY_GPU_PROFILE: DX12 readback failed: {e}");
+            tracing::warn!("NGPU_GPU_PROFILE: DX12 readback failed: {e}");
         }
     }
 }

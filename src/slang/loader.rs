@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Once;
 
 use super::ffi::*;
-use crate::{goldy_event, goldy_span};
+use crate::{ngpu_event, ngpu_span};
 
 // Include the generated embedded module from build.rs
 include!(concat!(env!("OUT_DIR"), "/slang_embedded.rs"));
@@ -118,11 +118,11 @@ impl SlangLibrary {
     /// Load the Slang library.
     ///
     /// Search order:
-    /// 1. GOLDY_SLANG_PATH environment variable (user override)
+    /// 1. NGPU_SLANG_PATH environment variable (user override)
     /// 2. Next to executable (bundled distribution)
     /// 3. Cache directory (extracted from embedded)
     pub fn load() -> Result<Self> {
-        let _span = goldy_span!("slang.library.load").entered();
+        let _span = ngpu_span!("slang.library.load").entered();
 
         let lib_path = Self::find_library()?;
         tracing::info!("Loading Slang library from: {}", lib_path.display());
@@ -139,7 +139,7 @@ impl SlangLibrary {
         let library = unsafe { Library::new(&lib_path) }
             .with_context(|| format!("Failed to load Slang library from {}", lib_path.display()))?;
 
-        goldy_event!(
+        ngpu_event!(
             "slang.library.load",
             path = %lib_path.display(),
             success = true
@@ -216,7 +216,7 @@ impl SlangLibrary {
                 .get(b"spProcessCommandLineArguments\0")
                 .context("Failed to load spProcessCommandLineArguments")?;
 
-            goldy_event!("slang.ffi.core_symbols", loaded = true);
+            ngpu_event!("slang.ffi.core_symbols", loaded = true);
 
             // Reflection API
             let get_reflection: FnSpGetReflection = *library
@@ -338,7 +338,7 @@ impl SlangLibrary {
                 .get(b"spReflectionVariable_GetType\0")
                 .context("Failed to load spReflectionVariable_GetType")?;
 
-            goldy_event!("slang.ffi.reflection_symbols", loaded = true);
+            ngpu_event!("slang.ffi.reflection_symbols", loaded = true);
 
             Ok(Self {
                 _library: library,
@@ -411,18 +411,18 @@ impl SlangLibrary {
     /// Find the Slang library path.
     ///
     /// Search order:
-    /// 1. GOLDY_SLANG_PATH environment variable (user override)
+    /// 1. NGPU_SLANG_PATH environment variable (user override)
     /// 2. Next to executable (bundled distribution)
     /// 3. Cache directory (extracted from embedded binaries)
     fn find_library() -> Result<PathBuf> {
-        // 1. Check GOLDY_SLANG_PATH environment variable (user override)
-        if let Ok(path) = std::env::var("GOLDY_SLANG_PATH") {
+        // 1. Check NGPU_SLANG_PATH environment variable (user override)
+        if let Ok(path) = std::env::var("NGPU_SLANG_PATH") {
             let path = PathBuf::from(path);
             if path.exists() {
-                tracing::debug!("Using Slang from GOLDY_SLANG_PATH: {}", path.display());
+                tracing::debug!("Using Slang from NGPU_SLANG_PATH: {}", path.display());
                 return Ok(path);
             }
-            tracing::warn!("GOLDY_SLANG_PATH set but file not found: {}", path.display());
+            tracing::warn!("NGPU_SLANG_PATH set but file not found: {}", path.display());
         }
 
         // 2. Check vendored binaries next to executable
@@ -440,7 +440,7 @@ impl SlangLibrary {
         anyhow::bail!(
             "Could not find or extract Slang library. Options:\n\
              1. Ensure slang is bundled next to the executable\n\
-             2. Set GOLDY_SLANG_PATH environment variable\n\
+             2. Set NGPU_SLANG_PATH environment variable\n\
              3. Slang version {} may not be embedded",
             SLANG_VERSION
         )
@@ -465,19 +465,19 @@ impl SlangLibrary {
     /// Get the cache directory for Slang libraries.
     ///
     /// Returns platform-idiomatic cache directory:
-    /// - Windows: %LOCALAPPDATA%\goldy\slang\{version}\
-    /// - Linux: ~/.cache/goldy/slang/{version}/
-    /// - macOS: ~/Library/Caches/goldy/slang/{version}/
+    /// - Windows: %LOCALAPPDATA%\ngpu\slang\{version}\
+    /// - Linux: ~/.cache/ngpu/slang/{version}/
+    /// - macOS: ~/Library/Caches/ngpu/slang/{version}/
     fn cache_dir() -> Option<PathBuf> {
         if SLANG_VERSION.is_empty() {
             return None;
         }
-        let base = std::env::var_os("GOLDY_CACHE_DIR")
+        let base = std::env::var_os("NGPU_CACHE_DIR")
             .map(PathBuf::from)
             .or_else(dirs::cache_dir)
-            .or_else(|| Some(std::env::temp_dir().join("goldy-cache")));
+            .or_else(|| Some(std::env::temp_dir().join("ngpu-cache")));
         base.map(|d| {
-            let mut p = d.join("goldy").join("slang").join(SLANG_VERSION);
+            let mut p = d.join("ngpu").join("slang").join(SLANG_VERSION);
             if !SLANG_EMBED_PLATFORM.is_empty() {
                 p.push(SLANG_EMBED_PLATFORM);
             }
@@ -568,7 +568,7 @@ impl SlangLibrary {
         fs::write(&sentinel_tmp, SLANG_VERSION).context("Failed to write Slang version sentinel")?;
         let _ = fs::rename(&sentinel_tmp, cache_dir.join("version.txt"));
 
-        goldy_event!(
+        ngpu_event!(
             "slang.cache.extracted",
             version = SLANG_VERSION,
             path = %cache_dir.display(),

@@ -11,7 +11,7 @@
 
 use super::ResourceId;
 use crate::backend::{BufferHandle, ComputePipelineHandle, RenderTargetHandle, TextureHandle};
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -335,9 +335,9 @@ impl GraphIR {
     ///
     /// Record order is the total order: `from` must be strictly earlier than `to`.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn add_extra_edge(&mut self, from: usize, to: usize) -> Result<(), GoldyError> {
+    pub(crate) fn add_extra_edge(&mut self, from: usize, to: usize) -> Result<(), NgpuError> {
         if from >= to || to >= self.nodes.len() {
-            return Err(GoldyError::Validation(format!(
+            return Err(NgpuError::Validation(format!(
                 "explicit precedence ({from} -> {to}) goes backward in record order. \
                  hint: only forward precedences are admitted (record order is the total order)"
             )));
@@ -347,21 +347,21 @@ impl GraphIR {
     }
 
     /// Record that every node in `from` must complete before every node in `to`.
-    pub(crate) fn add_group_edge(&mut self, from: GroupId, to: GroupId) -> Result<(), GoldyError> {
+    pub(crate) fn add_group_edge(&mut self, from: GroupId, to: GroupId) -> Result<(), NgpuError> {
         let from_info = self.groups.get(from.0 as usize).ok_or_else(|| {
-            GoldyError::Validation(format!(
+            NgpuError::Validation(format!(
                 "explicit group precedence: unknown prior group {}. hint: pass a GroupId returned by include/group",
                 from.0
             ))
         })?;
         let to_info = self.groups.get(to.0 as usize).ok_or_else(|| {
-            GoldyError::Validation(format!(
+            NgpuError::Validation(format!(
                 "explicit group precedence: unknown later group {}. hint: pass a GroupId returned by include/group",
                 to.0
             ))
         })?;
         if from_info.node_range.start >= to_info.node_range.start {
-            return Err(GoldyError::Validation(format!(
+            return Err(NgpuError::Validation(format!(
                 "explicit group precedence ({} -> {}) goes backward in record order. \
                  hint: only forward precedences are admitted (record order is the total order)",
                 from_info.label, to_info.label

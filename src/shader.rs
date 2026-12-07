@@ -1,19 +1,19 @@
 //! Shader module management.
 //!
-//! Goldy provides two ways to work with shaders:
+//! Ngpu provides two ways to work with shaders:
 //!
 //! 1. **Built-in shaders** (`shader::builtins`) - Complete, self-contained shaders
 //!    for common use cases. No imports, no file system access needed.
 //!
 //! 2. **Shader libraries** - Reusable Slang modules that your shaders can import.
-//!    The `goldy` library is registered by default on every device.
+//!    The `ngpu` library is registered by default on every device.
 //!
 //! # Using Shader Libraries
 //!
 //! Shaders can import registered libraries:
 //!
 //! ```slang
-//! import goldy;  // Uses the built-in goldy library
+//! import ngpu;  // Uses the built-in ngpu library
 //!
 //! [shader("vertex")]
 //! FullscreenVarying vs_main(FullscreenVertex input) {
@@ -31,7 +31,7 @@
 //! Register your own libraries with [`Runtime::register_library`](crate::Runtime::register_library):
 //!
 //! ```rust,ignore
-//! use goldy::ShaderLibrary;
+//! use ngpu::ShaderLibrary;
 //!
 //! device.register_library(ShaderLibrary::from_source("myutils", r#"
 //!     module myutils;
@@ -50,14 +50,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 /// Internal compile marker for a kernel whose dispatch boundaries are observable
 /// floating-point rounding points.
-pub(crate) const PRECISE_MATH_DEFINE: &str = "_GOLDY_PRECISE_MATH";
+pub(crate) const PRECISE_MATH_DEFINE: &str = "_NGPU_PRECISE_MATH";
 
 /// Define carrying the device subgroup width, unless the caller already set it.
-pub(crate) const SUBGROUP_WIDTH_DEFINE: &str = "GOLDY_SUBGROUP_WIDTH";
+pub(crate) const SUBGROUP_WIDTH_DEFINE: &str = "NGPU_SUBGROUP_WIDTH";
 
 /// The compile inputs a [`ShaderModule`] was built from.
 ///
-/// Retained by every module so goldy can compile *variants* of a shader after the fact.
+/// Retained by every module so ngpu can compile *variants* of a shader after the fact.
 /// Cheap to share: every field is an `Arc`.
 pub(crate) struct ShaderProvenance {
     /// Author-facing Slang after optional GpuType preamble (before virtual-main rewrite).
@@ -130,15 +130,15 @@ impl ShaderModule {
     /// Create a shader module from Slang source.
     ///
     /// The source is compiled using Slang and can import any registered
-    /// shader libraries (including the built-in `goldy` library).
+    /// shader libraries (including the built-in `ngpu` library).
     ///
     /// # Example
     ///
     /// ```rust,ignore
-    /// use goldy::ShaderModule;
+    /// use ngpu::ShaderModule;
     ///
     /// let shader = ShaderModule::from_slang(&device, r#"
-    ///     import goldy;
+    ///     import ngpu;
     ///
     ///     [shader("vertex")]
     ///     FullscreenVarying vs_main(FullscreenVertex input) {
@@ -176,7 +176,7 @@ impl ShaderModule {
     /// # Example
     ///
     /// ```rust,ignore
-    /// use goldy::ShaderModule;
+    /// use ngpu::ShaderModule;
     ///
     /// // Shader can import from both registered libraries AND the "my_project" directory
     /// let shader = ShaderModule::from_slang_with_paths(
@@ -205,7 +205,7 @@ impl ShaderModule {
     ///
     /// `layout_checks` declares Rust struct layouts to validate against Slang reflection.
     /// Validation only runs when the runtime's [`crate::Validation`] enables layout checks
-    /// (by default `GOLDY_VALIDATE_LAYOUTS` or `GOLDY_VALIDATION=layout`); otherwise the
+    /// (by default `NGPU_VALIDATE_LAYOUTS` or `NGPU_VALIDATION=layout`); otherwise the
     /// checks are ignored (zero cost). Pass `&[]` when no validation is needed.
     ///
     /// Use `OptimizationLevel::None` to disable compiler optimizations for
@@ -598,7 +598,7 @@ mod tests {
             &device,
             "void main() {}",
             &[],
-            &[("GOLDY_SUBGROUP_WIDTH", "16")],
+            &[("NGPU_SUBGROUP_WIDTH", "16")],
         )
         .expect("shader");
         assert_eq!(width(pinned.defines()), ["16"]);
@@ -610,8 +610,8 @@ mod tests {
         let shader = ShaderModule::from_slang(
             &device,
             r#"
-import goldy_exp;
-[goldy_compute]
+import ngpu_std;
+[ngpu_compute]
 [numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) { buf[0] = 1; }
 "#,

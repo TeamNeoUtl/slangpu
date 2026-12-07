@@ -4,7 +4,7 @@
 //!
 //! Run with: cargo run --example triangle --features examples
 
-use goldy::{
+use ngpu::{
     shader::builtins, Buffer, BufferKind, Color, Instance, Lease, LeaseRenderTarget, NodeAccess, RenderPipeline,
     RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange,
     TargetLoad, Texture, TextureFormat, Transaction, Vertex2D,
@@ -23,8 +23,8 @@ use common::{CaptureDump, FpsWindow};
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     vertex_buffer: Option<Buffer>,
     pipeline: Option<RenderPipeline>,
     shader: Option<ShaderModule>,
@@ -68,13 +68,13 @@ impl App {
         5.0
     }
 
-    /// Soak duration before auto-exit (`GOLDY_EXAMPLE_TIMEOUT` / `EXAMPLE_TIMEOUT` override).
+    /// Soak duration before auto-exit (`NGPU_EXAMPLE_TIMEOUT` / `EXAMPLE_TIMEOUT` override).
     fn soak_secs() -> f64 {
         common::run_limit_secs().unwrap_or(60.0)
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -265,7 +265,7 @@ impl Drop for App {
         let elapsed = perf_start.elapsed().as_secs_f64();
         let (window_frames, window_secs, fps) = self.fps_window.stats(now).unwrap_or((0, 0.0, 0.0));
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s last_{:.0}s_fps={fps:.1} (window_frames={window_frames} window_secs={window_secs:.2} present=Auto soak={:.0}s)",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s last_{:.0}s_fps={fps:.1} (window_frames={window_frames} window_secs={window_secs:.2} present=Auto soak={:.0}s)",
             self.frame_count,
             Self::fps_window_secs(),
             Self::soak_secs()
@@ -279,7 +279,7 @@ impl ApplicationHandler for App {
             let window = Arc::new(
                 event_loop
                     .create_window(common::hidden_window(
-                        "Goldy - Animated Triangle (Scheme + Present)",
+                        "Ngpu - Animated Triangle (Scheme + Present)",
                         800,
                         600,
                     ))
@@ -341,7 +341,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Triangle Example (Scheme + Present)");
+    println!("Ngpu Triangle Example (Scheme + Present)");
     println!(
         "PresentMode::Auto (vsync). Auto-exits after {:.0}s soak.",
         App::soak_secs()

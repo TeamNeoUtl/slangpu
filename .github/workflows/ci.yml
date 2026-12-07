@@ -51,7 +51,7 @@ jobs:
             -e '\bswiglu\b' \
             -e '\battention\b' \
             -- src tests docs; then
-            echo "model vocabulary is not allowed in goldy"
+            echo "model vocabulary is not allowed in ngpu"
             exit 1
           fi
 
@@ -92,8 +92,8 @@ jobs:
     container:
       image: ghcr.io/koubaa/goldy/lavapipe-ci:latest
     env:
-      GOLDY_VALIDATION: all
-      GOLDY_VALIDATION_FATAL: "1"
+      NGPU_VALIDATION: all
+      NGPU_VALIDATION_FATAL: "1"
       VK_LAYER_PATH: /usr/share/vulkan/explicit_layer.d
     steps:
       - uses: actions/checkout@v6
@@ -116,7 +116,7 @@ jobs:
           ./download.sh
           SLANG_DIR="$(pwd)/bin/linux-x86_64"
           SLANG_LIB="$SLANG_DIR/libslang.so"
-          echo "GOLDY_SLANG_PATH=$SLANG_LIB" >> $GITHUB_ENV
+          echo "NGPU_SLANG_PATH=$SLANG_LIB" >> $GITHUB_ENV
           echo "SLANG_LIB_DIR=$SLANG_DIR" >> $GITHUB_ENV
           echo "Slang libraries:"
           ls -la "$SLANG_DIR" || echo "Directory not found"
@@ -139,13 +139,13 @@ jobs:
 
       - name: Run all tests
         env:
-          GOLDY_SLANG_PATH: ${{ env.GOLDY_SLANG_PATH }}
+          NGPU_SLANG_PATH: ${{ env.NGPU_SLANG_PATH }}
           LD_LIBRARY_PATH: ${{ env.SLANG_LIB_DIR }}
         run: cargo test --features vulkan
 
       - name: Run integration tests
         env:
-          GOLDY_SLANG_PATH: ${{ env.GOLDY_SLANG_PATH }}
+          NGPU_SLANG_PATH: ${{ env.NGPU_SLANG_PATH }}
           LD_LIBRARY_PATH: ${{ env.SLANG_LIB_DIR }}
         run: cargo test --features vulkan --test '*'
 
@@ -155,7 +155,7 @@ jobs:
     env:
       MTL_DEBUG_LAYER: "1"
       MTL_SHADER_VALIDATION: "1"
-      GOLDY_MATMUL: fallback
+      NGPU_MATMUL: fallback
     steps:
       - uses: actions/checkout@v6
 
@@ -173,7 +173,7 @@ jobs:
             SLANG_DIR="$(pwd)/bin/macos-x86_64"
           fi
           SLANG_LIB="$SLANG_DIR/libslang.dylib"
-          echo "GOLDY_SLANG_PATH=$SLANG_LIB" >> $GITHUB_ENV
+          echo "NGPU_SLANG_PATH=$SLANG_LIB" >> $GITHUB_ENV
           echo "SLANG_LIB_DIR=$SLANG_DIR" >> $GITHUB_ENV
           echo "Slang libraries:"
           ls -la "$SLANG_DIR" || echo "Directory not found"
@@ -186,9 +186,9 @@ jobs:
 
       - name: Debug mesh_dispatch (Metal)
         env:
-          GOLDY_SLANG_PATH: ${{ env.GOLDY_SLANG_PATH }}
+          NGPU_SLANG_PATH: ${{ env.NGPU_SLANG_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.SLANG_LIB_DIR }}
-          GOLDY_DUMP_SHADERS: ${{ runner.temp }}/goldy-mesh-msl
+          NGPU_DUMP_SHADERS: ${{ runner.temp }}/ngpu-mesh-msl
           MTL_DEBUG_LAYER: "1"
           MTL_SHADER_VALIDATION: "1"
           RUST_BACKTRACE: "1"
@@ -198,9 +198,9 @@ jobs:
           system_profiler SPDisplaysDataType || true
           cargo test --test mesh_dispatch -- --nocapture
           echo "=== dumped MSL ==="
-          ls -la "${GOLDY_DUMP_SHADERS}" || true
-          if [ -d "${GOLDY_DUMP_SHADERS}" ]; then
-            for f in "${GOLDY_DUMP_SHADERS}"/*; do
+          ls -la "${NGPU_DUMP_SHADERS}" || true
+          if [ -d "${NGPU_DUMP_SHADERS}" ]; then
+            for f in "${NGPU_DUMP_SHADERS}"/*; do
               echo "----- $f -----"
               cat "$f"
             done
@@ -208,13 +208,13 @@ jobs:
 
       - name: Run all tests
         env:
-          GOLDY_SLANG_PATH: ${{ env.GOLDY_SLANG_PATH }}
+          NGPU_SLANG_PATH: ${{ env.NGPU_SLANG_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.SLANG_LIB_DIR }}
         run: cargo test
 
       - name: Report frame-rate regression timings
         env:
-          GOLDY_SLANG_PATH: ${{ env.GOLDY_SLANG_PATH }}
+          NGPU_SLANG_PATH: ${{ env.NGPU_SLANG_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.SLANG_LIB_DIR }}
           MTL_DEBUG_LAYER: "0"
           MTL_SHADER_VALIDATION: "0"
@@ -222,17 +222,16 @@ jobs:
 
       - name: Run discrete-placement coverage
         env:
-          GOLDY_SLANG_PATH: ${{ env.GOLDY_SLANG_PATH }}
+          NGPU_SLANG_PATH: ${{ env.NGPU_SLANG_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.SLANG_LIB_DIR }}
-          GOLDY_METAL_PLACEMENT: discrete
+          NGPU_METAL_PLACEMENT: discrete
         run: |
           cargo test --lib metal_storage
           cargo test --lib buffer_alloc_tests
           cargo test --lib heap_tests
           cargo test \
             --test compute_integration \
-            --test scheme_compute_integration \
-            --test scheme_screenshot_tests
+            --test scheme_compute_integration
 
   test-metal-intel:
     name: Metal Tests (macOS Intel)
@@ -335,7 +334,7 @@ jobs:
           if [ "$private_status" -eq 0 ]; then
             echo "Private MTLHeap was created." >> "$GITHUB_STEP_SUMMARY"
           elif [ "$private_status" -eq 3 ]; then
-            echo "Private MTLHeap returned nil. This GPU cannot host an MTLHeap the way Goldy allocates one." >> "$GITHUB_STEP_SUMMARY"
+            echo "Private MTLHeap returned nil. This GPU cannot host an MTLHeap the way Ngpu allocates one." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Private MTLHeap exited $private_status." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -344,7 +343,7 @@ jobs:
             echo "METAL_GPU_TESTS=1" >> "$GITHUB_ENV"
           else
             echo "METAL_GPU_TESTS=0" >> "$GITHUB_ENV"
-            echo "Goldy GPU tests skipped (tier2=$tier2, private_heap_exit=$private_status). Storage-mode unit tests still run." >> "$GITHUB_STEP_SUMMARY"
+            echo "Ngpu GPU tests skipped (tier2=$tier2, private_heap_exit=$private_status). Storage-mode unit tests still run." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Download Slang compiler
@@ -358,7 +357,7 @@ jobs:
             SLANG_DIR="$(pwd)/bin/macos-x86_64"
           fi
           SLANG_LIB="$SLANG_DIR/libslang.dylib"
-          echo "GOLDY_SLANG_PATH=$SLANG_LIB" >> $GITHUB_ENV
+          echo "NGPU_SLANG_PATH=$SLANG_LIB" >> $GITHUB_ENV
           echo "SLANG_LIB_DIR=$SLANG_DIR" >> $GITHUB_ENV
           echo "Slang libraries:"
           ls -la "$SLANG_DIR" || echo "Directory not found"
@@ -381,20 +380,19 @@ jobs:
 
       - name: Runtime creation returns an error below the floor
         env:
-          GOLDY_SLANG_PATH: ${{ env.GOLDY_SLANG_PATH }}
+          NGPU_SLANG_PATH: ${{ env.NGPU_SLANG_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.SLANG_LIB_DIR }}
         run: cargo test --lib creating_device_does_not_abort_when_below_floor -- --nocapture
 
       - name: Run Metal device, compute, and offscreen render
         if: env.METAL_GPU_TESTS == '1'
         env:
-          GOLDY_SLANG_PATH: ${{ env.GOLDY_SLANG_PATH }}
+          NGPU_SLANG_PATH: ${{ env.NGPU_SLANG_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.SLANG_LIB_DIR }}
         run: |
           cargo test --lib heap_storage_follows_apple_family
           cargo test --lib test_metal_device_creation
           cargo test --test scheme_compute_integration -- scheme_compute_write_and_readback scheme_cpu_readable_compute_write_and_read scheme_write_texture_round_trip scheme_compute_with_uav_parcel
-          cargo test --test scheme_screenshot_tests -- scheme_solid_red scheme_rgb_triangle
 
   docs:
     name: Documentation
@@ -504,7 +502,7 @@ jobs:
 
       - name: Run tests (DX12 + WARP)
         env:
-          GOLDY_BACKEND: dx12
-          GOLDY_DX12_ALLOW_WARP: "1"
-          GOLDY_DX12_NO_DEBUG: "1"
+          NGPU_BACKEND: dx12
+          NGPU_DX12_ALLOW_WARP: "1"
+          NGPU_DX12_NO_DEBUG: "1"
         run: cargo nextest run --features dx12 --test-threads=1

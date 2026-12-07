@@ -1,5 +1,5 @@
 
-implementing goldy_exp;
+implementing ngpu_std;
 
 #ifdef __WGSL__
 public struct Interlocked<T : IAtomicable> {

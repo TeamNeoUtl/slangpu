@@ -36,7 +36,7 @@ pub const FRAME_TABLE_USER_SLOT_BASE: u32 = 2;
 ///
 /// Staging and uploads copy only the indices a submission wrote. This stride is
 /// the reservation those indices are placed in, kept in sync with
-/// `GOLDY_FRAME_TABLE_ROW_STRIDE` in `access.slang`. A submission that needs
+/// `NGPU_FRAME_TABLE_ROW_STRIDE` in `access.slang`. A submission that needs
 /// more indices than this is a record-time error.
 pub const FRAME_TABLE_ROW_STRIDE: u32 = 32768;
 /// In-flight rows for submissions that are not retained. The ring wraps; a
@@ -175,9 +175,9 @@ impl FrameTableStaging {
     }
 
     /// `Err` when a dispatch did not fit in the row.
-    pub fn check(&self) -> Result<(), crate::error::GoldyError> {
+    pub fn check(&self) -> Result<(), crate::error::NgpuError> {
         if self.overflowed {
-            Err(crate::error::GoldyError::Validation(format!(
+            Err(crate::error::NgpuError::Validation(format!(
                 "frame table overflow: a submission needs more than {FRAME_TABLE_ROW_STRIDE} bindless indices"
             )))
         } else {
@@ -348,14 +348,14 @@ mod tests {
         assert!(s.check().is_err(), "a write past the reservation is overflow");
     }
 
-    /// Rust and Slang must agree on `GOLDY_FRAME_TABLE_ROW_STRIDE` in access.slang.
+    /// Rust and Slang must agree on `NGPU_FRAME_TABLE_ROW_STRIDE` in access.slang.
     #[test]
     fn row_stride_matches_slang_constant() {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let slang_path = manifest.join("shaders/goldy_exp/access.slang");
+        let slang_path = manifest.join("shaders/ngpu_std/access.slang");
         let content =
             std::fs::read_to_string(&slang_path).unwrap_or_else(|e| panic!("read {}: {e}", slang_path.display()));
-        let needle = "GOLDY_FRAME_TABLE_ROW_STRIDE";
+        let needle = "NGPU_FRAME_TABLE_ROW_STRIDE";
         let line = content
             .lines()
             .find(|l| l.contains(needle))
@@ -372,7 +372,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("parse slang stride '{rhs}': {e}"));
         assert_eq!(
             slang_stride, FRAME_TABLE_ROW_STRIDE,
-            "update goldy/shaders/goldy_exp/access.slang or FRAME_TABLE_ROW_STRIDE in frame_table.rs"
+            "update ngpu/shaders/ngpu_std/access.slang or FRAME_TABLE_ROW_STRIDE in frame_table.rs"
         );
     }
 

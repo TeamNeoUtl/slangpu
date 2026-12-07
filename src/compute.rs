@@ -30,7 +30,7 @@ impl Drop for ComputePipelineGpu {
 /// # Example
 ///
 /// ```rust,no_run
-/// use goldy::{ComputePipeline, Context, RuntimeDescriptor, Instance, RequestAdapterOptions, Scheme, ShaderModule};
+/// use ngpu::{ComputePipeline, Context, RuntimeDescriptor, Instance, RequestAdapterOptions, Scheme, ShaderModule};
 ///
 /// let instance = Instance::new()?;
 /// let device = instance
@@ -39,9 +39,9 @@ impl Drop for ComputePipelineGpu {
 /// let ctx = device.create_context()?;
 ///
 /// let shader = ShaderModule::from_slang(&device, r#"
-///     import goldy_exp;
+///     import ngpu_std;
 ///
-///     [goldy_compute]
+///     [ngpu_compute]
 ///     [numthreads(64, 1, 1)]
 ///     void cs_main(Scattered<float> data, ThreadId id) {
 ///         data[id.x] = data[id.x] * 2.0;
@@ -110,7 +110,7 @@ impl ComputePipeline {
         }
 
         let handle = {
-            let _tz = crate::tracy_zone!("goldy.compute_pipeline.create_pso");
+            let _tz = crate::tracy_zone!("ngpu.compute_pipeline.create_pso");
             backend.create_compute_pipeline(device.inner.handle, compute_shader.handle, label)?
         };
 
@@ -173,8 +173,8 @@ fn compile_compute_stage_unlocked(
     let path_refs: Vec<&str> = shader.search_paths().iter().map(|s| s.as_str()).collect();
     let mut extra_defines: Vec<(&str, &str)> = shader.defines().iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let caps = device.capabilities();
-    if (caps.ray_query || caps.ray_tracing_pipelines) && extra_defines.iter().all(|(k, _)| *k != "GOLDY_RAY_QUERY") {
-        extra_defines.push(("GOLDY_RAY_QUERY", "1"));
+    if (caps.ray_query || caps.ray_tracing_pipelines) && extra_defines.iter().all(|(k, _)| *k != "NGPU_RAY_QUERY") {
+        extra_defines.push(("NGPU_RAY_QUERY", "1"));
     }
     let result = compiler.compile_bindless_with_reflection_effective(
         shader.source(),

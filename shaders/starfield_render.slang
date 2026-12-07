@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 static const float STAR_TYPE_NORMAL = 0.0;
 static const float STAR_TYPE_GALAXY = 1.0;
@@ -19,7 +19,7 @@ static const float2 quadVerts[6] = {
     float2(-1, -1), float2( 1,  1), float2(-1,  1)
 };
 
-[goldy_vertex]
+[ngpu_vertex]
 VSOutput vs_main(Scattered<Star> STARS, VertexId vertexID, InstanceId instanceID) {
     VSOutput output;
     
@@ -96,7 +96,7 @@ VSOutput vs_main(Scattered<Star> STARS, VertexId vertexID, InstanceId instanceID
     return output;
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(VSOutput input) : SV_Target {
     float2 uv = input.uv;
     float dist = length(uv);

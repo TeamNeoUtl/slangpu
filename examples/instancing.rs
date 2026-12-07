@@ -5,7 +5,7 @@
 //! Run with: cargo run --example instancing
 
 use anyhow::Result;
-use goldy::{
+use ngpu::{
     Buffer, BufferFlags, BufferKind, Color, ComputePipeline, DepositTarget, DepositTransaction, Instance, Lease,
     LeaseRenderTarget, MemoryExchange, NodeAccess, PrimitiveTopology, RenderPipeline, RenderPipelineDesc,
     RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
@@ -30,7 +30,7 @@ const GRID_SIZE: u32 = 20;
 const QUAD_SIZE: f32 = 0.03;
 const NUM_QUADS: u32 = GRID_SIZE * GRID_SIZE;
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct AnimParams {
         time: f32,
         delta_time: f32,
@@ -54,7 +54,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Instancing Example - {NUM_QUADS} quads (Scheme + Present)");
+    println!("Ngpu Instancing Example - {NUM_QUADS} quads (Scheme + Present)");
     println!("Press Escape to exit");
 
     let event_loop = EventLoop::new()?;
@@ -73,8 +73,8 @@ struct App {
 
 struct RenderState {
     window: Option<Arc<Window>>,
-    device: Arc<goldy::Runtime>,
-    ctx: goldy::Context,
+    device: Arc<ngpu::Runtime>,
+    ctx: ngpu::Context,
     surface: Option<SurfaceExchange>,
     capture: Option<CaptureDump>,
     readback: Option<Texture>,
@@ -95,7 +95,7 @@ struct RenderState {
 
 impl RenderState {
     fn create_render_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         render_shader: &ShaderModule,
         format: TextureFormat,
     ) -> Result<RenderPipeline> {
@@ -346,7 +346,7 @@ impl Drop for RenderState {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -358,7 +358,7 @@ impl ApplicationHandler for App {
             let window = Arc::new(
                 event_loop
                     .create_window(common::hidden_window(
-                        format!("Goldy - Instancing ({NUM_QUADS} quads, Scheme + Present)"),
+                        format!("Ngpu - Instancing ({NUM_QUADS} quads, Scheme + Present)"),
                         800,
                         800,
                     ))

@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 public struct Counters {
     public Interlocked<uint> u;
@@ -8,7 +8,7 @@ public struct Counters {
 
 groupshared Interlocked<uint> sh[64];
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<Counters> counters, ThreadId id) {
     InterlockedStore(sh[id.x], 0);

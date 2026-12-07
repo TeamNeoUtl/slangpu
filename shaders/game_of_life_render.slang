@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 static const uint GRID_WIDTH = 128;
 static const uint GRID_HEIGHT = 128;
@@ -21,7 +21,7 @@ static const float2 uvs[3] = {
     float2(0, -1)
 };
 
-[goldy_vertex]
+[ngpu_vertex]
 VSOutput vs_main(VertexId vertexID) {
     VSOutput output;
     output.position = float4(positions[vertexID.value], 0.0, 1.0);
@@ -29,7 +29,7 @@ VSOutput vs_main(VertexId vertexID) {
     return output;
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(Scattered<uint> CELLS, VSOutput input) : SV_Target {
     float2 uv = input.uv;
     uv.y = 1.0 - uv.y;

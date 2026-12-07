@@ -1,6 +1,6 @@
 //! DX12 native-API call trace logger.
 //!
-//! Enabled by setting `GOLDY_API_LOG=<path>` (e.g. `GOLDY_API_LOG=C:\tmp\goldy.ndjson`).
+//! Enabled by setting `NGPU_API_LOG=<path>` (e.g. `NGPU_API_LOG=C:\tmp\ngpu.ndjson`).
 //! Each logged D3D12/DXGI-relevant call appends one JSON object (NDJSON) to that file:
 //!
 //! ```text
@@ -15,12 +15,12 @@
 //! Fields present on every record: `t_us` (microseconds since process start, monotonic) and
 //! `tid` (thread id). Everything else is `op`-specific. `queue`/`producer_fence`/`ctx_fence`
 //! are stable per-object identifiers (the underlying COM interface pointer, via
-//! [`com_identity`]) rather than Goldy context handles, since the low-level submit helper that
+//! [`com_identity`]) rather than Ngpu context handles, since the low-level submit helper that
 //! issues `Wait`/`ExecuteCommandLists`/`Signal` doesn't have a context handle in scope — grep
 //! the surrounding `context_create`/`context_destroy` records for the same device to map a
 //! pointer back to a context by elimination.
 //!
-//! Every D3D12 command queue in Goldy is externally synchronized by a `Mutex` already (see
+//! Every D3D12 command queue in Ngpu is externally synchronized by a `Mutex` already (see
 //! `LogicalDevice::queue_lock` / `Dx12SubmissionContext::queue_lock`), so calls *to the same
 //! queue* are already totally ordered; what this log lets you reconstruct is the
 //! *interleaving across different queues/devices/threads*, which is exactly what's needed to
@@ -29,7 +29,7 @@
 //!
 //! Like the Metal API logger this uses a background writer thread so the hot submit path
 //! stays allocation-light: the foreground formats a `String` and `try_send`s it, dropping on
-//! channel backpressure rather than blocking a queue operation. Set `GOLDY_API_LOG_SYNC=1` to
+//! channel backpressure rather than blocking a queue operation. Set `NGPU_API_LOG_SYNC=1` to
 //! force synchronous, unbuffered writes (useful when correlating against a crash where the
 //! writer thread might not get to flush).
 
@@ -45,8 +45,8 @@ pub struct ApiLogConfig {
 
 impl ApiLogConfig {
     fn from_env() -> Option<Self> {
-        let path = std::env::var("GOLDY_API_LOG").ok().filter(|s| !s.is_empty())?;
-        let sync = std::env::var("GOLDY_API_LOG_SYNC").map(|v| v == "1").unwrap_or(false);
+        let path = std::env::var("NGPU_API_LOG").ok().filter(|s| !s.is_empty())?;
+        let sync = std::env::var("NGPU_API_LOG_SYNC").map(|v| v == "1").unwrap_or(false);
         Some(Self {
             path: PathBuf::from(path),
             sync,
@@ -94,12 +94,12 @@ pub(super) fn init() {
         {
             Ok(f) => f,
             Err(e) => {
-                tracing::warn!("GOLDY_API_LOG: cannot open {:?}: {e}", cfg.path);
+                tracing::warn!("NGPU_API_LOG: cannot open {:?}: {e}", cfg.path);
                 return;
             }
         };
 
-        tracing::info!("GOLDY_API_LOG (dx12) enabled -> {:?}", cfg.path);
+        tracing::info!("NGPU_API_LOG (dx12) enabled -> {:?}", cfg.path);
         ENABLED.store(true, Ordering::Relaxed);
 
         if cfg.sync {
@@ -112,7 +112,7 @@ pub(super) fn init() {
         let _ = SENDER.set(tx);
 
         std::thread::Builder::new()
-            .name("goldy_dx12_api_log_writer".into())
+            .name("ngpu_dx12_api_log_writer".into())
             .spawn(move || {
                 use std::io::Write;
                 let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
@@ -125,7 +125,7 @@ pub(super) fn init() {
                 }
                 let _ = writer.flush();
             })
-            .expect("spawn goldy_dx12_api_log_writer");
+            .expect("spawn ngpu_dx12_api_log_writer");
     });
 }
 

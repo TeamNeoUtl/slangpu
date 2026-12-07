@@ -12,8 +12,8 @@
 //!   the transient pool on scheme drop.
 //!
 //! Anti-pattern policy (reviewed June 2026): no `gpu_progress()`, no
-//! `clear()`+rebuild, no raw bindless indices (goldy#210), no untimed parcel
-//! mutation (goldy#211), parcels bound as parcels.
+//! `clear()`+rebuild, no raw bindless indices (ngpu#210), no untimed parcel
+//! mutation (ngpu#211), parcels bound as parcels.
 #![cfg(any(feature = "vulkan", feature = "dx12", feature = "metal"))]
 
 #[path = "common/submission.rs"]
@@ -21,7 +21,7 @@ mod submission;
 #[path = "common/upload.rs"]
 mod upload;
 
-use goldy::{
+use ngpu::{
     types::{BufferFlags, DispatchShape},
     BufferKind, ComputePipeline, Context, DepositTarget, Instance, MemoryExchange, NodeAccess, Parcel,
     RequestAdapterOptions, Runtime, RuntimeDescriptor, Scheme, ShaderModule, Submission, TextureFlags, TextureFormat,
@@ -35,8 +35,8 @@ fn read_grant_u32(submission: &mut Submission, parcel: &Parcel, count: usize) ->
     view.to_vec()
 }
 
-fn make_device() -> (Runtime, goldy::test_support::CbReuseOverride) {
-    let cb = goldy::test_support::CbReuseOverride::force_enabled();
+fn make_device() -> (Runtime, ngpu::test_support::CbReuseOverride) {
+    let cb = ngpu::test_support::CbReuseOverride::force_enabled();
     let instance = Instance::new().expect("Failed to create instance");
     let device = instance
         .request_adapter(&RequestAdapterOptions::default())
@@ -56,9 +56,9 @@ fn assert_solid_red_texel(loan: &[u8], label: &str) {
 
 /// Copy input → output. Both parcels are declared in the scheme.
 const COPY_SHADER: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(8, 1, 1)]
 void cs_main(BufRO<uint> input, Scattered<uint> output, ThreadId id) {
     output[id.x] = input[id.x];
@@ -335,9 +335,9 @@ fn many_retained_schemes_replay_past_the_transient_ring() {
 }
 
 const WRITE_DISPATCH_SHAPE_SHADER: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(1, 1, 1)]
 void cs_main(Scattered<DispatchShape> shape, ThreadId id) {
     DispatchShape s;
@@ -349,9 +349,9 @@ void cs_main(Scattered<DispatchShape> shape, ThreadId id) {
 "#;
 
 const DOUBLE_SHADER: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<uint> data, ThreadId id) {
     data[id.x] = data[id.x] * 2;
@@ -412,9 +412,9 @@ fn indirect_scheme_resubmits_without_rerecord() {
 /// submission order carries per-submission information with no CPU involvement.
 /// This is the prologue-selector mechanism of the frame table in isolation.
 const SELECTOR_SHADER: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(1, 1, 1)]
 void cs_main(Scattered<uint> sel, ThreadId id) {
     if (id.x == 0) {
@@ -519,9 +519,9 @@ fn two_schemes_on_one_context_do_not_collide() {
 
 /// Write a solid color into a scheme-held texture lease.
 const LEASE_TEXTURE_SHADER: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(1, 1, 1)]
 void cs_main(DirectSpatial<float4> dst, ThreadId id) {
     if (id.x == 0 && id.y == 0) {
@@ -626,9 +626,9 @@ fn lease_backing_pool_hygiene() {
 }
 
 const FILL_42_SHADER: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<uint> buf, ThreadId id) {
     buf[id.x] = 42;
@@ -678,9 +678,9 @@ fn withdraw_concurrent_frames_distinct_backings() {
 }
 
 const WRITE_TEXTURE_SHADER: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(8, 8, 1)]
 void cs_main(DirectSpatial<float4> output, ThreadId id) {
     uint2 dims;
@@ -996,7 +996,7 @@ fn deposit_aba_data_correctness() {
         )
         .expect("bind B");
 
-    let run = |deposit: &goldy::DepositTransaction, upload: &mut Scheme, marker: u32, worker: &mut Scheme| {
+    let run = |deposit: &ngpu::DepositTransaction, upload: &mut Scheme, marker: u32, worker: &mut Scheme| {
         deposit
             .write(0, bytemuck::cast_slice(&[marker; 8]))
             .expect("deposit write");

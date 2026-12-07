@@ -91,7 +91,7 @@ fn apply_host_sidecar_before_gpu(
     buffers: &SharedBufferTable,
     deferred_writes: &[DeferredHostWrite],
 ) -> Result<()> {
-    let _tz = crate::tracy_zone!("goldy.dx12.pending_submit.apply_host_sidecar_before_gpu");
+    let _tz = crate::tracy_zone!("ngpu.dx12.pending_submit.apply_host_sidecar_before_gpu");
     if let Some(prior) = prior_wait {
         let _tz = crate::tracy_zone!("dx12.resubmit_retained.prior_wait");
         prior.wait()?;
@@ -120,7 +120,7 @@ pub(super) struct Dx12ComputePendingSubmit {
 
 impl PendingSubmit for Dx12ComputePendingSubmit {
     fn execute(self: Box<Self>) -> Result<()> {
-        let _tz = crate::tracy_zone!("goldy.submit_worker.dx12.compute");
+        let _tz = crate::tracy_zone!("ngpu.submit_worker.dx12.compute");
         apply_host_sidecar_before_gpu(None, &self.host_waits, &self.buffers, &self.deferred_host_writes)?;
         {
             let _tz = crate::tracy_zone!("dx12.submit_worker.pre_reset_slots.before");
@@ -163,7 +163,7 @@ pub(super) struct Dx12RetainedResubmitPending {
 
 impl PendingSubmit for Dx12RetainedResubmitPending {
     fn execute(self: Box<Self>) -> Result<()> {
-        let _tz = crate::tracy_zone!("goldy.submit_worker.dx12.retained_resubmit");
+        let _tz = crate::tracy_zone!("ngpu.submit_worker.dx12.retained_resubmit");
         apply_host_sidecar_before_gpu(
             self.prior_wait.as_ref(),
             &self.host_observed_waits,

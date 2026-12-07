@@ -1,6 +1,6 @@
-//! Persistent Slang compilation cache (`~/.cache/goldy/shader_cache.bin.zst`).
+//! Persistent Slang compilation cache (`~/.cache/ngpu/shader_cache.bin.zst`).
 //!
-//! Invalidated when [`GOLDY_CACHE_VERSION`] changes (defined in crate [`build.rs`](../build.rs)).
+//! Invalidated when [`NGPU_CACHE_VERSION`] changes (defined in crate [`build.rs`](../build.rs)).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -13,7 +13,7 @@ use crate::slang::{ffi::SlangStage, CompiledShaderWithReflection, OwnedLayoutChe
 use crate::types::OptimizationLevel;
 
 /// Leading bytes of the decompressed shader cache payload.
-pub const GOLDY_SHADER_CACHE_MAGIC: &[u8; 8] = b"GZ_SHBIN";
+pub const NGPU_SHADER_CACHE_MAGIC: &[u8; 8] = b"GZ_SHBIN";
 
 /// Bump when [`ShaderReflection::binding_element_strides`] extraction rules change.
 ///
@@ -30,23 +30,23 @@ pub const GOLDY_SHADER_CACHE_MAGIC: &[u8; 8] = b"GZ_SHBIN";
 /// v9: `Interlocked<T>` storage cells are 4 bytes (not Default/uniform nested-struct padding).
 const REFLECTION_STRIDE_SCHEMA: &str = "bind-stride-v9";
 
-/// Content hash of the `shaders/goldy_exp/*.slang` library sources, baked in at
+/// Content hash of the `shaders/ngpu_std/*.slang` library sources, baked in at
 /// build time by `build.rs`.  Changes when any library file is edited, so compiled
 /// bytecode cached before the edit is never served from the disk cache.
-const GOLDY_EXP_HASH: &str = env!("GOLDY_EXP_HASH");
+const NGPU_STD_HASH: &str = env!("NGPU_STD_HASH");
 
-/// Seed mixed into [`hash_goldy_exp_sources`].  Keep in sync with `build.rs`.
+/// Seed mixed into [`hash_ngpu_std_sources`].  Keep in sync with `build.rs`.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) const GOLDY_EXP_HASH_SEED: &str = "goldy_exp_v1";
+pub(crate) const NGPU_STD_HASH_SEED: &str = "ngpu_std_v1";
 
 /// Compute the FNV-1a content hash for a sorted list of `(filename, file_bytes)`.
 ///
 /// Algorithm is duplicated in `build.rs`; the unit test
-/// `goldy_exp_hash_matches_built_constant` asserts the runtime hash matches
-/// `GOLDY_EXP_HASH`.
+/// `ngpu_std_hash_matches_built_constant` asserts the runtime hash matches
+/// `NGPU_STD_HASH`.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn hash_goldy_exp_sources(files: &[(&str, &[u8])]) -> u64 {
-    let mut h = hash_string(FNV_OFFSET, GOLDY_EXP_HASH_SEED);
+pub(crate) fn hash_ngpu_std_sources(files: &[(&str, &[u8])]) -> u64 {
+    let mut h = hash_string(FNV_OFFSET, NGPU_STD_HASH_SEED);
     for (name, contents) in files {
         h = hash_string(h, name);
         h = fnv_mix(h, contents);
@@ -55,7 +55,7 @@ pub(crate) fn hash_goldy_exp_sources(files: &[(&str, &[u8])]) -> u64 {
 }
 
 /// Build-time fingerprint: package version + git short hash + bundled Slang version.
-pub const GOLDY_CACHE_VERSION: &str = env!("GOLDY_CACHE_VERSION");
+pub const NGPU_CACHE_VERSION: &str = env!("NGPU_CACHE_VERSION");
 
 const BINCODE_CFG: bincode::config::Configuration = bincode::config::standard();
 
@@ -146,8 +146,8 @@ fn search_path_slang_files_cached(search_paths: &[&str]) -> Arc<Vec<(String, Vec
 /// even when the entry-point translation unit is unchanged.
 ///
 /// File bytes are snapshotted on the first lookup of a given path list in this
-/// process so `GoldyRenderer::new` does not re-read the same directory for every
-/// pipeline (goldy#175). In-process edits to those files are not observed until
+/// process so `NgpuRenderer::new` does not re-read the same directory for every
+/// pipeline (ngpu#175). In-process edits to those files are not observed until
 /// the process restarts.
 fn hash_search_path_slang_sources(mut h: u64, search_paths: &[&str]) -> u64 {
     let files = search_path_slang_files_cached(search_paths);
@@ -163,7 +163,7 @@ fn hash_search_path_slang_sources(mut h: u64, search_paths: &[&str]) -> u64 {
 /// Stable disk-cache key for a Slang compile.
 ///
 /// `source` must be the exact translation-unit text Slang compiles (after
-/// [`crate::slang::virtual_main::effective_slang_source_for_compile`] when `[goldy_*]` markers apply).
+/// [`crate::slang::virtual_main::effective_slang_source_for_compile`] when `[ngpu_*]` markers apply).
 pub(crate) fn compile_cache_key(
     source: &str,
     target: ShaderTarget,
@@ -200,7 +200,7 @@ pub(crate) fn compile_cache_key(
         }
     }
     h = hash_string(h, REFLECTION_STRIDE_SCHEMA);
-    h = hash_string(h, GOLDY_EXP_HASH);
+    h = hash_string(h, NGPU_STD_HASH);
     let t_sp = std::time::Instant::now();
     h = hash_search_path_slang_sources(h, search_paths);
     crate::shader_timing::record("slang.hash_search_paths", "", t_sp.elapsed());
@@ -230,7 +230,7 @@ pub struct ShaderBytecodeDiskCache {
     map: HashMap<u64, Vec<u8>>,
     dirty: bool,
     disk_path: Option<PathBuf>,
-    /// `true` iff the disk file envelope matches [`GOLDY_CACHE_VERSION`].
+    /// `true` iff the disk file envelope matches [`NGPU_CACHE_VERSION`].
     version_ok_on_disk: bool,
 }
 
@@ -255,7 +255,7 @@ impl ShaderBytecodeDiskCache {
             }
         };
 
-        let magic = GOLDY_SHADER_CACHE_MAGIC.as_slice();
+        let magic = NGPU_SHADER_CACHE_MAGIC.as_slice();
         let Some(body) = decompressed.strip_prefix(magic) else {
             tracing::warn!("shader cache magic mismatch — ignoring cached file");
             return empty_shader_cache_shell(Some(path));
@@ -275,10 +275,10 @@ impl ShaderBytecodeDiskCache {
         };
 
         let rest = &body[nl_pos + 1..];
-        if ver != GOLDY_CACHE_VERSION {
+        if ver != NGPU_CACHE_VERSION {
             tracing::debug!(
                 disk = %ver,
-                build = GOLDY_CACHE_VERSION,
+                build = NGPU_CACHE_VERSION,
                 "shader cache version mismatch — starting cold"
             );
             return empty_shader_cache_shell(Some(path));
@@ -304,7 +304,7 @@ impl ShaderBytecodeDiskCache {
             return empty_shader_cache_shell(None);
         };
 
-        Self::new_at_path(cache_root.join("goldy").join("shader_cache.bin.zst"))
+        Self::new_at_path(cache_root.join("ngpu").join("shader_cache.bin.zst"))
     }
 
     #[must_use]
@@ -345,8 +345,8 @@ impl ShaderBytecodeDiskCache {
         }
 
         let mut uncompressed = Vec::new();
-        let _ = uncompressed.write_all(GOLDY_SHADER_CACHE_MAGIC.as_slice());
-        uncompressed.write_all(GOLDY_CACHE_VERSION.as_bytes()).unwrap();
+        let _ = uncompressed.write_all(NGPU_SHADER_CACHE_MAGIC.as_slice());
+        uncompressed.write_all(NGPU_CACHE_VERSION.as_bytes()).unwrap();
         uncompressed.write_all(b"\n").unwrap();
         if flatten_map_to_disk(&mut uncompressed, &self.map).is_ok() {
             match zstd::encode_all(uncompressed.as_slice(), 10) {
@@ -393,7 +393,7 @@ impl ShaderBytecodeDiskCache {
         !self.dirty
     }
 
-    /// `true` when the backing file decoded with a version matching this build ([`GOLDY_CACHE_VERSION`]).
+    /// `true` when the backing file decoded with a version matching this build ([`NGPU_CACHE_VERSION`]).
     #[must_use]
     pub fn version_ok_on_disk(&self) -> bool {
         self.version_ok_on_disk
@@ -578,10 +578,10 @@ mod tests {
 
     /// Disk cache keys must follow the same effective source as Slang (`compile_with_reflection`).
     #[test]
-    fn compile_cache_key_stable_for_effective_goldy_source() {
-        let goldy_src = r#"import goldy_exp;
+    fn compile_cache_key_stable_for_effective_ngpu_source() {
+        let ngpu_src = r#"import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<uint> data, ThreadId id) {
     data[id.x] = data[id.x] * 2;
@@ -594,9 +594,9 @@ void cs_main(Scattered<uint> data, ThreadId id) {
             Vec::<OwnedLayoutCheck>::new(),
             OptimizationLevel::None,
         );
-        let transformed = transform_virtual_main(goldy_src);
+        let transformed = transform_virtual_main(ngpu_src);
         let k_effective = compile_cache_key(
-            effective_slang_source_for_compile(goldy_src).as_ref(),
+            effective_slang_source_for_compile(ngpu_src).as_ref(),
             tgt,
             &eps,
             &[],
@@ -611,10 +611,10 @@ void cs_main(Scattered<uint> data, ThreadId id) {
         );
     }
 
-    /// Raw `[goldy_*]` source differs from what Slang compiles; keys must not use raw alone.
+    /// Raw `[ngpu_*]` source differs from what Slang compiles; keys must not use raw alone.
     #[test]
-    fn compile_cache_key_goldy_raw_differs_from_effective() {
-        let goldy_src = r#"[goldy_compute]
+    fn compile_cache_key_ngpu_raw_differs_from_effective() {
+        let ngpu_src = r#"[ngpu_compute]
 [numthreads(8, 8, 1)]
 void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
 "#;
@@ -626,9 +626,9 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
             OptimizationLevel::Default,
         );
         assert_ne!(
-            compile_cache_key(goldy_src, tgt, &eps, &[], &defs, &layouts, opt),
+            compile_cache_key(ngpu_src, tgt, &eps, &[], &defs, &layouts, opt),
             compile_cache_key(
-                effective_slang_source_for_compile(goldy_src).as_ref(),
+                effective_slang_source_for_compile(ngpu_src).as_ref(),
                 tgt,
                 &eps,
                 &[],
@@ -782,7 +782,7 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("shader_cache.bin.zst");
         let mut uncompressed = Vec::new();
-        uncompressed.extend_from_slice(GOLDY_SHADER_CACHE_MAGIC.as_slice());
+        uncompressed.extend_from_slice(NGPU_SHADER_CACHE_MAGIC.as_slice());
         uncompressed.extend_from_slice(b"this-is-not-the-build-cache-version-string\n");
         uncompressed.extend_from_slice(&0u64.to_le_bytes());
         std::fs::write(&path, write_compressed_shader_blob(&uncompressed)).unwrap();
@@ -797,7 +797,7 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
         let path = dir.path().join("shader_cache.bin.zst");
         let mut uncompressed = Vec::new();
         uncompressed.extend_from_slice(b"BADMAGIC!!");
-        uncompressed.extend_from_slice(GOLDY_CACHE_VERSION.as_bytes());
+        uncompressed.extend_from_slice(NGPU_CACHE_VERSION.as_bytes());
         uncompressed.push(b'\n');
         uncompressed.extend_from_slice(&0u64.to_le_bytes());
         std::fs::write(&path, write_compressed_shader_blob(&uncompressed)).unwrap();
@@ -830,10 +830,10 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
         assert_ne!(k_v2, k_v3, "schema bump must change the cache key");
     }
 
-    /// The cache key must differ when GOLDY_EXP_HASH changes (simulating an edit to
+    /// The cache key must differ when NGPU_STD_HASH changes (simulating an edit to
     /// access.slang or another library file).
     #[test]
-    fn compile_cache_key_sensitive_to_goldy_exp_hash() {
+    fn compile_cache_key_sensitive_to_ngpu_std_hash() {
         let (src, tgt, eps, defs, layouts, opt) = base_compile_args();
 
         let k1 = compile_cache_key(src, tgt, &eps, &[], &defs, &layouts, opt);
@@ -841,25 +841,25 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
         assert_ne!(k1, k2);
     }
 
-    /// Sanity-check: GOLDY_EXP_HASH is present and non-empty at build time.
+    /// Sanity-check: NGPU_STD_HASH is present and non-empty at build time.
     #[test]
-    fn goldy_exp_hash_is_non_empty() {
-        assert!(!GOLDY_EXP_HASH.is_empty(), "GOLDY_EXP_HASH must be emitted by build.rs");
+    fn ngpu_std_hash_is_non_empty() {
+        assert!(!NGPU_STD_HASH.is_empty(), "NGPU_STD_HASH must be emitted by build.rs");
         assert_eq!(
-            GOLDY_EXP_HASH.len(),
+            NGPU_STD_HASH.len(),
             16,
-            "expected 16-char hex string, got: {GOLDY_EXP_HASH:?}"
+            "expected 16-char hex string, got: {NGPU_STD_HASH:?}"
         );
     }
 
-    /// Runtime hash of `shaders/goldy_exp/*.slang` must match the build-time constant.
+    /// Runtime hash of `shaders/ngpu_std/*.slang` must match the build-time constant.
     #[test]
-    fn goldy_exp_hash_matches_built_constant() {
+    fn ngpu_std_hash_matches_built_constant() {
         use std::path::Path;
 
-        let lib_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shaders").join("goldy_exp");
+        let lib_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shaders").join("ngpu_std");
         let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&lib_dir)
-            .expect("goldy_exp directory must exist")
+            .expect("ngpu_std directory must exist")
             .filter_map(|e| e.ok())
             .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("slang"))
             .map(|e| {
@@ -874,20 +874,20 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
         files.sort_by(|a, b| a.0.cmp(&b.0));
 
         let refs: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-        let computed = hash_goldy_exp_sources(&refs);
-        let built = u64::from_str_radix(GOLDY_EXP_HASH, 16).expect("GOLDY_EXP_HASH must be valid hex");
+        let computed = hash_ngpu_std_sources(&refs);
+        let built = u64::from_str_radix(NGPU_STD_HASH, 16).expect("NGPU_STD_HASH must be valid hex");
         assert_eq!(
             computed, built,
-            "runtime goldy_exp hash must match build.rs output; if you changed the hash \
-             algorithm update both build.rs and hash_goldy_exp_sources"
+            "runtime ngpu_std hash must match build.rs output; if you changed the hash \
+             algorithm update both build.rs and hash_ngpu_std_sources"
         );
     }
 
-    /// Editing a goldy_exp source must change the hash (and therefore cache keys).
+    /// Editing a ngpu_std source must change the hash (and therefore cache keys).
     #[test]
-    fn goldy_exp_hash_sensitive_to_content() {
-        let base = hash_goldy_exp_sources(&[("access.slang", b"original")]);
-        let changed = hash_goldy_exp_sources(&[("access.slang", b"modified")]);
+    fn ngpu_std_hash_sensitive_to_content() {
+        let base = hash_ngpu_std_sources(&[("access.slang", b"original")]);
+        let changed = hash_ngpu_std_sources(&[("access.slang", b"modified")]);
         assert_ne!(base, changed);
     }
 
@@ -903,7 +903,7 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
     #[test]
     fn compile_cache_key_sensitive_to_search_path_slang() {
         let (src, tgt, eps, defs, layouts, opt) = base_compile_args();
-        let dir = std::env::temp_dir().join(format!("goldy_cache_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ngpu_cache_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.to_string_lossy();
@@ -920,9 +920,9 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[id.x] = 0; }
     fn compile_cache_key_sensitive_to_slot_remap_source() {
         let src = r#"
 struct Varying { float4 position : SV_Position; };
-[goldy_vertex]
+[ngpu_vertex]
 Varying vs_main() { Varying o; return o; }
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(Interpolated<float4> tex, Filter smp, Varying input) : SV_Target {
     return tex.Sample(smp, input.uv);
 }
@@ -946,8 +946,8 @@ float4 fs_main(Interpolated<float4> tex, Filter smp, Varying input) : SV_Target 
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("shader_cache.bin.zst");
         let mut uncompressed = Vec::new();
-        uncompressed.extend_from_slice(GOLDY_SHADER_CACHE_MAGIC.as_slice());
-        uncompressed.extend_from_slice(GOLDY_CACHE_VERSION.as_bytes());
+        uncompressed.extend_from_slice(NGPU_SHADER_CACHE_MAGIC.as_slice());
+        uncompressed.extend_from_slice(NGPU_CACHE_VERSION.as_bytes());
         uncompressed.push(b'\n');
         uncompressed.extend_from_slice(&1u64.to_le_bytes());
         uncompressed.extend_from_slice(&0u64.to_le_bytes());

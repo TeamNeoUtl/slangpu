@@ -1,4 +1,4 @@
-//! GPU profiling helpers controlled by `GOLDY_GPU_PROFILE`.
+//! GPU profiling helpers controlled by `NGPU_GPU_PROFILE`.
 //!
 //! - Any non-empty value enables structured [`tracing`] logs for GPU timings.
 //! - `chrome`, `chrome:`, `chrome=<path>`, or `chrome:<path>` additionally writes a
@@ -6,7 +6,7 @@
 //!
 //! While profiling is enabled, the CB-retention facility is disabled entirely (see
 //! `validation_env::retained_cb_reuse_disabled`): each submit re-records via ordinary
-//! `submit_graph` with a fresh timestamp query heap, and Goldy skips retention
+//! `submit_graph` with a fresh timestamp query heap, and Ngpu skips retention
 //! fingerprints / backend CB storage.
 //!
 //! Callers live in backend modules, so much of this module is unused under
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Parsed configuration from [`std::env::var`] `"GOLDY_GPU_PROFILE"`.
+/// Parsed configuration from [`std::env::var`] `"NGPU_GPU_PROFILE"`.
 #[derive(Clone, Debug)]
 pub struct GpuProfileConfig {
     pub enabled: bool,
@@ -28,7 +28,7 @@ pub struct GpuProfileConfig {
 
 impl GpuProfileConfig {
     pub fn from_env() -> Self {
-        let Ok(raw) = std::env::var("GOLDY_GPU_PROFILE") else {
+        let Ok(raw) = std::env::var("NGPU_GPU_PROFILE") else {
             return Self {
                 enabled: false,
                 chrome_path: None,
@@ -51,7 +51,7 @@ impl GpuProfileConfig {
                 .trim_start_matches('=')
                 .trim();
             if rest.is_empty() {
-                Some(PathBuf::from("goldy_gpu_trace.json"))
+                Some(PathBuf::from("ngpu_gpu_trace.json"))
             } else {
                 Some(PathBuf::from(rest))
             }
@@ -134,11 +134,11 @@ fn chrome_record_complete(backend: &str, timeline: u64, dispatch_label: Option<&
         return;
     };
     let name = match dispatch_label {
-        Some(l) => format!("goldy-{backend}-{l}"),
-        None => format!("goldy-{backend}-cmdbuf-timeline-{timeline}"),
+        Some(l) => format!("ngpu-{backend}-{l}"),
+        None => format!("ngpu-{backend}-cmdbuf-timeline-{timeline}"),
     };
     let ts_us = wall_ts_us();
-    let tid = format!("goldy-{backend}");
+    let tid = format!("ngpu-{backend}");
 
     let event = format!(
         r#"  {{"name":"{}","cat":"gpu","ph":"X","ts":{:.3},"dur":{:.3},"pid":1,"tid":"{}","args":{{"timeline":{}}}}}"#,
@@ -150,7 +150,7 @@ fn chrome_record_complete(backend: &str, timeline: u64, dispatch_label: Option<&
     );
     let mut trace = CHROME_TRACE.lock().unwrap();
     if let Err(e) = append_chrome_event(&mut trace, &path, &event) {
-        tracing::warn!("GOLDY_GPU_PROFILE chrome export failed: {e}");
+        tracing::warn!("NGPU_GPU_PROFILE chrome export failed: {e}");
     }
 }
 

@@ -8,7 +8,7 @@ mod scheme_render;
 mod imp {
     use crate::scheme_render::{acquire_readback_texture, scheme_render_and_readback};
     use crate::submission::submission_context;
-    use goldy::{
+    use ngpu::{
         types::BackendType, Color, Instance, MeshPipeline, MeshPipelineDesc, RequestAdapterOptions, Runtime,
         RuntimeDescriptor, ShaderModule, TargetLoad, TextureFormat,
     };
@@ -30,14 +30,14 @@ mod imp {
     }
 
     const MESH_SLANG: &str = r#"
-import goldy_exp;
+import ngpu_std;
 
 struct MeshOutput {
     float4 pos : SV_Position;
     float4 color : COLOR;
 };
 
-[goldy_mesh]
+[ngpu_mesh]
 [numthreads(1, 1, 1)]
 [outputtopology("triangle")]
 void mesh_main(out vertices MeshOutput verts[3], out indices uint3 tris[1]) {
@@ -53,7 +53,7 @@ struct FsIn {
     float4 color : COLOR;
 };
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(FsIn input) : SV_Target {
     return input.color;
 }

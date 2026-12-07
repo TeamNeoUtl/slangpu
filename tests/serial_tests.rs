@@ -12,7 +12,7 @@ mod imp {
     //! [`compute_integration`]: compute_integration
 
     use crate::submission::submission_context;
-    use goldy::{
+    use ngpu::{
         types::BufferFlags, Buffer, BufferKind, ComputePipeline, Instance, NodeAccess, RequestAdapterOptions, Runtime,
         RuntimeDescriptor, Scheme, ShaderModule,
     };
@@ -49,9 +49,9 @@ mod imp {
     /// even though this trial's own destroy already drained correctly.
     fn headless_deferred_buffer_destroy_drains_after_timeline_wait(device: &Runtime) {
         const MINIMAL_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> _unused, ThreadId id) {
     }
@@ -92,7 +92,7 @@ mod imp {
         );
 
         assert!(
-            matches!(scheme.submit(), Err(goldy::GoldyError::StaleResource)),
+            matches!(scheme.submit(), Err(ngpu::NgpuError::StaleResource)),
             "submit after dropping a bound retained buffer must fail"
         );
     }

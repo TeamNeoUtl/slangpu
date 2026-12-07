@@ -982,7 +982,7 @@ pub(crate) struct LogicalDevice {
     /// Cached highest contiguous retired timeline value (≥ [`Self::retired_floor`]).
     pub timeline_retired: AtomicU64,
 
-    /// Optional driver pipeline cache persisted to disk (`~/.cache/goldy/pipeline_cache_<adapter>.bin`).
+    /// Optional driver pipeline cache persisted to disk (`~/.cache/ngpu/pipeline_cache_<adapter>.bin`).
     pub pipeline_cache: vk::PipelineCache,
 
     /// Serialises all `vkQueueSubmit2` calls on this device's graphics/present queue.
@@ -1024,7 +1024,7 @@ impl LogicalDevice {
     /// `None` when both use the same family (EXCLUSIVE is fine).
     ///
     /// Cross-family resources must be CONCURRENT (or use ownership-transfer barriers).
-    /// Goldy uses CONCURRENT so timeline waits alone order access between context
+    /// Ngpu uses CONCURRENT so timeline waits alone order access between context
     /// compute queues and the device graphics/present queue.
     pub(crate) fn concurrent_queue_families(&self) -> Option<[u32; 2]> {
         if self.compute_queue_family != self.queue_family {

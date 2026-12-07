@@ -1,13 +1,13 @@
 
-import goldy_exp;
+import ngpu_std;
 
 
-[goldy_vertex]
+[ngpu_vertex]
 FullscreenVarying vs_main(VertexId vertex_id) {
     return vs_fullscreen_triangle(vertex_id.value);
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(TimeUniforms uniforms, FullscreenVarying input) : SV_Target {
     float t = uniforms.time;
     

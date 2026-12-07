@@ -1,10 +1,10 @@
 
-import goldy_exp;
+import ngpu_std;
 
 
 static const uint NUM_LINES = 20;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<Line> LINES, ThreadId id) {
     uint idx = id.x;

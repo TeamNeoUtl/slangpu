@@ -77,9 +77,9 @@ fn backend_submit_standalone(
     commands: &[crate::backend::GpuCommand],
     sync: Option<&SubmitSync>,
 ) -> Result<TimelineValue> {
-    let _tz = crate::tracy_zone!("goldy.backend_submit_standalone");
+    let _tz = crate::tracy_zone!("ngpu.backend_submit_standalone");
     let (cmds, waits_only) = {
-        let _tz = crate::tracy_zone!("goldy.backend_submit_standalone.prepare");
+        let _tz = crate::tracy_zone!("ngpu.backend_submit_standalone.prepare");
         let cmds = if let Some(s) = sync {
             if s.prologue.is_empty() {
                 commands.to_vec()
@@ -98,7 +98,7 @@ fn backend_submit_standalone(
         });
         (cmds, waits_only)
     };
-    let _tz = crate::tracy_zone!("goldy.backend_submit_standalone.session");
+    let _tz = crate::tracy_zone!("ngpu.backend_submit_standalone.session");
     session.submit_standalone(ctx, &cmds, waits_only.as_ref())
 }
 
@@ -281,7 +281,7 @@ fn backend_submit_graph_and_retain(
     key: u64,
     sync: Option<&SubmitSync>,
 ) -> Result<TimelineValue> {
-    let _tz = crate::tracy_zone!("goldy.backend_submit_graph_and_retain");
+    let _tz = crate::tracy_zone!("ngpu.backend_submit_graph_and_retain");
     let effective = graph_commands_with_sync_prologue(commands, sync);
     session.submit_graph_and_retain(ctx, &effective, key, submit_sync_waits_only(sync).as_ref())
 }
@@ -292,12 +292,12 @@ fn backend_try_resubmit_retained(
     key: u64,
     sync: Option<&SubmitSync>,
 ) -> Result<Option<TimelineValue>> {
-    let _tz = crate::tracy_zone!("goldy.backend_try_resubmit_retained");
+    let _tz = crate::tracy_zone!("ngpu.backend_try_resubmit_retained");
     let waits_only = {
-        let _tz = crate::tracy_zone!("goldy.backend_try_resubmit_retained.prepare");
+        let _tz = crate::tracy_zone!("ngpu.backend_try_resubmit_retained.prepare");
         submit_sync_waits_only(sync)
     };
-    let _tz = crate::tracy_zone!("goldy.backend_try_resubmit_retained.session");
+    let _tz = crate::tracy_zone!("ngpu.backend_try_resubmit_retained.session");
     session.try_resubmit_retained(ctx, key, waits_only.as_ref())
 }
 
@@ -1202,7 +1202,7 @@ fn ensure_present_ready(
         acquire(&missing, present_slots)?;
     }
     {
-        let _tz = crate::tracy_zone!("goldy.submit_resolved.present_resolver");
+        let _tz = crate::tracy_zone!("ngpu.submit_resolved.present_resolver");
         for slot in &present_slots[start..] {
             resolver.present_leases.insert(
                 slot.binding_id,
@@ -1424,7 +1424,7 @@ pub(crate) fn submit_resolved_ir_partitions(
     ir: &GraphIR,
     options: PresentSubmitOptions<'_>,
 ) -> Result<(TimelineValue, PartitionSubmitResult)> {
-    let _tz = crate::tracy_zone!("goldy.submit_resolved_partitions");
+    let _tz = crate::tracy_zone!("ngpu.submit_resolved_partitions");
     match replay {
         None => submit_resolved_ir_partitions_fresh(cache, context, session, ir, options),
         Some(replay) => submit_resolved_ir_partitions_replay(cache, replay, context, session, ir, options),
@@ -1454,7 +1454,7 @@ fn submit_resolved_ir_partitions_fresh(
         partial_tv,
     } = options;
 
-    let _tz = crate::tracy_zone!("goldy.submit_resolved_partitions.fresh");
+    let _tz = crate::tracy_zone!("ngpu.submit_resolved_partitions.fresh");
 
     let fp = if ir_clean {
         cache.as_ref().map(|e| e.fp).unwrap_or_else(|| binding_fingerprint(ir))
@@ -1462,11 +1462,11 @@ fn submit_resolved_ir_partitions_fresh(
         binding_fingerprint(ir)
     };
     {
-        let _tz = crate::tracy_zone!("goldy.submit_resolved.build_schedule");
+        let _tz = crate::tracy_zone!("ngpu.submit_resolved.build_schedule");
         get_or_build_schedule(cache, ir, fp);
     }
     {
-        let _tz = crate::tracy_zone!("goldy.submit_resolved.fresh_plan");
+        let _tz = crate::tracy_zone!("ngpu.submit_resolved.fresh_plan");
         let caps = context.runtime().capabilities();
         get_or_build_fresh_plan(
             cache,
@@ -1488,7 +1488,7 @@ fn submit_resolved_ir_partitions_fresh(
     let mut result = PartitionSubmitResult::default();
 
     {
-        let _tz = crate::tracy_zone!("goldy.submit_resolved.fresh_loop");
+        let _tz = crate::tracy_zone!("ngpu.submit_resolved.fresh_loop");
         let mut cross_scratch = CrossSubmitScratch::new();
         let mut boundary = QueueBoundaryState::default();
         let mut seg_idx = 0usize;
@@ -1519,7 +1519,7 @@ fn submit_resolved_ir_partitions_fresh(
 
             let stamp_ctx = partition_stamp_context(separate, has_render, ctx, device_owner);
             let base_sync = {
-                let _tz = crate::tracy_zone!("goldy.partition_loop.cross_sync");
+                let _tz = crate::tracy_zone!("ngpu.partition_loop.cross_sync");
                 let waves = &cache.as_ref().unwrap().schedule.waves[wave_range.clone()];
                 cross_sync_for_stamps(&mut cross_scratch, resource_stamps, ir, stamp_ctx, waves, separate)
             };
@@ -1541,7 +1541,7 @@ fn submit_resolved_ir_partitions_fresh(
             if has_render {
                 debug_assert!(!has_present, "present partitions must not contain render passes");
                 let graph_cmds = {
-                    let _tz = crate::tracy_zone!("goldy.partition_loop.fresh_cmds");
+                    let _tz = crate::tracy_zone!("ngpu.partition_loop.fresh_cmds");
                     let waves = &cache.as_ref().unwrap().schedule.waves[wave_range.clone()];
                     let needs_resolver = partition_needs_slot_resolver(ir, waves, false);
                     analysis::emit_graph_commands_for_waves(
@@ -1550,7 +1550,7 @@ fn submit_resolved_ir_partitions_fresh(
                         if needs_resolver { Some(&resolver) } else { None },
                     )?
                 };
-                let _tz = crate::tracy_zone!("goldy.submit_partition.fresh");
+                let _tz = crate::tracy_zone!("ngpu.submit_partition.fresh");
                 last_tv = backend_submit_graph(session, ctx, &graph_cmds, merged.as_ref())?;
             } else {
                 let needs_resolver = partition_needs_slot_resolver(
@@ -1559,11 +1559,11 @@ fn submit_resolved_ir_partitions_fresh(
                     has_present,
                 );
                 let cmds = {
-                    let _tz = crate::tracy_zone!("goldy.partition_loop.fresh_emit");
+                    let _tz = crate::tracy_zone!("ngpu.partition_loop.fresh_emit");
                     let waves = &cache.as_ref().unwrap().schedule.waves[wave_range.clone()];
                     analysis::emit_waves_to_commands(ir, waves, if needs_resolver { Some(&resolver) } else { None })?
                 };
-                let _tz = crate::tracy_zone!("goldy.submit_partition.fresh");
+                let _tz = crate::tracy_zone!("ngpu.submit_partition.fresh");
                 last_tv = backend_submit_standalone(session, ctx, &cmds, merged.as_ref())?;
             }
 
@@ -1609,7 +1609,7 @@ fn submit_resolved_ir_partitions_replay(
         partial_tv,
     } = options;
 
-    let _tz = crate::tracy_zone!("goldy.submit_resolved_partitions.replay");
+    let _tz = crate::tracy_zone!("ngpu.submit_resolved_partitions.replay");
 
     let fp = if ir_clean {
         cache.as_ref().map(|e| e.fp).unwrap_or_else(|| binding_fingerprint(ir))
@@ -1617,7 +1617,7 @@ fn submit_resolved_ir_partitions_replay(
         binding_fingerprint(ir)
     };
     {
-        let _tz = crate::tracy_zone!("goldy.submit_resolved.build_schedule");
+        let _tz = crate::tracy_zone!("ngpu.submit_resolved.build_schedule");
         get_or_build_schedule(cache, ir, fp);
     }
 
@@ -1634,7 +1634,7 @@ fn submit_resolved_ir_partitions_replay(
     let wave_ranges = &static_plan.wave_ranges;
 
     let partition_fps: Vec<u64> = {
-        let _tz = crate::tracy_zone!("goldy.submit_resolved.partition_fps");
+        let _tz = crate::tracy_zone!("ngpu.submit_resolved.partition_fps");
         let layout_tag = texture_copy_layout_tag(context);
         if ir_clean {
             let schedule = &cache.as_ref().unwrap().schedule;
@@ -1664,7 +1664,7 @@ fn submit_resolved_ir_partitions_replay(
     replay.ensure_partition_vecs(context, wave_ranges.len());
 
     {
-        let _tz = crate::tracy_zone!("goldy.submit_resolved.build_partitions");
+        let _tz = crate::tracy_zone!("ngpu.submit_resolved.build_partitions");
         get_or_build_partitioned_commands(cache, ir, fp, split, ir_clean);
     }
 
@@ -1679,7 +1679,7 @@ fn submit_resolved_ir_partitions_replay(
     let mut result = PartitionSubmitResult::default();
 
     {
-        let _tz = crate::tracy_zone!("goldy.submit_resolved.partition_loop");
+        let _tz = crate::tracy_zone!("ngpu.submit_resolved.partition_loop");
         let mut cross_scratch = CrossSubmitScratch::new();
         let mut boundary = QueueBoundaryState::default();
         let mut part_idx = 0usize;
@@ -1687,7 +1687,7 @@ fn submit_resolved_ir_partitions_replay(
             if let Some(ref merged_static) = static_plan.partitions[part_idx].merged_upload_compute {
                 let stamp_ctx = partition_stamp_context(separate, false, ctx, device_owner);
                 let base_sync = {
-                    let _tz = crate::tracy_zone!("goldy.partition_loop.cross_sync");
+                    let _tz = crate::tracy_zone!("ngpu.partition_loop.cross_sync");
                     cross_sync_for_folded_stamps(
                         &mut cross_scratch,
                         resource_stamps,
@@ -1710,7 +1710,7 @@ fn submit_resolved_ir_partitions_replay(
                 last_tv = if static_plan.partitions[part_idx].can_retain {
                     let merged_fp = merged_compute_render_fp(partition_fps[part_idx], partition_fps[part_idx + 1]);
                     let slot_key = {
-                        let _tz = crate::tracy_zone!("goldy.partition_loop.upload_compute_slot_key");
+                        let _tz = crate::tracy_zone!("ngpu.partition_loop.upload_compute_slot_key");
                         dynamic_partition_slot_key_precomputed(
                             merged_fp,
                             present_slots,
@@ -1723,7 +1723,7 @@ fn submit_resolved_ir_partitions_replay(
                         .as_ref()
                         .is_some_and(|s| s.contains(&slot_key))
                     {
-                        let _tz = crate::tracy_zone!("goldy.resubmit.upload_compute_fused");
+                        let _tz = crate::tracy_zone!("ngpu.resubmit.upload_compute_fused");
                         backend_try_resubmit_retained(session, ctx, slot_key, merged.as_ref())?
                     } else {
                         None
@@ -1733,12 +1733,12 @@ fn submit_resolved_ir_partitions_replay(
                         tv
                     } else {
                         let graph_cmds = {
-                            let _tz = crate::tracy_zone!("goldy.partition_loop.upload_compute_retain_emit");
+                            let _tz = crate::tracy_zone!("ngpu.partition_loop.upload_compute_retain_emit");
                             let merged_waves =
                                 &cache.as_ref().unwrap().schedule.waves[merged_static.wave_range.clone()];
                             analysis::emit_graph_commands_for_waves(ir, merged_waves, Some(&resolver))?
                         };
-                        let _tz = crate::tracy_zone!("goldy.submit_partition.upload_compute_record");
+                        let _tz = crate::tracy_zone!("ngpu.submit_partition.upload_compute_record");
                         ensure_partition_retired_before_rerecord(session, context, replay.partition_last_tv[part_idx])?;
                         let tv = backend_submit_graph_and_retain(session, ctx, &graph_cmds, slot_key, merged.as_ref())?;
                         replay.partition_slot_keys[part_idx]
@@ -1751,10 +1751,10 @@ fn submit_resolved_ir_partitions_replay(
                 } else {
                     let merged_waves = &cache.as_ref().unwrap().schedule.waves[merged_static.wave_range.clone()];
                     let cmds = {
-                        let _tz = crate::tracy_zone!("goldy.partition_loop.upload_compute_emit");
+                        let _tz = crate::tracy_zone!("ngpu.partition_loop.upload_compute_emit");
                         analysis::emit_waves_to_commands(ir, merged_waves, Some(&resolver))?
                     };
-                    let _tz = crate::tracy_zone!("goldy.submit_partition.upload_compute_fused");
+                    let _tz = crate::tracy_zone!("ngpu.submit_partition.upload_compute_fused");
                     backend_submit_standalone(session, ctx, &cmds, merged.as_ref())?
                 };
                 replay.record_merged_last_tvs(part_idx, last_tv);
@@ -1784,14 +1784,14 @@ fn submit_resolved_ir_partitions_replay(
                     schedule.waves[merged_range.clone()].to_vec()
                 };
                 let sync = {
-                    let _tz = crate::tracy_zone!("goldy.partition_loop.cross_sync");
+                    let _tz = crate::tracy_zone!("ngpu.partition_loop.cross_sync");
                     cross_sync_for_stamps(&mut cross_scratch, resource_stamps, ir, ctx, &merged_waves, separate)
                 };
                 let merged = sidecar.merge_sync(sync);
 
                 let cached_key = replay.partition_keys[part_idx];
                 if cached_key == Some(merged_fp) {
-                    let _tz = crate::tracy_zone!("goldy.resubmit.merged");
+                    let _tz = crate::tracy_zone!("ngpu.resubmit.merged");
                     if let Some(tv) = backend_try_resubmit_retained(session, ctx, merged_fp, merged.as_ref())? {
                         last_tv = tv;
                         result.resubmit_hits += 1;
@@ -1803,7 +1803,7 @@ fn submit_resolved_ir_partitions_replay(
                 }
 
                 let graph_cmds = {
-                    let _tz = crate::tracy_zone!("goldy.partition_loop.merged_emit");
+                    let _tz = crate::tracy_zone!("ngpu.partition_loop.merged_emit");
                     let needs_resolver = partition_needs_slot_resolver(ir, &merged_waves, false);
                     analysis::emit_graph_commands_for_waves(
                         ir,
@@ -1811,7 +1811,7 @@ fn submit_resolved_ir_partitions_replay(
                         if needs_resolver { Some(&resolver) } else { None },
                     )?
                 };
-                let _tz = crate::tracy_zone!("goldy.submit_partition.merged_record");
+                let _tz = crate::tracy_zone!("ngpu.submit_partition.merged_record");
                 ensure_partition_retired_before_rerecord(session, context, replay.partition_last_tv[part_idx])?;
                 last_tv = backend_submit_graph_and_retain(session, ctx, &graph_cmds, merged_fp, merged.as_ref())?;
                 replay.install_keys(context, &[part_idx, part_idx + 1], merged_fp);
@@ -1836,7 +1836,7 @@ fn submit_resolved_ir_partitions_replay(
             let needs_resolver = has_present || has_upload_slots;
             let stamp_ctx = partition_stamp_context(separate, has_render, ctx, device_owner);
             let base_sync = {
-                let _tz = crate::tracy_zone!("goldy.partition_loop.cross_sync");
+                let _tz = crate::tracy_zone!("ngpu.partition_loop.cross_sync");
                 cross_sync_for_folded_stamps(
                     &mut cross_scratch,
                     resource_stamps,
@@ -1882,7 +1882,7 @@ fn submit_resolved_ir_partitions_replay(
                 }
                 let cache_entry = cache.as_ref().unwrap();
                 let cmds = {
-                    let _tz = crate::tracy_zone!("goldy.partition_loop.standalone_cmds");
+                    let _tz = crate::tracy_zone!("ngpu.partition_loop.standalone_cmds");
                     partition_standalone_commands(
                         ir,
                         cache_entry,
@@ -1893,7 +1893,7 @@ fn submit_resolved_ir_partitions_replay(
                         if needs_resolver { Some(&resolver) } else { None },
                     )?
                 };
-                let _tz = crate::tracy_zone!("goldy.submit_partition.standalone");
+                let _tz = crate::tracy_zone!("ngpu.submit_partition.standalone");
                 last_tv = backend_submit_standalone(session, ctx, &cmds, merged.as_ref())?;
                 replay.record_last_tv(part_idx, last_tv);
                 boundary.record(separate, has_render, last_tv);
@@ -1922,7 +1922,7 @@ fn submit_resolved_ir_partitions_replay(
                 if has_present && !session.retains_present_partitions() {
                     let cache_entry = cache.as_ref().unwrap();
                     let cmds = {
-                        let _tz = crate::tracy_zone!("goldy.partition_loop.standalone_cmds");
+                        let _tz = crate::tracy_zone!("ngpu.partition_loop.standalone_cmds");
                         partition_standalone_commands(
                             ir,
                             cache_entry,
@@ -1933,7 +1933,7 @@ fn submit_resolved_ir_partitions_replay(
                             Some(&resolver),
                         )?
                     };
-                    let _tz = crate::tracy_zone!("goldy.submit_partition.standalone");
+                    let _tz = crate::tracy_zone!("ngpu.submit_partition.standalone");
                     last_tv = backend_submit_standalone(session, ctx, &cmds, merged.as_ref())?;
                     replay.record_last_tv(part_idx, last_tv);
                     boundary.record(separate, has_render, last_tv);
@@ -1953,7 +1953,7 @@ fn submit_resolved_ir_partitions_replay(
                 }
 
                 let slot_key = {
-                    let _tz = crate::tracy_zone!("goldy.partition_loop.dynamic_slot_key");
+                    let _tz = crate::tracy_zone!("ngpu.partition_loop.dynamic_slot_key");
                     dynamic_partition_slot_key_precomputed(
                         part_fp,
                         present_slots,
@@ -1969,7 +1969,7 @@ fn submit_resolved_ir_partitions_replay(
                     .unwrap_or(false);
 
                 if already_retained {
-                    let _tz = crate::tracy_zone!("goldy.resubmit.slot_variant");
+                    let _tz = crate::tracy_zone!("ngpu.resubmit.slot_variant");
                     if let Some(tv) = backend_try_resubmit_retained(session, ctx, slot_key, merged.as_ref())? {
                         last_tv = tv;
                         result.resubmit_hits += 1;
@@ -1994,7 +1994,7 @@ fn submit_resolved_ir_partitions_replay(
                 }
 
                 let graph_cmds = {
-                    let _tz = crate::tracy_zone!("goldy.partition_loop.retain_cmds");
+                    let _tz = crate::tracy_zone!("ngpu.partition_loop.retain_cmds");
                     partition_graph_commands_for_retain(
                         ir,
                         cache.as_ref().unwrap(),
@@ -2004,7 +2004,7 @@ fn submit_resolved_ir_partitions_replay(
                         Some(&resolver),
                     )
                 };
-                let _tz = crate::tracy_zone!("goldy.submit_partition.slot_record");
+                let _tz = crate::tracy_zone!("ngpu.submit_partition.slot_record");
                 ensure_partition_retired_before_rerecord(session, context, replay.partition_last_tv[part_idx])?;
                 last_tv = backend_submit_graph_and_retain(session, ctx, &graph_cmds, slot_key, merged.as_ref())?;
                 replay.partition_slot_keys[part_idx]
@@ -2033,7 +2033,7 @@ fn submit_resolved_ir_partitions_replay(
 
             let cached_key = replay.partition_keys[part_idx];
             if cached_key == Some(part_fp) {
-                let _tz = crate::tracy_zone!("goldy.resubmit.partition");
+                let _tz = crate::tracy_zone!("ngpu.resubmit.partition");
                 if let Some(tv) = backend_try_resubmit_retained(session, ctx, part_fp, merged.as_ref())? {
                     last_tv = tv;
                     result.resubmit_hits += 1;
@@ -2055,10 +2055,10 @@ fn submit_resolved_ir_partitions_replay(
             }
 
             let graph_cmds = {
-                let _tz = crate::tracy_zone!("goldy.partition_loop.retain_cmds");
+                let _tz = crate::tracy_zone!("ngpu.partition_loop.retain_cmds");
                 partition_graph_commands_for_retain(ir, cache.as_ref().unwrap(), waves, part_idx, has_render, None)
             };
-            let _tz = crate::tracy_zone!("goldy.submit_partition.record");
+            let _tz = crate::tracy_zone!("ngpu.submit_partition.record");
             ensure_partition_retired_before_rerecord(session, context, replay.partition_last_tv[part_idx])?;
             last_tv = backend_submit_graph_and_retain(session, ctx, &graph_cmds, part_fp, merged.as_ref())?;
             replay.install_keys(context, &[part_idx], part_fp);
@@ -2400,14 +2400,14 @@ fn ensure_replay_static_plan(
 ///
 /// On a miss the schedule is built and stored; on a hit it is returned directly.
 fn get_or_build_schedule<'c>(cache: &'c mut Option<CompiledCacheEntry>, ir: &GraphIR, fp: u64) -> &'c CompiledSchedule {
-    let _tz = crate::tracy_zone!("goldy.compile_schedule");
+    let _tz = crate::tracy_zone!("ngpu.compile_schedule");
     if cache.as_ref().is_some_and(|e| e.fp == fp) {
-        tracing::trace!(target: "goldy::schedule_cache", hit = true, fp, "schedule");
+        tracing::trace!(target: "ngpu::schedule_cache", hit = true, fp, "schedule");
         return &cache.as_ref().unwrap().schedule;
     }
     {
-        let _tz = crate::tracy_zone!("goldy.compile_schedule.miss");
-        tracing::trace!(target: "goldy::schedule_cache", hit = false, fp, "schedule");
+        let _tz = crate::tracy_zone!("ngpu.compile_schedule.miss");
+        tracing::trace!(target: "ngpu::schedule_cache", hit = false, fp, "schedule");
         let edges = analysis::build_edges(ir);
         let schedule = analysis::schedule_waves(ir, &edges);
         *cache = Some(CompiledCacheEntry {
@@ -2435,14 +2435,14 @@ fn get_or_build_fresh_plan(
     split: crate::runtime::ComputePartitionSplit,
     fuse_upload_with_compute: bool,
 ) {
-    let _tz = crate::tracy_zone!("goldy.compile_fresh_plan");
+    let _tz = crate::tracy_zone!("ngpu.compile_fresh_plan");
     get_or_build_schedule(cache, ir, fp);
     let needs_build = cache.as_ref().is_none_or(|e| e.fresh_plan.is_none());
     if !needs_build {
-        tracing::trace!(target: "goldy::schedule_cache", hit = true, fp, "fresh_plan");
+        tracing::trace!(target: "ngpu::schedule_cache", hit = true, fp, "fresh_plan");
         return;
     }
-    tracing::trace!(target: "goldy::schedule_cache", hit = false, fp, "fresh_plan");
+    tracing::trace!(target: "ngpu::schedule_cache", hit = false, fp, "fresh_plan");
     let entry = cache.as_mut().unwrap();
     let ranges = analysis::partition_wave_ranges(ir, &entry.schedule, split);
     let mut plan = Vec::with_capacity(ranges.len());
@@ -2476,14 +2476,14 @@ fn get_or_build_partitioned_commands(
     split: crate::runtime::ComputePartitionSplit,
     ir_clean: bool,
 ) {
-    let _tz = crate::tracy_zone!("goldy.compile_partitioned");
+    let _tz = crate::tracy_zone!("ngpu.compile_partitioned");
 
     let needs_schedule = match cache.as_ref() {
         Some(e) => e.fp != fp,
         None => true,
     };
     if needs_schedule {
-        let _tz = crate::tracy_zone!("goldy.compile_partitioned.schedule_rebuild");
+        let _tz = crate::tracy_zone!("ngpu.compile_partitioned.schedule_rebuild");
         let edges = analysis::build_edges(ir);
         let schedule = analysis::schedule_waves(ir, &edges);
         *cache = Some(CompiledCacheEntry {
@@ -2499,7 +2499,7 @@ fn get_or_build_partitioned_commands(
     }
 
     if ir_clean && cache.as_ref().is_some_and(|entry| entry.partitioned_commands.is_some()) {
-        tracing::trace!(target: "goldy::schedule_cache", hit = true, fp, "partitioned_commands");
+        tracing::trace!(target: "ngpu::schedule_cache", hit = true, fp, "partitioned_commands");
         return;
     }
 
@@ -2508,10 +2508,10 @@ fn get_or_build_partitioned_commands(
         .as_ref()
         .is_none_or(|e| e.partitioned_commands.is_none() || e.emission_fp != emission_fp);
 
-    tracing::trace!(target: "goldy::schedule_cache", hit = !needs_build, fp, "partitioned_commands");
+    tracing::trace!(target: "ngpu::schedule_cache", hit = !needs_build, fp, "partitioned_commands");
 
     if !needs_build {
-        let _tz = crate::tracy_zone!("goldy.compile_partitioned.hit_refresh");
+        let _tz = crate::tracy_zone!("ngpu.compile_partitioned.hit_refresh");
         let entry = cache.as_mut().unwrap();
         if let Some(parts) = entry.partitioned_commands.as_mut() {
             for &(part_idx, cmd_idx, node_idx) in &entry.partitioned_upload_remap {
@@ -2533,7 +2533,7 @@ fn get_or_build_partitioned_commands(
         return;
     }
 
-    let _tz = crate::tracy_zone!("goldy.compile_partitioned.miss_emit");
+    let _tz = crate::tracy_zone!("ngpu.compile_partitioned.miss_emit");
     let entry = cache.as_mut().unwrap();
     let wave_ranges = analysis::partition_wave_ranges(ir, &entry.schedule, split);
 

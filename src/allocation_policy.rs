@@ -6,7 +6,7 @@
 //! # Test coverage
 //!
 //! Byte-level tracking and budget enforcement are tested here and in
-//! [`goldy::vram_allocator`](crate::vram_allocator) (see the `allocation_policy` test
+//! [`ngpu::vram_allocator`](crate::vram_allocator) (see the `allocation_policy` test
 //! module).
 
 use std::sync::atomic::{AtomicI64, Ordering};

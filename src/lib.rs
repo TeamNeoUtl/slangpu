@@ -1,18 +1,18 @@
-//! # Goldy
+//! # Ngpu
 //!
 //! A GPU library targeting Vulkan 1.4+, DX12, and Metal.
 //!
 //! ## Quick Start
 //!
 //! ```rust,no_run
-//! use goldy::{Instance, DeviceType};
+//! use ngpu::{Instance, DeviceType};
 //!
 //! let instance = Instance::new().unwrap();
 //! let adapter = instance.request_adapter(&Default::default()).unwrap();
 //! let runtime = adapter.request_runtime(&Default::default()).unwrap();
 //! ```
 
-extern crate self as goldy;
+extern crate self as ngpu;
 
 pub mod accel;
 pub(crate) mod backend;
@@ -73,7 +73,7 @@ pub mod transient_pool;
 pub(crate) mod vram_allocator;
 pub use allocation_policy::BudgetPolicy;
 pub use context::ContextGpuTiming;
-pub use error::GoldyError;
+pub use error::NgpuError;
 #[cfg(feature = "graphics")]
 pub use exchange::{Claim, PendingClaim, SurfaceExchange};
 pub use exchange::{DepositTarget, DepositTransaction, HostSink, MemoryExchange};
@@ -298,7 +298,7 @@ pub mod test_support {
     }
 
     /// Block until `ctx` reaches `epoch` (tests only).
-    pub fn wait_until(ctx: &crate::Context, epoch: u64) -> Result<(), crate::GoldyError> {
+    pub fn wait_until(ctx: &crate::Context, epoch: u64) -> Result<(), crate::NgpuError> {
         ctx.wait_until(epoch)
     }
 
@@ -359,7 +359,7 @@ pub mod test_support {
     }
 
     impl SerialGpuRuntime {
-        /// Default adapter (`RequestAdapterOptions::default`, honors `GOLDY_DX12_FORCE_WARP`).
+        /// Default adapter (`RequestAdapterOptions::default`, honors `NGPU_DX12_FORCE_WARP`).
         pub fn new() -> Self {
             Self::from_adapter_factory(|instance| {
                 instance
@@ -368,7 +368,7 @@ pub mod test_support {
             })
         }
 
-        /// Prefer an adapter of `preferred` type, unless `GOLDY_DX12_FORCE_WARP=1` (then WARP).
+        /// Prefer an adapter of `preferred` type, unless `NGPU_DX12_FORCE_WARP=1` (then WARP).
         pub fn preferring(preferred: DeviceType) -> Self {
             Self::from_adapter_factory(|instance| {
                 if env_force_warp() && instance.backend_type() == BackendType::Dx12 {
@@ -422,7 +422,7 @@ pub mod test_support {
     /// Thread-local pin for retained command-buffer reuse (see `validation_env`).
     ///
     /// Retention-asserting tests must call [`Self::force_enabled`] so a developer
-    /// shell with `GOLDY_DISABLE_CB_REUSE=1` cannot flip the suite. Disable-path
+    /// shell with `NGPU_DISABLE_CB_REUSE=1` cannot flip the suite. Disable-path
     /// tests call [`Self::force_disabled`]. Cleared on drop.
     pub struct CbReuseOverride {
         _private: (),

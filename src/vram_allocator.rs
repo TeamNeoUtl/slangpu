@@ -1,7 +1,7 @@
 //! Unified GPU memory allocation interface.
 //!
 //! [`VramAllocator`] is the single customization point for *where* GPU memory comes from.
-//! It sits below Goldy's pooling layers; every allocation that goes through a
+//! It sits below Ngpu's pooling layers; every allocation that goes through a
 //! `Runtime::alloc_buffer` / `Runtime::alloc_buffer_with_capacity` / `Runtime::alloc_texture`
 //! method passes through the installed allocator:
 //!

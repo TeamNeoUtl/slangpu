@@ -4,7 +4,7 @@
 //!
 //! Run with: cargo run --example `multi_window`
 
-use goldy::{
+use ngpu::{
     shaders, Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease,
     LeaseRenderTarget, MemoryExchange, NodeAccess, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions,
     RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat,
@@ -129,7 +129,7 @@ use winit::{
     keyboard::{Key, NamedKey},
     window::{Window, WindowAttributes, WindowId},
 };
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct QuadVertex {
         position: [f32; 2],
         uv: [f32; 2],
@@ -205,7 +205,7 @@ impl EffectType {
 
 struct WindowState {
     window: Option<Arc<Window>>,
-    ctx: goldy::Context,
+    ctx: ngpu::Context,
     surface: Option<SurfaceExchange>,
     present: Option<Transaction>,
     capture: Option<CaptureDump>,
@@ -226,7 +226,7 @@ struct WindowState {
 
 impl WindowState {
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -311,8 +311,8 @@ impl WindowState {
 
     fn windowed(
         window: Arc<Window>,
-        ctx: &goldy::Context,
-        device: &Arc<goldy::Runtime>,
+        ctx: &ngpu::Context,
+        device: &Arc<ngpu::Runtime>,
         effect_type: EffectType,
     ) -> anyhow::Result<Self> {
         let surface = SurfaceExchange::new(ctx, window.as_ref(), SurfaceConfig::default())?;
@@ -358,8 +358,8 @@ impl WindowState {
     }
 
     fn capture_panel(
-        ctx: &goldy::Context,
-        device: &Arc<goldy::Runtime>,
+        ctx: &ngpu::Context,
+        device: &Arc<ngpu::Runtime>,
         effect_type: EffectType,
         width: u32,
         height: u32,
@@ -453,7 +453,7 @@ impl WindowState {
         self.time_multiplier = 1.0;
     }
 
-    fn render(&mut self, _ctx: &goldy::Context) -> anyhow::Result<()> {
+    fn render(&mut self, _ctx: &ngpu::Context) -> anyhow::Result<()> {
         if let Some(window) = &self.window {
             let size = window.inner_size();
             if size.width == 0 || size.height == 0 {
@@ -495,8 +495,8 @@ impl WindowState {
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     windows: HashMap<WindowId, WindowState>,
     effects_to_create: Vec<EffectType>,
     frame_count: u32,
@@ -526,7 +526,7 @@ impl App {
         let ctx = self.ctx.as_ref().unwrap();
 
         let attrs = WindowAttributes::default()
-            .with_title(format!("Goldy - {}", effect_type.title()))
+            .with_title(format!("Ngpu - {}", effect_type.title()))
             .with_inner_size(LogicalSize::new(500, 500))
             .with_position(winit::dpi::LogicalPosition::new(position.0, position.1))
             .with_visible(false);
@@ -677,7 +677,7 @@ impl Drop for App {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -730,7 +730,7 @@ fn main() -> anyhow::Result<()> {
         return capture_panels();
     }
 
-    println!("Goldy Multi-Window Example (Scheme + Present)");
+    println!("Ngpu Multi-Window Example (Scheme + Present)");
     println!("Three windows, three effects, independent controls:");
     println!();
     println!("  Plasma:    Space=pause     Click/R=reset");

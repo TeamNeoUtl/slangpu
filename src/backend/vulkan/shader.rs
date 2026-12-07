@@ -144,9 +144,9 @@ pub(super) fn ensure_stage_compiled(
     if (devices
         .get(&device_handle)
         .is_some_and(|ld| ld.ray_query || ld.ray_tracing_pipelines))
-        && extra_define_refs.iter().all(|(k, _)| *k != "GOLDY_RAY_QUERY")
+        && extra_define_refs.iter().all(|(k, _)| *k != "NGPU_RAY_QUERY")
     {
-        extra_define_refs.push(("GOLDY_RAY_QUERY", "1"));
+        extra_define_refs.push(("NGPU_RAY_QUERY", "1"));
     }
 
     let result = slang_compiler
@@ -179,7 +179,7 @@ pub(super) fn ensure_stage_compiled(
 
     tracing::debug!("Compiled {} ({} SPIR-V words)", entry_point_name, spirv_u32.len());
 
-    if let Ok(dump_dir) = std::env::var("GOLDY_DUMP_SHADERS") {
+    if let Ok(dump_dir) = std::env::var("NGPU_DUMP_SHADERS") {
         use std::io::Write;
         let dir = std::path::Path::new(&dump_dir);
         let _ = std::fs::create_dir_all(dir);
@@ -285,7 +285,7 @@ pub(super) fn seed_compute_stage(
 
     tracing::debug!("Seeded compute shader ({} SPIR-V words)", spirv_u32.len());
 
-    if let Ok(dump_dir) = std::env::var("GOLDY_DUMP_SHADERS") {
+    if let Ok(dump_dir) = std::env::var("NGPU_DUMP_SHADERS") {
         use std::io::Write;
         let dir = std::path::Path::new(&dump_dir);
         let _ = std::fs::create_dir_all(dir);

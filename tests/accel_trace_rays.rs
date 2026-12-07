@@ -4,7 +4,7 @@ mod submission;
 #[cfg(feature = "gpu")]
 mod imp {
     use crate::submission::{skip_dx12_warp_ray_tracing, submission_context};
-    use goldy::{
+    use ngpu::{
         types::{BackendType, BufferFlags},
         AccelInstance, AccelerationStructure, BufferKind, Instance, NodeAccess, RayTracingPipeline,
         RayTracingPipelineDesc, RequestAdapterOptions, Runtime, RuntimeDescriptor, Scheme, ShaderModule,
@@ -36,10 +36,10 @@ mod imp {
     }
 
     const TRACE_SLANG: &str = r"
-import goldy_exp;
+import ngpu_std;
 struct HitPayload { uint hit; }
 
-[goldy_raygen]
+[ngpu_raygen]
 void rgen_main(Accel scene, Scattered<uint> hits, DispatchRaysIndex idx)
 {
     RayDesc ray;
@@ -52,10 +52,10 @@ void rgen_main(Accel scene, Scattered<uint> hits, DispatchRaysIndex idx)
     hits[idx.x] = p.hit;
 }
 
-[goldy_miss]
+[ngpu_miss]
 void rmiss_main(inout HitPayload p) { p.hit = 0; }
 
-[goldy_closesthit]
+[ngpu_closesthit]
 void rchit_main(inout HitPayload p) { p.hit = 1; }
 ";
 
@@ -130,10 +130,10 @@ void rchit_main(inout HitPayload p) { p.hit = 1; }
     }
 
     const LARGE_PAYLOAD_SLANG: &str = r"
-import goldy_exp;
+import ngpu_std;
 struct HitPayload { uint hit; uint a; uint b; uint c; uint d; }
 
-[goldy_raygen]
+[ngpu_raygen]
 void rgen_main(Accel scene, Scattered<uint> hits, DispatchRaysIndex idx)
 {
     RayDesc ray;
@@ -146,7 +146,7 @@ void rgen_main(Accel scene, Scattered<uint> hits, DispatchRaysIndex idx)
     hits[idx.x] = p.hit + p.a + p.b + p.c + p.d;
 }
 
-[goldy_miss]
+[ngpu_miss]
 void rmiss_main(inout HitPayload p) {
     p.hit = 0;
     p.a = 0;
@@ -155,7 +155,7 @@ void rmiss_main(inout HitPayload p) {
     p.d = 0;
 }
 
-[goldy_closesthit]
+[ngpu_closesthit]
 void rchit_main(inout HitPayload p) {
     p.hit = 1;
     p.a = 0;

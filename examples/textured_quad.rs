@@ -1,11 +1,11 @@
 //! Textured quad example — stage-local resources, automatic payload linking, named draw bindings.
 //!
 //! The vertex stage has no bindless resources; the fragment stage declares `tex` and `smp`.
-//! Goldy links `FullscreenVarying` and binds resources by pipeline name.
+//! Ngpu links `FullscreenVarying` and binds resources by pipeline name.
 //!
 //! Run with: cargo run --example `textured_quad`
 
-use goldy::{
+use ngpu::{
     types::{AddressMode, FilterMode, SamplerDesc, TextureFlags, TextureFormat, TextureKind},
     Buffer, BufferKind, Color, Instance, Lease, LeaseRenderTarget, NodeAccess, Parcel, RenderPipeline,
     RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Sampler, Scheme, ShaderBinding, ShaderModule,
@@ -24,14 +24,14 @@ mod common;
 use common::CaptureDump;
 
 const TEXTURED_SHADER: &str = r"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_vertex]
+[ngpu_vertex]
 FullscreenVarying vs_main(FullscreenVertex input) {
     return vs_fullscreen(input);
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(Interpolated<float4> tex, Filter smp, FullscreenVarying input) : SV_Target {
     return tex.Sample(smp, input.uv);
 }
@@ -87,8 +87,8 @@ const QUAD_VERTICES: [Vertex2DUv; 6] = [
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     pipeline: Option<RenderPipeline>,
     shader: Option<ShaderModule>,
     window: Option<Arc<Window>>,
@@ -129,7 +129,7 @@ impl App {
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -348,7 +348,7 @@ impl Drop for App {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -360,7 +360,7 @@ impl ApplicationHandler for App {
             let window = Arc::new(
                 event_loop
                     .create_window(common::hidden_window(
-                        "Goldy - Textured Quad (Scheme + Present)",
+                        "Ngpu - Textured Quad (Scheme + Present)",
                         800,
                         800,
                     ))
@@ -422,7 +422,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Textured Quad Example (Scheme + Present)");
+    println!("Ngpu Textured Quad Example (Scheme + Present)");
     println!("Press Escape to exit");
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);

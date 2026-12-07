@@ -4,7 +4,7 @@
 //!
 //! Run with: cargo run --example `solid_cube`
 
-use goldy::{
+use ngpu::{
     Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, IndexFormat, Instance, Lease,
     LeaseRenderTarget, MemoryExchange, NodeAccess, PrimitiveTopology, RenderPipeline, RenderPipelineDesc,
     RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
@@ -125,8 +125,8 @@ const MAX_CUBE_INDICES: usize = 36;
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     pipeline: Option<RenderPipeline>,
     shader: Option<ShaderModule>,
     vertex_parcel: Option<Buffer>,
@@ -173,7 +173,7 @@ impl App {
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -260,7 +260,7 @@ impl App {
             )
         };
 
-        let shader = ShaderModule::from_slang(&device, goldy::shader::builtins::VERTEX_COLOR_2D)?;
+        let shader = ShaderModule::from_slang(&device, ngpu::shader::builtins::VERTEX_COLOR_2D)?;
         let pipeline = Self::create_pipeline(&device, &shader, format)?;
 
         let vertex_parcel = device.acquire_buffer_sized::<Vertex2D>(
@@ -432,7 +432,7 @@ impl Drop for App {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -443,7 +443,7 @@ impl ApplicationHandler for App {
         if self.window.is_none() {
             let window = Arc::new(
                 event_loop
-                    .create_window(common::hidden_window("Goldy - Solid Cube (Scheme + Present)", 800, 800))
+                    .create_window(common::hidden_window("Ngpu - Solid Cube (Scheme + Present)", 800, 800))
                     .unwrap(),
             );
             self.window = Some(window.clone());
@@ -502,7 +502,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Solid Cube Example (Scheme + Present) - Press Escape to exit");
+    println!("Ngpu Solid Cube Example (Scheme + Present) - Press Escape to exit");
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop.run_app(&mut App::new()?)?;

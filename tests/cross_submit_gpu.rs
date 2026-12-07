@@ -16,7 +16,7 @@ mod imp {
 
     use crate::submission::submission_context;
     use crate::upload;
-    use goldy::{
+    use ngpu::{
         BackendType, BufferKind, ComputePipeline, Context, Instance, NodeAccess, Parcel, RequestAdapterOptions,
         Runtime, RuntimeDescriptor, Scheme, ShaderModule, Submission,
     };
@@ -34,32 +34,32 @@ mod imp {
     }
 
     const INC_SHADER: &str = r"
-import goldy_exp;
-[goldy_compute][numthreads(1,1,1)]
+import ngpu_std;
+[ngpu_compute][numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) {
     buf[id.x] = buf[id.x] + 1u;
 }
 ";
 
     const READ_SHADER: &str = r"
-import goldy_exp;
-[goldy_compute][numthreads(1,1,1)]
+import ngpu_std;
+[ngpu_compute][numthreads(1,1,1)]
 void cs_main(BufRO<uint> buf, ThreadId id) {
     let _ = buf[id.x];
 }
 ";
 
     const OVERWRITE_SHADER: &str = r"
-import goldy_exp;
-[goldy_compute][numthreads(1,1,1)]
+import ngpu_std;
+[ngpu_compute][numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) {
     buf[id.x] = 42u;
 }
 ";
 
     const COPY_SHADER: &str = r"
-import goldy_exp;
-[goldy_compute][numthreads(1,1,1)]
+import ngpu_std;
+[ngpu_compute][numthreads(1,1,1)]
 void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
     dst[id.x] = src[id.x];
 }
@@ -478,7 +478,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
     /// Per-parcel cross-submit tracking: a scheme that reads field B must not be
     /// topology-dirtied when another scheme repeatedly writes disjoint field A.
     fn partitioned_buffer_disjoint_ranges_no_cross_submit_hazard(device: &Runtime) {
-        use goldy::{field, Init};
+        use ngpu::{field, Init};
 
         let ctx = submission_context(device);
         let inc_shader = ShaderModule::from_slang(device, INC_SHADER).expect("shader");
@@ -521,8 +521,8 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             return;
         }
 
-        use goldy::types::BufferFlags;
-        use goldy::Buffer;
+        use ngpu::types::BufferFlags;
+        use ngpu::Buffer;
 
         let ctx = submission_context(device);
         let pool = &device;
@@ -539,7 +539,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             .copy_buffer_parcel(staging.whole(), 0, dest.whole(), 0, 16)
             .expect("copy");
         let mut first = scheme.submit().expect("record");
-        let first_tv = goldy::test_support::submission_epoch(&first);
+        let first_tv = ngpu::test_support::submission_epoch(&first);
         assert_eq!(read_u32(&mut first, &dest), 0, "initial dest must be zero");
 
         let new_bytes: Box<[u8]> = Box::from([7u8, 0, 0, 0, 7u8, 0, 0, 0, 7u8, 0, 0, 0, 7u8, 0, 0, 0]);
@@ -554,7 +554,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             "second submit must be a retained hit"
         );
         assert!(
-            goldy::test_support::submission_epoch(&second) > first_tv,
+            ngpu::test_support::submission_epoch(&second) > first_tv,
             "resubmit must advance the timeline"
         );
         assert_eq!(

@@ -17,7 +17,7 @@ use crate::types::{
 };
 use windows::Win32::Graphics::{Direct3D, Direct3D12, Dxgi};
 
-/// Convert Goldy TextureFormat to DXGI format.
+/// Convert Ngpu TextureFormat to DXGI format.
 pub fn format_to_dxgi(format: TextureFormat) -> Dxgi::Common::DXGI_FORMAT {
     match format {
         TextureFormat::R8Unorm => Dxgi::Common::DXGI_FORMAT_R8_UNORM,
@@ -31,7 +31,7 @@ pub fn format_to_dxgi(format: TextureFormat) -> Dxgi::Common::DXGI_FORMAT {
     }
 }
 
-/// Convert DXGI format to Goldy TextureFormat.
+/// Convert DXGI format to Ngpu TextureFormat.
 pub fn dxgi_to_format(format: Dxgi::Common::DXGI_FORMAT) -> Option<TextureFormat> {
     match format {
         Dxgi::Common::DXGI_FORMAT_R8_UNORM => Some(TextureFormat::R8Unorm),
@@ -46,7 +46,7 @@ pub fn dxgi_to_format(format: Dxgi::Common::DXGI_FORMAT) -> Option<TextureFormat
     }
 }
 
-/// Convert Goldy VertexFormat to DXGI format.
+/// Convert Ngpu VertexFormat to DXGI format.
 pub fn vertex_format_to_dxgi(format: VertexFormat) -> Dxgi::Common::DXGI_FORMAT {
     match format {
         VertexFormat::Float32 => Dxgi::Common::DXGI_FORMAT_R32_FLOAT,
@@ -60,7 +60,7 @@ pub fn vertex_format_to_dxgi(format: VertexFormat) -> Dxgi::Common::DXGI_FORMAT 
     }
 }
 
-/// Convert Goldy PrimitiveTopology to D3D12 topology.
+/// Convert Ngpu PrimitiveTopology to D3D12 topology.
 pub fn topology_to_d3d12(topology: PrimitiveTopology) -> Direct3D::D3D_PRIMITIVE_TOPOLOGY {
     match topology {
         PrimitiveTopology::PointList => Direct3D::D3D_PRIMITIVE_TOPOLOGY_POINTLIST,
@@ -71,7 +71,7 @@ pub fn topology_to_d3d12(topology: PrimitiveTopology) -> Direct3D::D3D_PRIMITIVE
     }
 }
 
-/// Convert Goldy PrimitiveTopology to D3D12 topology type for PSO.
+/// Convert Ngpu PrimitiveTopology to D3D12 topology type for PSO.
 pub fn topology_type_to_d3d12(topology: PrimitiveTopology) -> Direct3D12::D3D12_PRIMITIVE_TOPOLOGY_TYPE {
     match topology {
         PrimitiveTopology::PointList => Direct3D12::D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT,
@@ -82,7 +82,7 @@ pub fn topology_type_to_d3d12(topology: PrimitiveTopology) -> Direct3D12::D3D12_
     }
 }
 
-/// Convert Goldy IndexFormat to DXGI index format.
+/// Convert Ngpu IndexFormat to DXGI index format.
 pub fn index_format_to_dxgi(format: IndexFormat) -> Dxgi::Common::DXGI_FORMAT {
     match format {
         IndexFormat::Uint16 => Dxgi::Common::DXGI_FORMAT_R16_UINT,
@@ -104,7 +104,7 @@ pub fn vendor_name(vendor_id: u32) -> &'static str {
     }
 }
 
-/// Map DXGI adapter flags to Goldy DeviceType.
+/// Map DXGI adapter flags to Ngpu DeviceType.
 pub fn device_type_from_flags(flags: Dxgi::DXGI_ADAPTER_FLAG) -> crate::types::DeviceType {
     if flags.contains(Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE) {
         crate::types::DeviceType::Cpu
@@ -113,7 +113,7 @@ pub fn device_type_from_flags(flags: Dxgi::DXGI_ADAPTER_FLAG) -> crate::types::D
     }
 }
 
-/// Convert Goldy DepthFormat to DXGI format.
+/// Convert Ngpu DepthFormat to DXGI format.
 pub fn depth_format_to_dxgi(format: DepthFormat) -> Dxgi::Common::DXGI_FORMAT {
     match format {
         DepthFormat::Depth16Unorm => Dxgi::Common::DXGI_FORMAT_D16_UNORM,
@@ -124,7 +124,7 @@ pub fn depth_format_to_dxgi(format: DepthFormat) -> Dxgi::Common::DXGI_FORMAT {
     }
 }
 
-/// Convert Goldy CompareFunction to D3D12 comparison func.
+/// Convert Ngpu CompareFunction to D3D12 comparison func.
 pub fn compare_to_d3d12(compare: CompareFunction) -> Direct3D12::D3D12_COMPARISON_FUNC {
     match compare {
         CompareFunction::Never => Direct3D12::D3D12_COMPARISON_FUNC_NEVER,
@@ -138,7 +138,7 @@ pub fn compare_to_d3d12(compare: CompareFunction) -> Direct3D12::D3D12_COMPARISO
     }
 }
 
-/// Convert Goldy FilterMode to D3D12 filter.
+/// Convert Ngpu FilterMode to D3D12 filter.
 pub fn filter_to_d3d12(min: FilterMode, mag: FilterMode, mip: FilterMode) -> Direct3D12::D3D12_FILTER {
     match (min, mag, mip) {
         (FilterMode::Nearest, FilterMode::Nearest, FilterMode::Nearest) => Direct3D12::D3D12_FILTER_MIN_MAG_MIP_POINT,
@@ -164,7 +164,7 @@ pub fn filter_to_d3d12(min: FilterMode, mag: FilterMode, mip: FilterMode) -> Dir
     }
 }
 
-/// Convert Goldy AddressMode to D3D12 texture address mode.
+/// Convert Ngpu AddressMode to D3D12 texture address mode.
 pub fn address_mode_to_d3d12(mode: AddressMode) -> Direct3D12::D3D12_TEXTURE_ADDRESS_MODE {
     match mode {
         AddressMode::ClampToEdge => Direct3D12::D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
@@ -246,13 +246,13 @@ pub(super) fn execute_preallocated_context_submit(
 ) -> Result<()> {
     let _guard = queue_lock.lock().unwrap();
     if !queue_waits.is_empty() {
-        let _tz = crate::tracy_zone!("goldy.submit_worker.dx12.queue_wait");
+        let _tz = crate::tracy_zone!("ngpu.submit_worker.dx12.queue_wait");
         for (fence, value) in queue_waits {
             unsafe { queue.Wait(fence, *value).context("cross-submit GPU queue Wait")? };
         }
     }
     {
-        let _tz = crate::tracy_zone!("goldy.submit_worker.dx12.execute_and_signal");
+        let _tz = crate::tracy_zone!("ngpu.submit_worker.dx12.execute_and_signal");
         unsafe {
             queue.ExecuteCommandLists(command_lists);
         }

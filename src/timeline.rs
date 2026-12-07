@@ -202,7 +202,7 @@ pub struct ResourceSync {
     /// Stored as `u8` to avoid a circular module dependency (`timeline` ↔ `task_graph`).
     /// Callers in `task_graph` cast this to `UsageKindFlags` via `from_bits_truncate`.
     pub last_write_kinds: SmallContextMap<u8>,
-    /// Last Goldy-scheduled read on `ctx` (submit-path [`Self::record_read`]).
+    /// Last Ngpu-scheduled read on `ctx` (submit-path [`Self::record_read`]).
     pub last_reads: ReferenceTable,
     /// Last read epoch delivered by an exercised claim on `ctx` (promise fold-in on
     /// [`Self::record_foreign_read`]) — e.g. present easement expiry from `TID_PRESENT`.
@@ -240,7 +240,7 @@ impl ResourceSync {
         }
     }
 
-    /// Record a read from Goldy-scheduled submit work on `ctx`.
+    /// Record a read from Ngpu-scheduled submit work on `ctx`.
     pub fn record_read(&mut self, ctx: ContextHandle, tv: TimelineValue) {
         mark_reference(&mut self.last_reads, ctx, tv);
     }

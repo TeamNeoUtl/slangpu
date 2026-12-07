@@ -7,7 +7,7 @@
 mod digital_clock_shared;
 
 use digital_clock_shared::{generate_clock_vertices, ClockState, ClockVertex, TimeData};
-use goldy::{
+use ngpu::{
     Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease, LeaseRenderTarget,
     MemoryExchange, NodeAccess, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme,
     ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction, VertexBufferLayout,
@@ -60,8 +60,8 @@ fn clock_vertex_layout() -> VertexBufferLayout {
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     pipeline: Option<RenderPipeline>,
     shader: Option<ShaderModule>,
     vertex_parcel: Option<Buffer>,
@@ -113,7 +113,7 @@ impl App {
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -374,7 +374,7 @@ impl Drop for App {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -383,11 +383,7 @@ impl Drop for App {
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
-            let attrs = common::hidden_window(
-                "Goldy - Clock (Scheme + Present, Space: pause, Click: color)",
-                1280,
-                720,
-            );
+            let attrs = common::hidden_window("Ngpu - Clock (Scheme + Present, Space: pause, Click: color)", 1280, 720);
 
             let window = Arc::new(event_loop.create_window(attrs).unwrap());
             self.window = Some(window.clone());
@@ -456,7 +452,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Clock Example (retained scheme)");
+    println!("Ngpu Clock Example (retained scheme)");
     println!("==================================================================");
     println!("Controls:");
     println!("  Space - Toggle pause");

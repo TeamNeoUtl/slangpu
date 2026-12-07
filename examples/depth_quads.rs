@@ -5,7 +5,7 @@
 //!
 //! Run with: cargo run --example `depth_quads`
 
-use goldy::{
+use ngpu::{
     Buffer, BufferFlags, BufferKind, Color, CompareFunction, DepositTarget, DepositTransaction, DepthFormat,
     DepthStencilState, Instance, Lease, LeaseRenderTarget, MemoryExchange, NodeAccess, RenderPipeline,
     RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange,
@@ -22,7 +22,7 @@ use winit::{
 mod common;
 use common::CaptureDump;
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct DepthVertex {
         position: [f32; 3],
         color: [f32; 4],
@@ -55,8 +55,8 @@ const fn quad_verts(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, r: f32, g: f32, 
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     pipeline: Option<RenderPipeline>,
     shader: Option<ShaderModule>,
     warm_parcel: Option<Buffer>,
@@ -99,7 +99,7 @@ impl App {
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -139,7 +139,7 @@ impl App {
     }
 
     fn bind_uploads(
-        ctx: &goldy::Context,
+        ctx: &ngpu::Context,
         scheme: &mut Scheme,
         warm_parcel: &Buffer,
         cool_parcel: &Buffer,
@@ -319,7 +319,7 @@ impl Drop for App {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -330,11 +330,7 @@ impl ApplicationHandler for App {
         if self.window.is_none() {
             let window = Arc::new(
                 event_loop
-                    .create_window(common::hidden_window(
-                        "Goldy - Depth Quads (Scheme + Present)",
-                        900,
-                        600,
-                    ))
+                    .create_window(common::hidden_window("Ngpu - Depth Quads (Scheme + Present)", 900, 600))
                     .unwrap(),
             );
             self.window = Some(window.clone());
@@ -395,7 +391,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Depth Quads Example (Scheme + Present)");
+    println!("Ngpu Depth Quads Example (Scheme + Present)");
     println!("Press Escape or close window to exit.\n");
 
     let event_loop = EventLoop::new()?;

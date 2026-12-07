@@ -108,7 +108,7 @@ fn apply_host_sidecar_before_gpu(
     buffers: &SharedBufferTable,
     deferred_writes: &[DeferredHostWrite],
 ) -> Result<()> {
-    let _tz = crate::tracy_zone!("goldy.vk.pending_submit.apply_host_sidecar_before_gpu");
+    let _tz = crate::tracy_zone!("ngpu.vk.pending_submit.apply_host_sidecar_before_gpu");
     for wait in host_waits {
         let info = vk::SemaphoreWaitInfo::default()
             .semaphores(std::slice::from_ref(&wait.semaphore))
@@ -150,7 +150,7 @@ pub(super) fn vulkan_drain_context_deletion_up_to(
     sc: &SharedSubmissionContext,
     completed: u64,
 ) {
-    let _tz = crate::tracy_zone!("goldy.submit.vk.deletion_drain");
+    let _tz = crate::tracy_zone!("ngpu.submit.vk.deletion_drain");
     vulkan_post_signal_cleanup(ld, contexts, device_handle, sc, completed);
 }
 
@@ -163,12 +163,12 @@ pub(super) fn vulkan_drain_pending_gpu_profiles_up_to(
     if sc.pending_gpu_profiles.is_empty() {
         return;
     }
-    let _tz = crate::tracy_zone!("goldy.gpu_profile_readback");
+    let _tz = crate::tracy_zone!("ngpu.gpu_profile_readback");
     let (ready, pending): (Vec<_>, Vec<_>) = sc.pending_gpu_profiles.drain(..).partition(|(tv, _)| *tv <= completed);
     sc.pending_gpu_profiles = pending;
     for (tv, prof) in ready {
         if let Err(e) = unsafe { super::compute::vulkan_readback_gpu_profile(&ld.device, tv, prof.prof) } {
-            tracing::warn!("GOLDY_GPU_PROFILE: Vulkan readback failed: {e}");
+            tracing::warn!("NGPU_GPU_PROFILE: Vulkan readback failed: {e}");
         }
         let _ = (prof.ctx, prof.cmd);
     }
@@ -183,7 +183,7 @@ pub(super) fn vulkan_finish_staging_after_enqueue(
     if !staging_belt_finish && texture_staging_entries.is_empty() {
         return;
     }
-    let _tz = crate::tracy_zone!("goldy.submit.vk.staging_finish");
+    let _tz = crate::tracy_zone!("ngpu.submit.vk.staging_finish");
     let mut sc_guard = sc.lock().unwrap();
     if staging_belt_finish {
         sc_guard.staging_belt.finish(signal_value);
@@ -215,7 +215,7 @@ pub(super) struct VulkanGpuProfileWork {
 
 impl PendingSubmit for VulkanQueueSubmitPending {
     fn execute(self: Box<Self>) -> Result<()> {
-        let _tz = crate::tracy_zone!("goldy.submit_worker.vk.queue_submit");
+        let _tz = crate::tracy_zone!("ngpu.submit_worker.vk.queue_submit");
         apply_host_sidecar_before_gpu(&self.ld, &self.host_waits, &self.buffers, &self.deferred_host_writes)?;
         let wait_infos: Vec<vk::SemaphoreSubmitInfo> = self
             .wait_semaphores
@@ -229,7 +229,7 @@ impl PendingSubmit for VulkanQueueSubmitPending {
             .collect();
         let queue_submit_result = {
             let _queue_guard = self.queue_lock.lock().unwrap();
-            let _submit = crate::tracy_zone!("goldy.submit_worker.vk.queue_submit2");
+            let _submit = crate::tracy_zone!("ngpu.submit_worker.vk.queue_submit2");
             match (self.cmd, wait_infos.is_empty()) {
                 (Some(cmd), true) => {
                     let cmd_info = vk::CommandBufferSubmitInfo::default().command_buffer(cmd);
@@ -328,7 +328,7 @@ struct VulkanPresentCopyPendingSubmit {
 
 impl PendingSubmit for VulkanPresentCopyPendingSubmit {
     fn execute(self: Box<Self>) -> Result<()> {
-        let _tz = crate::tracy_zone!("goldy.submit_worker.vk.present_copy");
+        let _tz = crate::tracy_zone!("ngpu.submit_worker.vk.present_copy");
         let _queue_guard = self.queue_lock.lock().unwrap();
         let cmd_info = vk::CommandBufferSubmitInfo::default().command_buffer(self.copy_cb);
         let wait_compute_done = vk::SemaphoreSubmitInfo::default()
@@ -344,7 +344,7 @@ impl PendingSubmit for VulkanPresentCopyPendingSubmit {
             .wait_semaphore_infos(&waits)
             .command_buffer_infos(std::slice::from_ref(&cmd_info))
             .signal_semaphore_infos(&self.signal_semaphore_infos);
-        let _submit = crate::tracy_zone!("goldy.submit_worker.vk.queue_submit2");
+        let _submit = crate::tracy_zone!("ngpu.submit_worker.vk.queue_submit2");
         unsafe {
             self.ld
                 .device

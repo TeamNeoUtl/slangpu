@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 
 float3 hsv_to_rgb(float h, float s, float v) {
@@ -8,7 +8,7 @@ float3 hsv_to_rgb(float h, float s, float v) {
     return v * lerp(K.xxx, clamp(p - K.xxx, 0.0, 1.0), s);
 }
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<Instance2D> INSTANCES, AnimParams params, ThreadId id) {
     uint idx = id.x;

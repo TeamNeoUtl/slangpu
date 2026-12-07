@@ -1,5 +1,5 @@
 
-implementing goldy_exp;
+implementing ngpu_std;
 
 
 public struct FullscreenVertex {

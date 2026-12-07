@@ -1,4 +1,4 @@
-//! Retained scheme — goldy's primary submission unit.
+//! Retained scheme — ngpu's primary submission unit.
 //!
 //! A [`Scheme`] is a set of dispatches and precedences, first-class, retained across
 //! submissions. Schemes persist across frames. Structural mutation (new nodes, bindings)
@@ -15,7 +15,7 @@ use crate::backend::BufferHandle;
 use crate::backend::RenderCommand;
 use crate::buffer::BufferSource;
 use crate::context::Context;
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use crate::exchange::{DepositBinding, DepositClaim, DepositTarget, HostSink, HostSinkInner};
 use crate::parcel::Parcel;
 #[cfg(feature = "graphics")]
@@ -72,7 +72,7 @@ impl SubmissionHandle {
     }
 
     /// Block until this submission's GPU work has completed.
-    pub fn wait(&self, ctx: &Context) -> Result<(), GoldyError> {
+    pub fn wait(&self, ctx: &Context) -> Result<(), NgpuError> {
         ctx.wait_until(self.core.timeline)?;
         Ok(())
     }
@@ -205,22 +205,22 @@ impl Submission {
     }
 
     /// Block until this submission's GPU work has completed.
-    pub fn wait_until_settled(&self) -> Result<(), GoldyError> {
+    pub fn wait_until_settled(&self) -> Result<(), NgpuError> {
         self.handle.wait(&self.ctx)
     }
 
     /// Like [`Self::wait_until_settled`] but returns `Ok(false)` on timeout.
-    pub fn wait_until_settled_timeout(&self, timeout_ms: u32) -> Result<bool, GoldyError> {
+    pub fn wait_until_settled_timeout(&self, timeout_ms: u32) -> Result<bool, NgpuError> {
         match self.ctx.wait_until_timeout(self.handle.timeline_value(), timeout_ms) {
             Ok(()) => Ok(true),
-            Err(GoldyError::SubmitTimeout) => Ok(false),
+            Err(NgpuError::SubmitTimeout) => Ok(false),
             Err(e) => Err(e),
         }
     }
 
     /// Block until this submission's GPU work has completed (caller-supplied context).
     #[cfg(test)]
-    pub(crate) fn wait(&self, ctx: &Context) -> Result<(), GoldyError> {
+    pub(crate) fn wait(&self, ctx: &Context) -> Result<(), NgpuError> {
         self.handle.wait(ctx)
     }
 
@@ -231,41 +231,41 @@ impl Submission {
         key: ClaimKey,
         binding_id: u32,
         generation: u64,
-    ) -> Result<crate::exchange::Claim, GoldyError> {
+    ) -> Result<crate::exchange::Claim, NgpuError> {
         if self.handle.scheme_id() != scheme_id {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "Transaction belongs to a different scheme than this submission"
             )));
         }
         let ClaimKey::Present { present_idx } = key;
         let idx = present_idx as usize;
         let expected_binding = self.claim_bindings.get(idx).copied().ok_or_else(|| {
-            GoldyError::Backend(anyhow::anyhow!(
+            NgpuError::Backend(anyhow::anyhow!(
                 "claim index {} out of range for submission ({} claims)",
                 idx,
                 self.present_claims.len()
             ))
         })?;
         if expected_binding != binding_id {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "transaction binding {} does not match claim slot binding {}",
                 binding_id,
                 expected_binding
             )));
         }
         let expected_generation = self.claim_generations.get(idx).copied().ok_or_else(|| {
-            GoldyError::Backend(anyhow::anyhow!(
+            NgpuError::Backend(anyhow::anyhow!(
                 "claim generation index {} out of range for submission",
                 idx
             ))
         })?;
         if expected_generation != generation {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "transaction generation {generation} is stale for claim published at generation {expected_generation}"
             )));
         }
         let claim_mutex = self.present_claims.get(idx).ok_or_else(|| {
-            GoldyError::Backend(anyhow::anyhow!(
+            NgpuError::Backend(anyhow::anyhow!(
                 "claim index {} out of range for submission ({} claims)",
                 idx,
                 self.present_claims.len()
@@ -274,7 +274,7 @@ impl Submission {
         let mut slot = claim_mutex.lock().unwrap_or_else(|e| e.into_inner());
         let implementation = slot
             .take()
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("claim already consumed for this submission")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("claim already consumed for this submission")))?;
         Ok(crate::exchange::Claim::from_impl(implementation))
     }
 
@@ -313,7 +313,7 @@ struct PresentTransactionInfo {
 fn validate_present_exchange_bindings(
     ir: &GraphIR,
     present_transactions: &[PresentTransactionInfo],
-) -> Result<(), GoldyError> {
+) -> Result<(), NgpuError> {
     use std::collections::{HashMap, HashSet};
 
     let registered: HashSet<u32> = present_transactions.iter().map(|t| t.binding_id).collect();
@@ -337,13 +337,13 @@ fn validate_present_exchange_bindings(
 
     for tx in present_transactions {
         if !accessed.contains(&tx.binding_id) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "present exchange binding {} registered but scheme never accesses its PresentLease",
                 tx.binding_id
             )));
         }
         if !has_write.contains(&tx.binding_id) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "present exchange binding {} has no Write/Overwrite/ReadWrite access to its PresentLease",
                 tx.binding_id
             )));
@@ -351,7 +351,7 @@ fn validate_present_exchange_bindings(
         match first_access.get(&tx.binding_id) {
             Some(NodeAccess::Write | NodeAccess::Overwrite) => {}
             Some(other) => {
-                return Err(GoldyError::Backend(anyhow::anyhow!(
+                return Err(NgpuError::Backend(anyhow::anyhow!(
                     "present exchange binding {}: first PresentLease access must be Write or Overwrite, got {:?}",
                     tx.binding_id,
                     other
@@ -363,7 +363,7 @@ fn validate_present_exchange_bindings(
 
     for id in accessed {
         if !registered.contains(&id) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "PresentLease binding {} accessed in IR but no exchange transaction registered",
                 id
             )));
@@ -399,7 +399,7 @@ fn present_easement_source_stamps(
             }
         } else {
             tracing::warn!(
-                target: "goldy::scheme",
+                target: "ngpu::scheme",
                 binding_id,
                 ?key,
                 "present easement: copy source has no registered stamp; WAR hazard not tracked"
@@ -553,7 +553,7 @@ impl Lease<LeaseTexture> {
         format: TextureFormat,
         access: TextureKind,
         flags: TextureFlags,
-    ) -> Result<Self, GoldyError> {
+    ) -> Result<Self, NgpuError> {
         let texture = ctx
             .with_transient_pool(|pool| pool.acquire_texture(ctx, width, height, format, access, flags))
             .map_err(|e| ctx.classify(e))?;
@@ -582,7 +582,7 @@ impl Lease<LeaseBuffer> {
         size: u64,
         kind: crate::types::BufferKind,
         flags: crate::types::BufferFlags,
-    ) -> Result<Self, GoldyError> {
+    ) -> Result<Self, NgpuError> {
         let backing = ctx
             .with_transient_pool(|pool| pool.acquire_buffer(ctx, size, kind, flags, None))
             .map_err(|e| ctx.classify(e))?;
@@ -613,7 +613,7 @@ impl Lease<LeaseRenderTarget> {
         height: u32,
         format: TextureFormat,
         depth_format: Option<DepthFormat>,
-    ) -> Result<Self, GoldyError> {
+    ) -> Result<Self, NgpuError> {
         let rt = RenderTarget::new_with_depth(ctx.runtime(), width, height, format, depth_format)
             .map_err(|e| ctx.classify(e))?;
         Ok(Self {
@@ -678,7 +678,7 @@ impl GroupBuilder<'_> {
     /// Require `prior` to complete before this included group.
     ///
     /// Record order is the total order: `prior` must have been recorded earlier.
-    /// A backward precedence is a [`GoldyError::Validation`] on the next submit.
+    /// A backward precedence is a [`NgpuError::Validation`] on the next submit.
     pub fn after(self, prior: GroupId) -> Self {
         if let Err(e) = self.scheme.desc.ir.add_group_edge(prior, self.id) {
             self.scheme.record_errors.push(e.to_string());
@@ -812,33 +812,33 @@ impl SchemeDesc {
     }
 
     /// Conservative admission for [`Scheme::include`]: instance-state hybrids stay on the root.
-    fn validate_for_include(&self, allow_parent_temporaries: bool) -> Result<(), GoldyError> {
+    fn validate_for_include(&self, allow_parent_temporaries: bool) -> Result<(), NgpuError> {
         if !self.all_stamps_alive() {
-            return Err(GoldyError::StaleResource);
+            return Err(NgpuError::StaleResource);
         }
         if !self.interned_leases.is_empty() {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "include: child scheme binds a transient parcel. \
                  hint: lease-epoch semantics across two submitters are not admitted in v1"
                     .into(),
             ));
         }
         if !allow_parent_temporaries && !self.temporary_uses.is_empty() {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "include: child scheme binds a scheme-local temporary. \
                  hint: temporaries belong to the scheme that declared them; declare and bind them on the parent"
                     .into(),
             ));
         }
         if !self.deposits.is_empty() {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "include: child scheme binds a memory deposit. \
                  hint: deposits are single-use at the submitting root; record the deposit on the parent"
                     .into(),
             ));
         }
         if !self.host_sinks.is_empty() {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "include: child scheme binds a host sink. \
                  hint: host sinks publish submission-scoped occurrences and must be recorded on the submitting root"
                     .into(),
@@ -846,7 +846,7 @@ impl SchemeDesc {
         }
         #[cfg(feature = "graphics")]
         if !self.present_transactions.is_empty() || !self.present_bindings.is_empty() {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "include: child scheme binds a present exchange. \
                  hint: present/swapchain exchanges belong to the submitting root"
                     .into(),
@@ -856,7 +856,7 @@ impl SchemeDesc {
             for b in &node.bindings {
                 match b.resource {
                     ResourceId::Deposit(_) => {
-                        return Err(GoldyError::Validation(
+                        return Err(NgpuError::Validation(
                             "include: child scheme binds a memory deposit. \
                              hint: deposits are single-use at the submitting root"
                                 .into(),
@@ -864,7 +864,7 @@ impl SchemeDesc {
                     }
                     #[cfg(feature = "graphics")]
                     ResourceId::PresentLease(_) | ResourceId::SwapchainOutput => {
-                        return Err(GoldyError::Validation(
+                        return Err(NgpuError::Validation(
                             "include: child scheme binds a present lease or swapchain output. \
                              hint: exchanges belong to the submitting root"
                                 .into(),
@@ -872,7 +872,7 @@ impl SchemeDesc {
                     }
                     ResourceId::TransientBuffer(_) if allow_parent_temporaries => {}
                     ResourceId::TransientBuffer(_) | ResourceId::TransientTexture(_) => {
-                        return Err(GoldyError::Validation(
+                        return Err(NgpuError::Validation(
                             "include: child scheme binds a transient parcel. \
                              hint: lease-epoch semantics across two submitters are not admitted in v1"
                                 .into(),
@@ -913,11 +913,11 @@ pub struct Scheme {
     temporary_storage: TemporaryStorage,
 }
 
-fn parcel_gpu_buffer(parcel: &Parcel) -> Result<(BufferHandle, u64), GoldyError> {
+fn parcel_gpu_buffer(parcel: &Parcel) -> Result<(BufferHandle, u64), NgpuError> {
     match parcel.resource_id() {
         ResourceId::Buffer(h) => Ok((h, 0)),
         ResourceId::BufferRange { parent, offset, .. } => Ok((parent, offset)),
-        _ => Err(GoldyError::Backend(anyhow::anyhow!(
+        _ => Err(NgpuError::Backend(anyhow::anyhow!(
             "acceleration-structure geometry requires a buffer parcel"
         ))),
     }
@@ -959,22 +959,22 @@ impl Scheme {
     /// Declaring a temporary does not allocate. Storage comes from the context's
     /// transient pool when a submission first needs it and returns there when the
     /// scheme's structure stops needing it or the scheme drops.
-    pub fn temporary_buffer<T: bytemuck::Pod>(&mut self, len: usize) -> Result<Temporary, GoldyError> {
+    pub fn temporary_buffer<T: bytemuck::Pod>(&mut self, len: usize) -> Result<Temporary, NgpuError> {
         let stride = std::mem::size_of::<T>();
         if len == 0 || stride == 0 {
-            return Err(GoldyError::Validation(format!(
+            return Err(NgpuError::Validation(format!(
                 "temporary_buffer: a temporary needs at least one element of non-zero size \
                  (got {len} elements of {stride} bytes)"
             )));
         }
         let stride = u32::try_from(stride)
-            .map_err(|_| GoldyError::Validation(format!("temporary_buffer: element stride {stride} exceeds u32")))?;
+            .map_err(|_| NgpuError::Validation(format!("temporary_buffer: element stride {stride} exceeds u32")))?;
         self.temporary_raw(len as u64, stride)
     }
 
-    fn temporary_raw(&mut self, len: u64, stride: u32) -> Result<Temporary, GoldyError> {
+    fn temporary_raw(&mut self, len: u64, stride: u32) -> Result<Temporary, NgpuError> {
         let id = u32::try_from(self.desc.temporaries.len())
-            .map_err(|_| GoldyError::Validation("temporary_buffer: too many temporaries".into()))?;
+            .map_err(|_| NgpuError::Validation("temporary_buffer: too many temporaries".into()))?;
         let temporary = Temporary::new(self.scheme_id, id, len, stride);
         self.desc.temporaries.push(temporary.decl());
         Ok(temporary)
@@ -1005,16 +1005,16 @@ impl Scheme {
         &mut self,
         label: impl Into<crate::SchemeLabel>,
         child: &Scheme,
-    ) -> Result<GroupBuilder<'_>, GoldyError> {
+    ) -> Result<GroupBuilder<'_>, NgpuError> {
         if !Arc::ptr_eq(&self.ctx.inner, &child.ctx.inner) {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "include: child scheme was recorded on a different Context. \
                  hint: parent and child must share a Context"
                     .into(),
             ));
         }
         if let Some(msg) = child.record_errors.first() {
-            return Err(GoldyError::Validation(format!(
+            return Err(NgpuError::Validation(format!(
                 "include: child scheme has a pending record error: {msg}"
             )));
         }
@@ -1028,8 +1028,8 @@ impl Scheme {
     pub fn group(
         &mut self,
         label: impl Into<crate::SchemeLabel>,
-        f: impl FnOnce(&mut Scheme) -> Result<(), GoldyError>,
-    ) -> Result<GroupId, GoldyError> {
+        f: impl FnOnce(&mut Scheme) -> Result<(), NgpuError>,
+    ) -> Result<GroupId, NgpuError> {
         let mut child = Scheme::new(&self.ctx);
         child.scheme_id = self.scheme_id;
         child.desc.temporaries = std::mem::take(&mut self.desc.temporaries);
@@ -1038,7 +1038,7 @@ impl Scheme {
         outcome?;
         let child_uses = std::mem::take(&mut child.desc.temporary_uses);
         if let Some(msg) = child.record_errors.first() {
-            return Err(GoldyError::Validation(format!(
+            return Err(NgpuError::Validation(format!(
                 "include: child scheme has a pending record error: {msg}"
             )));
         }
@@ -1178,14 +1178,14 @@ impl Scheme {
         dst: &Parcel,
         dst_offset: u64,
         size: u64,
-    ) -> Result<(), GoldyError> {
+    ) -> Result<(), NgpuError> {
         self.mark_structure_dirty();
         let src_resource = src.resource_id();
         let dst_resource = dst.resource_id();
         if !matches!(src_resource, ResourceId::Buffer(_) | ResourceId::BufferRange { .. })
             || !matches!(dst_resource, ResourceId::Buffer(_) | ResourceId::BufferRange { .. })
         {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_buffer_parcel requires buffer parcels"
             )));
         }
@@ -1231,10 +1231,10 @@ impl Scheme {
         vertex_count: u32,
         vertex_stride: u32,
         indices: Option<(&Parcel, u32)>,
-    ) -> Result<(), GoldyError> {
+    ) -> Result<(), NgpuError> {
         self.mark_structure_dirty();
         if dest.kind != crate::accel::AccelKind::Blas {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "build_blas requires a triangle BLAS, but the destination is a TLAS. \
                  hint: create with AccelerationStructure::blas_triangles, or call build_tlas \
                  for instance structures."
@@ -1242,7 +1242,7 @@ impl Scheme {
             ));
         }
         if !parcel_has_accel_input(vertices) {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "build_blas vertex parcel is missing BufferFlags::ACCEL_INPUT. \
                  hint: acquire the geometry buffer with BufferFlags::ACCEL_INPUT \
                  (Vulkan/DX12/Metal require AS-build usage on BLAS inputs)."
@@ -1250,7 +1250,7 @@ impl Scheme {
             ));
         }
         if vertex_count == 0 || vertex_stride < 12 {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "build_blas requires vertex_count > 0 and vertex_stride >= 12 (float3). \
                  hint: pass the vertex count and stride used to create the BLAS."
                     .into(),
@@ -1258,7 +1258,7 @@ impl Scheme {
         }
         let vertex_bytes = vertex_count as u64 * vertex_stride as u64;
         if vertex_bytes > vertices.byte_size() {
-            return Err(GoldyError::Validation(format!(
+            return Err(NgpuError::Validation(format!(
                 "build_blas vertex range ({vertex_count} vertices × {vertex_stride} bytes = {vertex_bytes}) \
                  exceeds parcel size {} bytes. \
                  hint: shrink vertex_count/stride or acquire a larger ACCEL_INPUT buffer.",
@@ -1285,14 +1285,14 @@ impl Scheme {
             });
             let (h, off) = parcel_gpu_buffer(idx)?;
             if !parcel_has_accel_input(idx) {
-                return Err(GoldyError::Validation(
+                return Err(NgpuError::Validation(
                     "build_blas index parcel is missing BufferFlags::ACCEL_INPUT. \
                      hint: acquire index buffers used as BLAS geometry with BufferFlags::ACCEL_INPUT."
                         .into(),
                 ));
             }
             if count == 0 || count % 3 != 0 {
-                return Err(GoldyError::Validation(
+                return Err(NgpuError::Validation(
                     "build_blas index_count must be a positive multiple of 3 (triangle list). \
                      hint: pass 3 × triangle_count 32-bit indices."
                         .into(),
@@ -1300,7 +1300,7 @@ impl Scheme {
             }
             let index_bytes = count as u64 * 4;
             if index_bytes > idx.byte_size() {
-                return Err(GoldyError::Validation(format!(
+                return Err(NgpuError::Validation(format!(
                     "build_blas index range ({count} × 4 = {index_bytes} bytes) exceeds parcel size {} bytes. \
                      hint: shrink index_count or acquire a larger ACCEL_INPUT index buffer.",
                     idx.byte_size()
@@ -1309,7 +1309,7 @@ impl Scheme {
             (Some(h), off, count)
         } else {
             if !vertex_count.is_multiple_of(3) {
-                return Err(GoldyError::Validation(
+                return Err(NgpuError::Validation(
                     "build_blas without indices requires vertex_count to be a multiple of 3. \
                      hint: pass an index parcel, or provide 3 vertices per triangle."
                         .into(),
@@ -1341,17 +1341,17 @@ impl Scheme {
         &mut self,
         dest: &crate::AccelerationStructure,
         instances: &[crate::AccelInstance<'_>],
-    ) -> Result<(), GoldyError> {
+    ) -> Result<(), NgpuError> {
         self.mark_structure_dirty();
         if dest.kind != crate::accel::AccelKind::Tlas {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "build_tlas requires a TLAS, but the destination is a BLAS. \
                  hint: create with AccelerationStructure::tlas, or call build_blas for triangle geometry."
                     .into(),
             ));
         }
         if instances.is_empty() {
-            return Err(GoldyError::Validation(
+            return Err(NgpuError::Validation(
                 "build_tlas requires at least one instance. \
                  hint: pass a non-empty &[AccelInstance] of BLASes."
                     .into(),
@@ -1364,7 +1364,7 @@ impl Scheme {
         let mut rec = Vec::with_capacity(instances.len());
         for inst in instances {
             if inst.blas.kind != crate::accel::AccelKind::Blas {
-                return Err(GoldyError::Validation(
+                return Err(NgpuError::Validation(
                     "build_tlas instance must reference a BLAS, not a TLAS. \
                      hint: AccelInstance.blas must be AccelerationStructure::blas_triangles."
                         .into(),
@@ -1399,7 +1399,7 @@ impl Scheme {
     pub(crate) fn register_deposit(
         &mut self,
         target: DepositTarget<'_>,
-    ) -> Result<crate::exchange::DepositTransaction, GoldyError> {
+    ) -> Result<crate::exchange::DepositTransaction, NgpuError> {
         self.mark_structure_dirty();
         let deposit_id = u32::try_from(self.desc.deposits.len()).expect("deposit id overflow");
         let src_resource = ResourceId::Deposit(deposit_id);
@@ -1410,19 +1410,19 @@ impl Scheme {
                 capacity,
             } => {
                 if capacity == 0 {
-                    return Err(GoldyError::Backend(anyhow::anyhow!(
+                    return Err(NgpuError::Backend(anyhow::anyhow!(
                         "bind_deposit requires non-zero capacity"
                     )));
                 }
                 let dst_resource = destination.resource_id();
                 if !matches!(dst_resource, ResourceId::Buffer(_) | ResourceId::BufferRange { .. }) {
-                    return Err(GoldyError::Backend(anyhow::anyhow!(
+                    return Err(NgpuError::Backend(anyhow::anyhow!(
                         "bind_deposit buffer target requires a buffer parcel destination"
                     )));
                 }
                 let remaining = destination.byte_size().saturating_sub(dst_offset);
                 if remaining == 0 {
-                    return Err(GoldyError::Backend(anyhow::anyhow!(
+                    return Err(NgpuError::Backend(anyhow::anyhow!(
                         "bind_deposit: dst_offset {dst_offset} exceeds destination size {}",
                         destination.byte_size()
                     )));
@@ -1468,18 +1468,18 @@ impl Scheme {
                 src_row_pitch,
             } => {
                 if capacity == 0 {
-                    return Err(GoldyError::Backend(anyhow::anyhow!(
+                    return Err(NgpuError::Backend(anyhow::anyhow!(
                         "bind_deposit requires non-zero capacity"
                     )));
                 }
                 let x_end = x
                     .checked_add(width)
-                    .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("bind_deposit: x+width overflow")))?;
+                    .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("bind_deposit: x+width overflow")))?;
                 let y_end = y
                     .checked_add(height)
-                    .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("bind_deposit: y+height overflow")))?;
+                    .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("bind_deposit: y+height overflow")))?;
                 if x_end > destination.width() || y_end > destination.height() {
-                    return Err(GoldyError::Backend(anyhow::anyhow!(
+                    return Err(NgpuError::Backend(anyhow::anyhow!(
                         "bind_deposit: {}x{} at ({},{}) exceeds {}x{} texture",
                         width,
                         height,
@@ -1496,7 +1496,7 @@ impl Scheme {
                     (src_row_pitch as u64) * (height as u64)
                 };
                 if min_bytes > capacity {
-                    return Err(GoldyError::Backend(anyhow::anyhow!(
+                    return Err(NgpuError::Backend(anyhow::anyhow!(
                         "bind_deposit: copy range exceeds deposit capacity"
                     )));
                 }
@@ -1548,21 +1548,21 @@ impl Scheme {
     }
 
     /// Record a device-to-host copy into a ledger-tracked sink parcel.
-    pub(crate) fn register_host_sink(&mut self, source: &Parcel) -> Result<HostSink, GoldyError> {
+    pub(crate) fn register_host_sink(&mut self, source: &Parcel) -> Result<HostSink, NgpuError> {
         if !source.is_homed_on(&self.ctx) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "host sink source belongs to a different context"
             )));
         }
         let src_resource = source.resource_id();
         if !matches!(src_resource, ResourceId::Buffer(_) | ResourceId::BufferRange { .. }) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "host sink requires a buffer parcel source"
             )));
         }
         let byte_size = source.byte_size();
         if byte_size == 0 {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "host sink requires a non-zero source byte size"
             )));
         }
@@ -1635,22 +1635,22 @@ impl Scheme {
         y: u32,
         width: u32,
         height: u32,
-    ) -> Result<(), GoldyError> {
+    ) -> Result<(), NgpuError> {
         self.mark_structure_dirty();
         let src_resource = src.resource_id();
         if !matches!(src_resource, ResourceId::Buffer(_) | ResourceId::BufferRange { .. }) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_buffer_to_texture_parcel requires a buffer parcel source"
             )));
         }
         let x_end = x
             .checked_add(width)
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("copy_buffer_to_texture_parcel: x+width overflow")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("copy_buffer_to_texture_parcel: x+width overflow")))?;
         let y_end = y
             .checked_add(height)
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("copy_buffer_to_texture_parcel: y+height overflow")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("copy_buffer_to_texture_parcel: y+height overflow")))?;
         if x_end > dst.width() || y_end > dst.height() {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_buffer_to_texture_parcel: {}x{} at ({},{}) exceeds {}x{} texture",
                 width,
                 height,
@@ -1697,11 +1697,11 @@ impl Scheme {
     /// Append a zero-fill node for `parcel[offset..offset+size]`.
     ///
     /// Zero-fill a buffer region via an upload micro-scheme.
-    pub fn clear_parcel(&mut self, parcel: &Parcel, offset: u64, size: u64) -> Result<(), GoldyError> {
+    pub fn clear_parcel(&mut self, parcel: &Parcel, offset: u64, size: u64) -> Result<(), NgpuError> {
         self.mark_structure_dirty();
         let buffer = parcel
             .buffer_handle()
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("clear_parcel: requires a buffer parcel")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("clear_parcel: requires a buffer parcel")))?;
         let abs_offset = match parcel.resource_id() {
             ResourceId::BufferRange { offset: base, .. } => base + offset,
             _ => offset,
@@ -1886,9 +1886,9 @@ impl Scheme {
     /// Borrow a recorded compute dispatch node for in-place payload mutation.
     ///
     /// `api` names the caller for error text.
-    fn dispatch_node_mut(&mut self, node: NodeId, api: &str) -> Result<&mut NodeKind, GoldyError> {
+    fn dispatch_node_mut(&mut self, node: NodeId, api: &str) -> Result<&mut NodeKind, NgpuError> {
         if node.scheme_id != self.scheme_id {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "{api}: node id belongs to scheme {}, not scheme {}",
                 node.scheme_id,
                 self.scheme_id
@@ -1901,9 +1901,9 @@ impl Scheme {
             .nodes
             .get_mut(index)
             .map(|n| &mut n.kind)
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("{api}: node {index} out of range")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("{api}: node {index} out of range")))?;
         if !matches!(kind, NodeKind::Dispatch { .. }) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "{api}: node {index} is not a compute dispatch"
             )));
         }
@@ -1919,7 +1919,7 @@ impl Scheme {
         &mut self,
         node: NodeId,
         pipeline: &crate::compute::ComputePipeline,
-    ) -> Result<(), GoldyError> {
+    ) -> Result<(), NgpuError> {
         self.intern_compute_pipeline(pipeline);
         let changed = match self.dispatch_node_mut(node, "set_node_pipeline")? {
             NodeKind::Dispatch { pipeline: slot, .. } => {
@@ -1952,7 +1952,7 @@ impl Scheme {
     /// Replace the direct dispatch dimensions on an existing dispatch node.
     ///
     /// Marks the scheme params-dirty. Indirect dispatches become direct.
-    pub fn set_node_dispatch(&mut self, node: NodeId, x: u32, y: u32, z: u32) -> Result<(), GoldyError> {
+    pub fn set_node_dispatch(&mut self, node: NodeId, x: u32, y: u32, z: u32) -> Result<(), NgpuError> {
         let next = DispatchDim::Direct { x, y, z };
         let changed = match self.dispatch_node_mut(node, "set_node_dispatch")? {
             NodeKind::Dispatch { dispatch, .. } if *dispatch != next => {
@@ -1974,11 +1974,11 @@ impl Scheme {
     /// Scalar params are baked into the emitted command list, so a value that changes every
     /// frame re-records its partition every frame. Facts that flip often belong in a bound
     /// parcel instead.
-    pub fn set_node_param(&mut self, node: NodeId, param_index: usize, value: u32) -> Result<(), GoldyError> {
+    pub fn set_node_param(&mut self, node: NodeId, param_index: usize, value: u32) -> Result<(), NgpuError> {
         let changed = match self.dispatch_node_mut(node, "set_node_param")? {
             NodeKind::Dispatch { user_slots, .. } => {
                 if param_index >= user_slots.len() {
-                    return Err(GoldyError::Backend(anyhow::anyhow!(
+                    return Err(NgpuError::Backend(anyhow::anyhow!(
                         "set_node_param: param_index {param_index} out of range (node has {} params)",
                         user_slots.len()
                     )));
@@ -2042,10 +2042,10 @@ impl Scheme {
         })
     }
 
-    fn prepare_ir_submit(&mut self) -> Result<IrSubmitPrep, GoldyError> {
+    fn prepare_ir_submit(&mut self) -> Result<IrSubmitPrep, NgpuError> {
         if !self.desc.all_stamps_alive() {
             self.submit_state.invalidate_retention(&self.ctx);
-            return Err(GoldyError::StaleResource);
+            return Err(NgpuError::StaleResource);
         }
 
         if self.dirty == SchemeDirty::Structure {
@@ -2077,7 +2077,7 @@ impl Scheme {
                 if let Some(stamp) = self.desc.resource_stamps().get(&key) {
                     stamp.drain_pending_for_submit_gate(ctx);
                     if stamp.host_claim_count() > 0 {
-                        return Err(GoldyError::Validation(
+                        return Err(NgpuError::Validation(
                             "cannot write a parcel while a host view is live; drop the HostView first".into(),
                         ));
                     }
@@ -2097,7 +2097,7 @@ impl Scheme {
     }
 
     /// Place the executed IR's temporaries on pool storage and track what it binds.
-    fn lower_temporaries(&mut self, hold_until: Option<crate::timeline::TimelineValue>) -> Result<(), GoldyError> {
+    fn lower_temporaries(&mut self, hold_until: Option<crate::timeline::TimelineValue>) -> Result<(), NgpuError> {
         let (ir, uses) = (&mut self.desc.ir, &self.desc.temporary_uses);
         if uses.is_empty() && self.temporary_storage.backing_count() == 0 {
             return Ok(());
@@ -2123,12 +2123,12 @@ impl Scheme {
         }
     }
 
-    fn claim_deposits_into(&mut self, prep: &mut IrSubmitPrep) -> Result<(), GoldyError> {
+    fn claim_deposits_into(&mut self, prep: &mut IrSubmitPrep) -> Result<(), NgpuError> {
         let referenced = self.ensure_submit_static().deposit_ids.clone();
         for id in referenced {
             let binding =
                 self.desc.deposits.get(id as usize).ok_or_else(|| {
-                    GoldyError::Backend(anyhow::anyhow!("submit: IR references unknown Deposit({id})"))
+                    NgpuError::Backend(anyhow::anyhow!("submit: IR references unknown Deposit({id})"))
                 })?;
             let handle = binding
                 .pending
@@ -2136,7 +2136,7 @@ impl Scheme {
                 .unwrap_or_else(|e| e.into_inner())
                 .take()
                 .ok_or_else(|| {
-                    GoldyError::Backend(anyhow::anyhow!("submit: Deposit({id}) was not written before submit"))
+                    NgpuError::Backend(anyhow::anyhow!("submit: Deposit({id}) was not written before submit"))
                 })?;
             let claim = DepositClaim::new(handle, binding.capacity, Arc::clone(&binding.pool));
             prep.deposit_resolutions.insert(id, claim.resolved());
@@ -2201,7 +2201,7 @@ impl Scheme {
 
         if structurally_dirty || topo_dirty || params_dirty {
             tracing::debug!(
-                target: "goldy::scheme",
+                target: "ngpu::scheme",
                 scheme_id = self.scheme_id,
                 structurally_dirty,
                 params_dirty,
@@ -2213,7 +2213,7 @@ impl Scheme {
             );
         } else {
             tracing::debug!(
-                target: "goldy::scheme",
+                target: "ngpu::scheme",
                 scheme_id = self.scheme_id,
                 partition_records = part_result.records,
                 partition_resubmits = part_result.resubmit_hits,
@@ -2247,12 +2247,12 @@ impl Scheme {
     /// non-reset retained allocators) is enforced in the IR submit loop — no whole-scheme
     /// CPU wait here.
     #[cfg(feature = "graphics")]
-    pub fn submit(&mut self) -> Result<Submission, GoldyError> {
+    pub fn submit(&mut self) -> Result<Submission, NgpuError> {
         self.submit_with_acquired_presents(Vec::new())
     }
 
     #[cfg(not(feature = "graphics"))]
-    pub fn submit(&mut self) -> Result<Submission, GoldyError> {
+    pub fn submit(&mut self) -> Result<Submission, NgpuError> {
         self.submit_without_presents()
     }
 
@@ -2265,14 +2265,14 @@ impl Scheme {
     pub fn submit_with_acquired_presents(
         &mut self,
         mut acquired: Vec<AcquiredPresent>,
-    ) -> Result<Submission, GoldyError> {
+    ) -> Result<Submission, NgpuError> {
         let mut prep = self.prepare_ir_submit()?;
         self.claim_deposits_into(&mut prep)?;
         let mut deposit_claims = std::mem::take(&mut prep.deposit_claims);
 
         validate_present_exchange_bindings(&self.desc.ir, &self.desc.present_transactions)?;
         if let Some(msg) = self.record_errors.first() {
-            return Err(GoldyError::Validation(msg.clone()));
+            return Err(NgpuError::Validation(msg.clone()));
         }
         if prep.structurally_dirty {
             crate::task_graph::validate::validate_graph_with_prior_built_accels(
@@ -2304,7 +2304,7 @@ impl Scheme {
 
             if !acquired.is_empty() {
                 if acquired.len() != present_grant_pools.len() {
-                    return Err(GoldyError::Backend(anyhow::anyhow!(
+                    return Err(NgpuError::Backend(anyhow::anyhow!(
                         "submit_with_acquired_presents: got {} acquired presents, scheme has {} present grants",
                         acquired.len(),
                         present_grant_pools.len()
@@ -2312,7 +2312,7 @@ impl Scheme {
                 }
                 for ((binding_id, pool, pool_lease_id), claim) in present_grant_pools.iter().zip(acquired.iter()) {
                     if !std::sync::Arc::ptr_eq(claim.pool(), pool) || claim.lease_id() != *pool_lease_id {
-                        return Err(GoldyError::Backend(anyhow::anyhow!(
+                        return Err(NgpuError::Backend(anyhow::anyhow!(
                             "submit_with_acquired_presents: lease provenance mismatch \
                              (binding {}, expected pool-local {}, claim pool-local {})",
                             binding_id,
@@ -2430,12 +2430,12 @@ impl Scheme {
     }
 
     #[cfg(not(feature = "graphics"))]
-    fn submit_without_presents(&mut self) -> Result<Submission, GoldyError> {
+    fn submit_without_presents(&mut self) -> Result<Submission, NgpuError> {
         let mut prep = self.prepare_ir_submit()?;
         self.claim_deposits_into(&mut prep)?;
         let mut deposit_claims = std::mem::take(&mut prep.deposit_claims);
         if let Some(msg) = self.record_errors.first() {
-            return Err(GoldyError::Validation(msg.clone()));
+            return Err(NgpuError::Validation(msg.clone()));
         }
         if prep.structurally_dirty {
             crate::task_graph::validate::validate_graph_with_prior_built_accels(
@@ -2485,7 +2485,7 @@ impl Scheme {
         surface_frames: Vec<Mutex<Option<crate::surface::Frame>>>,
         partial: &crate::task_graph::PartitionSubmitResult,
         partial_tv: TimelineValue,
-    ) -> GoldyError {
+    ) -> NgpuError {
         self.ctx.advance_high_water_timeline(partial_tv);
 
         for (grant, frame_mutex) in self.desc.present_transactions.iter().zip(surface_frames) {
@@ -2524,7 +2524,7 @@ impl Scheme {
         present_frames: Vec<Mutex<Option<crate::surface::Frame>>>,
         claim_generations: Vec<u64>,
         present_resolvers: Vec<Mutex<Option<PromiseResolver>>>,
-    ) -> Result<Submission, GoldyError> {
+    ) -> Result<Submission, NgpuError> {
         let mut present_claims = Vec::with_capacity(present_frames.len());
         let claim_bindings: Vec<u32> = self.desc.present_transactions.iter().map(|g| g.binding_id).collect();
         debug_assert_eq!(
@@ -2560,7 +2560,7 @@ impl Scheme {
         #[cfg(feature = "graphics")] present_claims: Vec<Mutex<Option<Box<dyn crate::exchange::ClaimImpl>>>>,
         #[cfg(feature = "graphics")] claim_bindings: Vec<u32>,
         #[cfg(feature = "graphics")] claim_generations: Vec<u64>,
-    ) -> Result<Submission, GoldyError> {
+    ) -> Result<Submission, NgpuError> {
         Ok(Submission {
             handle: SubmissionHandle {
                 core: Arc::new(SubmissionCore {
@@ -2710,9 +2710,9 @@ impl Scheme {
     ///
     /// `src` needs [`TextureFlags::COPY_SRC`]; `dst` needs [`TextureFlags::COPY_DST`].
     /// Convenience wrapper around [`Self::copy_texture_region`].
-    pub fn copy_texture(&mut self, src: &crate::Texture, dst: &crate::Texture) -> Result<(), GoldyError> {
+    pub fn copy_texture(&mut self, src: &crate::Texture, dst: &crate::Texture) -> Result<(), NgpuError> {
         if src.width() != dst.width() || src.height() != dst.height() {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_texture: size mismatch {}x{} → {}x{}",
                 src.width(),
                 src.height(),
@@ -2739,14 +2739,14 @@ impl Scheme {
         dst_y: u32,
         width: u32,
         height: u32,
-    ) -> Result<(), GoldyError> {
+    ) -> Result<(), NgpuError> {
         if width == 0 || height == 0 {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_texture_region: extent must be non-zero (got {width}x{height})"
             )));
         }
         if src.format() != dst.format() {
-            return Err(GoldyError::Validation(format!(
+            return Err(NgpuError::Validation(format!(
                 "copy_texture_region: format mismatch {:?} → {:?}. \
                  hint: copies require identical TextureFormat on src and dst; \
                  convert in a compute/render pass if you need a format change.",
@@ -2755,29 +2755,29 @@ impl Scheme {
             )));
         }
         if !src.flags().contains(TextureFlags::COPY_SRC) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_texture_region: source requires TextureFlags::COPY_SRC"
             )));
         }
         if !dst.flags().contains(TextureFlags::COPY_DST) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_texture_region: destination requires TextureFlags::COPY_DST"
             )));
         }
         let src_x_end = src_x
             .checked_add(width)
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("copy_texture_region: src x+width overflow")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("copy_texture_region: src x+width overflow")))?;
         let src_y_end = src_y
             .checked_add(height)
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("copy_texture_region: src y+height overflow")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("copy_texture_region: src y+height overflow")))?;
         let dst_x_end = dst_x
             .checked_add(width)
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("copy_texture_region: dst x+width overflow")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("copy_texture_region: dst x+width overflow")))?;
         let dst_y_end = dst_y
             .checked_add(height)
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("copy_texture_region: dst y+height overflow")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("copy_texture_region: dst y+height overflow")))?;
         if src_x_end > src.width() || src_y_end > src.height() {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_texture_region: src region {}x{} at ({},{}) exceeds {}x{}",
                 width,
                 height,
@@ -2788,7 +2788,7 @@ impl Scheme {
             )));
         }
         if dst_x_end > dst.width() || dst_y_end > dst.height() {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_texture_region: dst region {}x{} at ({},{}) exceeds {}x{}",
                 width,
                 height,
@@ -2808,7 +2808,7 @@ impl Scheme {
                 && src_rect.1 < dst_rect.3
                 && dst_rect.1 < src_rect.3;
             if overlap {
-                return Err(GoldyError::Backend(anyhow::anyhow!(
+                return Err(NgpuError::Backend(anyhow::anyhow!(
                     "copy_texture_region: overlapping same-texture copies are not supported"
                 )));
             }
@@ -2880,38 +2880,38 @@ impl Scheme {
     /// The destination must be a texture parcel with [`TextureFlags::COPY_DST`], homed on
     /// this scheme's context, and matching the render target's width, height, and format.
     #[cfg(feature = "graphics")]
-    pub fn copy_to_texture(&mut self, src: &Lease<LeaseRenderTarget>, dst: &Parcel) -> Result<(), GoldyError> {
+    pub fn copy_to_texture(&mut self, src: &Lease<LeaseRenderTarget>, dst: &Parcel) -> Result<(), NgpuError> {
         self.intern_lease(&src.inner);
         let src_rt = src.rt();
         if !dst.is_homed_on(&self.ctx) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "parcel home device does not match scheme context"
             )));
         }
         dst.texture_handle()
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("copy_to_texture requires texture parcel")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("copy_to_texture requires texture parcel")))?;
         let (width, height, format, _, flags) = dst
             .texture_descriptor()
-            .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("copy_to_texture requires texture parcel")))?;
+            .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("copy_to_texture requires texture parcel")))?;
         if !flags.contains(TextureFlags::COPY_DST) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_to_texture requires TextureFlags::COPY_DST"
             )));
         }
         if width == 0 || height == 0 {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_to_texture requires non-zero texture dimensions"
             )));
         }
         if width != src_rt.width() || height != src_rt.height() {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_to_texture: texture {width}x{height} does not match render target {}x{}",
                 src_rt.width(),
                 src_rt.height()
             )));
         }
         if format != src_rt.format() {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "copy_to_texture: texture format {format:?} does not match render target {:?}",
                 src_rt.format()
             )));
@@ -3081,14 +3081,14 @@ pub(crate) fn node_access_to_resource_access(access: NodeAccess) -> ResourceAcce
 const DISPATCH_SHAPE_BYTE_SIZE: u64 = std::mem::size_of::<DispatchShape>() as u64;
 const DISPATCH_SHAPE_STRIDE: u32 = DISPATCH_SHAPE_BYTE_SIZE as u32;
 
-fn validate_dispatch_shape_parcel(parcel: &Parcel) -> Result<u64, GoldyError> {
+fn validate_dispatch_shape_parcel(parcel: &Parcel) -> Result<u64, NgpuError> {
     if parcel.buffer_handle().is_none() {
-        return Err(GoldyError::Backend(anyhow::anyhow!(
+        return Err(NgpuError::Backend(anyhow::anyhow!(
             "dispatch(shape parcel): requires a buffer parcel holding a DispatchShape"
         )));
     }
     if parcel.byte_size() < DISPATCH_SHAPE_BYTE_SIZE {
-        return Err(GoldyError::Backend(anyhow::anyhow!(
+        return Err(NgpuError::Backend(anyhow::anyhow!(
             "dispatch(shape parcel): parcel byte size {} is smaller than DispatchShape ({} bytes)",
             parcel.byte_size(),
             DISPATCH_SHAPE_BYTE_SIZE
@@ -3097,13 +3097,13 @@ fn validate_dispatch_shape_parcel(parcel: &Parcel) -> Result<u64, GoldyError> {
     match parcel.buffer_element_stride() {
         Some(stride) if stride == DISPATCH_SHAPE_STRIDE => {}
         Some(stride) => {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "dispatch(shape parcel): expected element stride {DISPATCH_SHAPE_STRIDE}, got {stride}"
             )));
         }
         None if parcel.byte_size() == DISPATCH_SHAPE_BYTE_SIZE => {}
         None => {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "dispatch(shape parcel): expected element stride {DISPATCH_SHAPE_STRIDE}"
             )));
         }
@@ -3462,9 +3462,9 @@ impl<'a> SchemeNodeBuilder<'a> {
     ///
     /// The shape parcel's ordering dependency is registered automatically and is not a shader
     /// resource slot. Fixed workgroup counts use [`Self::dispatch`] instead.
-    pub fn dispatch_shape_parcel(mut self, parcel: &Parcel) -> Result<NodeId, GoldyError> {
+    pub fn dispatch_shape_parcel(mut self, parcel: &Parcel) -> Result<NodeId, NgpuError> {
         if self.rt_pipeline.is_some() {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "trace_rays does not support indirect DispatchShape parcels; use dispatch(width, height, depth)"
             )));
         }
@@ -3846,7 +3846,7 @@ impl<'a> SchemeRenderPassBuilder<'a> {
             if contract.is_empty() {
                 panic!(
                     "{kind}: named shader bindings were recorded but the pipeline has no virtual-main \
-                     resource contract (non-[goldy_*] shaders still use positional with_shader_resources)"
+                     resource contract (non-[ngpu_*] shaders still use positional with_shader_resources)"
                 );
             }
             let provided: std::collections::HashSet<&str> = self.pending_named.keys().map(String::as_str).collect();
@@ -3958,8 +3958,8 @@ mod tests {
         ShaderModule::from_slang(
             device,
             r#"
-import goldy_exp;
-[goldy_compute]
+import ngpu_std;
+[ngpu_compute]
 [numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) { buf[0] = 1; }
 "#,
@@ -3971,8 +3971,8 @@ void cs_main(Scattered<uint> buf, ThreadId id) { buf[0] = 1; }
         ShaderModule::from_slang(
             device,
             r#"
-import goldy_exp;
-[goldy_compute]
+import ngpu_std;
+[ngpu_compute]
 [numthreads(1, 1, 1)]
 void cs_main(DirectSpatial<float4> dst, ThreadId id) {
     if (id.x == 0 && id.y == 0) {
@@ -4702,7 +4702,7 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         let loan1 = (&mut frame1 >> &*parcel).take::<u8>().expect("take frame1");
         drop(parcel);
         assert!(
-            matches!(scheme.submit(), Err(GoldyError::StaleResource)),
+            matches!(scheme.submit(), Err(NgpuError::StaleResource)),
             "resubmit after dropping a bound retained buffer must fail"
         );
         assert_eq!(loan1.len(), 32);
@@ -4741,7 +4741,7 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         ctx.return_transient_texture(tex);
 
         assert!(
-            matches!(scheme.submit(), Err(GoldyError::StaleResource)),
+            matches!(scheme.submit(), Err(NgpuError::StaleResource)),
             "resubmit after return_transient_texture must fail (stamp retired on pool return)"
         );
     }
@@ -4773,7 +4773,7 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
             .dispatch(1, 1, 1);
         scheme.submit().expect("first submit");
         ctx.return_transient_texture(tex);
-        assert!(matches!(scheme.submit(), Err(GoldyError::StaleResource)));
+        assert!(matches!(scheme.submit(), Err(NgpuError::StaleResource)));
 
         let hw = ctx.high_water_timeline();
         if hw > 0 {
@@ -4823,7 +4823,7 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         ctx.return_transient_buffer(buf);
 
         assert!(
-            matches!(scheme.submit(), Err(GoldyError::StaleResource)),
+            matches!(scheme.submit(), Err(NgpuError::StaleResource)),
             "resubmit after return_transient_buffer must fail"
         );
     }
@@ -5596,8 +5596,8 @@ void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         ShaderModule::from_slang(
             device,
             r#"
-import goldy_exp;
-[goldy_compute]
+import ngpu_std;
+[ngpu_compute]
 [numthreads(1, 1, 1)]
 void cs_main(Scattered<uint> buf, DirectSpatial<float4> dst, ThreadId id) {
     buf[0] = 1u;
@@ -5668,8 +5668,8 @@ void cs_main(Scattered<uint> buf, DirectSpatial<float4> dst, ThreadId id) {
         ShaderModule::from_slang(
             device,
             r#"
-import goldy_exp;
-[goldy_compute]
+import ngpu_std;
+[ngpu_compute]
 [numthreads(1, 1, 1)]
 void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
     if (id.x == 0 && id.y == 0) {
@@ -6953,7 +6953,7 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
 
     /// The actual submit path (not just `compute_cross_submit_sync` planning) must
     /// emit a live queue-wait on frame 2 against the prior frame's present-read
-    /// epoch. Goldy `Scheme::submit` never touches `FrameOrchestrator`;
+    /// epoch. Ngpu `Scheme::submit` never touches `FrameOrchestrator`;
     /// this test isolates ledger enforcement from orchestrator slot stamping.
     #[cfg(feature = "graphics")]
     #[test]
@@ -7431,7 +7431,7 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let child = include_dispatch_child(&ctx_b, &pipeline, &buf, "x");
         let mut parent = Scheme::new(&ctx_a);
         let err = parent.include("g", &child).err().expect("cross-context");
-        assert!(matches!(err, GoldyError::Validation(_)), "{err:?}");
+        assert!(matches!(err, NgpuError::Validation(_)), "{err:?}");
         assert_eq!(parent.ir_node_count(), 0);
     }
 
@@ -7446,7 +7446,7 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
             .expect("bind deposit");
         let mut parent = Scheme::new(&ctx);
         let err = parent.include("g", &child).err().expect("deposit");
-        assert!(matches!(err, GoldyError::Validation(_)), "{err:?}");
+        assert!(matches!(err, NgpuError::Validation(_)), "{err:?}");
         assert_eq!(parent.ir_node_count(), 0);
     }
 
@@ -7460,7 +7460,7 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         let _tx = child.register_present_exchange(&lease);
         let mut parent = Scheme::new(&ctx);
         let err = parent.include("g", &child).err().expect("present");
-        assert!(matches!(err, GoldyError::Validation(_)), "{err:?}");
+        assert!(matches!(err, NgpuError::Validation(_)), "{err:?}");
         assert_eq!(parent.ir_node_count(), 0);
     }
 
@@ -7478,7 +7478,7 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
             .dispatch(1, 1, 1);
         let mut parent = Scheme::new(&ctx);
         let err = parent.include("g", &child).err().expect("transient");
-        assert!(matches!(err, GoldyError::Validation(_)), "{err:?}");
+        assert!(matches!(err, NgpuError::Validation(_)), "{err:?}");
         assert_eq!(parent.ir_node_count(), 0);
     }
 
@@ -7493,7 +7493,7 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         child.push_record_error("boom".into());
         let mut parent = Scheme::new(&ctx);
         let err = parent.include("g", &child).err().expect("record error");
-        assert!(matches!(err, GoldyError::Validation(_)), "{err:?}");
+        assert!(matches!(err, NgpuError::Validation(_)), "{err:?}");
         assert!(err.to_string().contains("boom"), "{err}");
         assert_eq!(parent.ir_node_count(), 0);
     }
@@ -7509,7 +7509,7 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
         drop(buf);
         let mut parent = Scheme::new(&ctx);
         let err = parent.include("g", &child).err().expect("stale");
-        assert!(matches!(err, GoldyError::StaleResource), "{err:?}");
+        assert!(matches!(err, NgpuError::StaleResource), "{err:?}");
         assert_eq!(parent.ir_node_count(), 0);
     }
 

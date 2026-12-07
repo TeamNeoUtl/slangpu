@@ -11,7 +11,7 @@ use mtl::{
     MTLVertexFormat,
 };
 
-/// Convert goldy TextureFormat to Metal MTLPixelFormat.
+/// Convert ngpu TextureFormat to Metal MTLPixelFormat.
 pub fn format_to_mtl(format: TextureFormat) -> MTLPixelFormat {
     match format {
         TextureFormat::R8Unorm => MTLPixelFormat::R8Unorm,
@@ -25,7 +25,7 @@ pub fn format_to_mtl(format: TextureFormat) -> MTLPixelFormat {
     }
 }
 
-/// Convert goldy DepthFormat to Metal MTLPixelFormat.
+/// Convert ngpu DepthFormat to Metal MTLPixelFormat.
 pub fn depth_format_to_mtl(format: DepthFormat) -> MTLPixelFormat {
     match format {
         DepthFormat::Depth16Unorm => MTLPixelFormat::Depth16Unorm,
@@ -36,7 +36,7 @@ pub fn depth_format_to_mtl(format: DepthFormat) -> MTLPixelFormat {
     }
 }
 
-/// Convert goldy VertexFormat to Metal MTLVertexFormat.
+/// Convert ngpu VertexFormat to Metal MTLVertexFormat.
 pub fn vertex_format_to_mtl(format: VertexFormat) -> MTLVertexFormat {
     match format {
         VertexFormat::Float32 => MTLVertexFormat::Float,
@@ -50,7 +50,7 @@ pub fn vertex_format_to_mtl(format: VertexFormat) -> MTLVertexFormat {
     }
 }
 
-/// Convert goldy PrimitiveTopology to Metal MTLPrimitiveType.
+/// Convert ngpu PrimitiveTopology to Metal MTLPrimitiveType.
 pub fn topology_to_mtl(topology: PrimitiveTopology) -> MTLPrimitiveType {
     match topology {
         PrimitiveTopology::PointList => MTLPrimitiveType::Point,
@@ -61,7 +61,7 @@ pub fn topology_to_mtl(topology: PrimitiveTopology) -> MTLPrimitiveType {
     }
 }
 
-/// Convert goldy IndexFormat to Metal MTLIndexType.
+/// Convert ngpu IndexFormat to Metal MTLIndexType.
 pub fn index_format_to_mtl(format: IndexFormat) -> MTLIndexType {
     match format {
         IndexFormat::Uint16 => MTLIndexType::UInt16,
@@ -69,7 +69,7 @@ pub fn index_format_to_mtl(format: IndexFormat) -> MTLIndexType {
     }
 }
 
-/// Convert goldy CompareFunction to Metal MTLCompareFunction.
+/// Convert ngpu CompareFunction to Metal MTLCompareFunction.
 pub fn compare_to_mtl(compare: CompareFunction) -> MTLCompareFunction {
     match compare {
         CompareFunction::Never => MTLCompareFunction::Never,
@@ -83,7 +83,7 @@ pub fn compare_to_mtl(compare: CompareFunction) -> MTLCompareFunction {
     }
 }
 
-/// Convert goldy AddressMode to Metal MTLSamplerAddressMode.
+/// Convert ngpu AddressMode to Metal MTLSamplerAddressMode.
 pub fn address_mode_to_mtl(mode: AddressMode) -> MTLSamplerAddressMode {
     match mode {
         AddressMode::ClampToEdge => MTLSamplerAddressMode::ClampToEdge,
@@ -92,7 +92,7 @@ pub fn address_mode_to_mtl(mode: AddressMode) -> MTLSamplerAddressMode {
     }
 }
 
-/// Convert goldy FilterMode to Metal MTLSamplerMinMagFilter.
+/// Convert ngpu FilterMode to Metal MTLSamplerMinMagFilter.
 pub fn filter_to_mtl(mode: FilterMode) -> MTLSamplerMinMagFilter {
     match mode {
         FilterMode::Nearest => MTLSamplerMinMagFilter::Nearest,
@@ -100,7 +100,7 @@ pub fn filter_to_mtl(mode: FilterMode) -> MTLSamplerMinMagFilter {
     }
 }
 
-/// Convert goldy FilterMode to Metal mipmap filter.
+/// Convert ngpu FilterMode to Metal mipmap filter.
 pub fn mipmap_mode_to_mtl(mode: FilterMode) -> mtl::MTLSamplerMipFilter {
     match mode {
         FilterMode::Nearest => mtl::MTLSamplerMipFilter::Nearest,

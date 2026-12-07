@@ -5,16 +5,16 @@
 //!
 //! ## Backend Selection
 //!
-//! By default, goldy selects the platform-preferred backend:
+//! By default, ngpu selects the platform-preferred backend:
 //! - **macOS**: Metal
 //! - **Windows**: DX12
 //! - **Linux**: Vulkan
 //!
-//! You can override this at runtime by setting the `GOLDY_BACKEND` environment variable:
+//! You can override this at runtime by setting the `NGPU_BACKEND` environment variable:
 //!
 //! ```bash
 //! # Use Vulkan on Windows (instead of DX12)
-//! GOLDY_BACKEND=vulkan cargo run --example triangle
+//! NGPU_BACKEND=vulkan cargo run --example triangle
 //!
 //! # Valid values: vulkan, dx12, metal
 //! ```
@@ -148,7 +148,7 @@ pub(crate) fn validate_bindless_slot_kinds(
 /// reported by shader reflection.
 ///
 /// `expectations[i]` is the category that slot `i` must have according to the
-/// shader's `goldy_dyn_*` call with literal slot index `i`. `None` means
+/// shader's `ngpu_dyn_*` call with literal slot index `i`. `None` means
 /// "reflection couldn't infer — skip validation for this slot" (e.g. the slot
 /// is only accessed via a dynamic index that regex analysis can't resolve).
 ///
@@ -1008,10 +1008,10 @@ impl ContextSubmitSession for LockedSubmitSession {
         sync: Option<&SubmitSync>,
     ) -> Result<crate::timeline::TimelineValue> {
         let mut guard = {
-            let _tz = crate::tracy_zone!("goldy.submit_session.lock");
+            let _tz = crate::tracy_zone!("ngpu.submit_session.lock");
             self.backend.lock().unwrap()
         };
-        let _tz = crate::tracy_zone!("goldy.submit_session.submit_standalone");
+        let _tz = crate::tracy_zone!("ngpu.submit_session.submit_standalone");
         let tv = guard.submit_standalone(ctx, commands, sync)?;
         drop(guard);
         Ok(tv)
@@ -1024,10 +1024,10 @@ impl ContextSubmitSession for LockedSubmitSession {
         sync: Option<&SubmitSync>,
     ) -> Result<crate::timeline::TimelineValue> {
         let mut guard = {
-            let _tz = crate::tracy_zone!("goldy.submit_session.lock");
+            let _tz = crate::tracy_zone!("ngpu.submit_session.lock");
             self.backend.lock().unwrap()
         };
-        let _tz = crate::tracy_zone!("goldy.submit_session.submit_graph");
+        let _tz = crate::tracy_zone!("ngpu.submit_session.submit_graph");
         guard.submit_graph(ctx, commands, sync)
     }
 
@@ -1039,10 +1039,10 @@ impl ContextSubmitSession for LockedSubmitSession {
         sync: Option<&SubmitSync>,
     ) -> Result<crate::timeline::TimelineValue> {
         let mut guard = {
-            let _tz = crate::tracy_zone!("goldy.submit_session.lock");
+            let _tz = crate::tracy_zone!("ngpu.submit_session.lock");
             self.backend.lock().unwrap()
         };
-        let _tz = crate::tracy_zone!("goldy.submit_session.submit_graph_and_retain");
+        let _tz = crate::tracy_zone!("ngpu.submit_session.submit_graph_and_retain");
         guard.submit_graph_and_retain(ctx, commands, key, sync)
     }
 
@@ -1053,10 +1053,10 @@ impl ContextSubmitSession for LockedSubmitSession {
         sync: Option<&SubmitSync>,
     ) -> Result<Option<crate::timeline::TimelineValue>> {
         let mut guard = {
-            let _tz = crate::tracy_zone!("goldy.submit_session.lock");
+            let _tz = crate::tracy_zone!("ngpu.submit_session.lock");
             self.backend.lock().unwrap()
         };
-        let _tz = crate::tracy_zone!("goldy.submit_session.try_resubmit_retained");
+        let _tz = crate::tracy_zone!("ngpu.submit_session.try_resubmit_retained");
         guard.try_resubmit_retained(ctx, key, sync)
     }
 
@@ -1334,7 +1334,7 @@ pub(crate) trait GpuBackend:
     fn buffer_bindless_index(&self, buffer: BufferHandle) -> Option<u32>;
     /// Get the buffer's SRV (read-only) bindless index.
     /// For DX12, scattered buffers have both a UAV (write) and SRV (read-only) descriptor.
-    /// Returns the SRV index for use with `StructuredBuffer<T>` / `goldy_buf_ro`.
+    /// Returns the SRV index for use with `StructuredBuffer<T>` / `ngpu_buf_ro`.
     /// Falls back to the primary bindless index on backends with unified descriptors.
     fn buffer_bindless_srv_index(&self, buffer: BufferHandle) -> Option<u32>;
 
@@ -1956,7 +1956,7 @@ pub(crate) trait GpuBackend:
 
 /// Create the default backend for the current platform.
 ///
-/// The backend can be overridden at runtime by setting the `GOLDY_BACKEND`
+/// The backend can be overridden at runtime by setting the `NGPU_BACKEND`
 /// environment variable to one of: `vulkan`, `dx12`, `metal`.
 ///
 /// Without the override, the platform default is used when a native backend is
@@ -1965,17 +1965,17 @@ pub(crate) trait GpuBackend:
 /// - Windows: DX12
 /// - Linux: Vulkan
 pub(crate) fn create_default_backend(validation: crate::Validation) -> Result<Box<dyn GpuBackend>> {
-    if let Ok(backend_str) = std::env::var("GOLDY_BACKEND") {
+    if let Ok(backend_str) = std::env::var("NGPU_BACKEND") {
         let backend_type = match backend_str.to_lowercase().as_str() {
             "vulkan" | "vk" => BackendType::Vulkan,
             "dx12" | "d3d12" | "directx" => BackendType::Dx12,
             "metal" | "mtl" => BackendType::Metal,
             other => anyhow::bail!(
-                "Unknown GOLDY_BACKEND value '{}'. Valid options: vulkan, dx12, metal",
+                "Unknown NGPU_BACKEND value '{}'. Valid options: vulkan, dx12, metal",
                 other
             ),
         };
-        tracing::info!("Using backend from GOLDY_BACKEND env var: {:?}", backend_type);
+        tracing::info!("Using backend from NGPU_BACKEND env var: {:?}", backend_type);
         return create_backend(backend_type, validation);
     }
 
@@ -2026,7 +2026,7 @@ pub(crate) fn create_shared_backend(
 
     #[cfg(all(feature = "dx12", target_os = "windows"))]
     {
-        let wants_dx12 = match std::env::var("GOLDY_BACKEND") {
+        let wants_dx12 = match std::env::var("NGPU_BACKEND") {
             Ok(v) => matches!(v.to_lowercase().as_str(), "dx12" | "d3d12" | "directx"),
             Err(_) => true,
         };
@@ -2253,7 +2253,7 @@ mod binding_stride_validation_tests {
     /// the shader's reflected Scattered/Broadcast slot count, it must report an
     /// error naming the missing slots — not silently succeed.
     ///
-    /// This is the `GOLDY_VALIDATION=all` guard for "too few indices" bugs.
+    /// This is the `NGPU_VALIDATION=all` guard for "too few indices" bugs.
     #[test]
     fn missing_index_for_required_slot_is_an_error() {
         use super::validate_raw_binding_strides;

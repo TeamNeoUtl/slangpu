@@ -1,14 +1,14 @@
-//! Validation settings and the environment switches that default them (`GOLDY_VALIDATION`,
-//! `GOLDY_VALIDATE_LAYOUTS`).
+//! Validation settings and the environment switches that default them (`NGPU_VALIDATION`,
+//! `NGPU_VALIDATE_LAYOUTS`).
 //!
 //! [`Validation`] is the API: an instance or backend is created with one, and every check
-//! reads that value rather than the environment. `GOLDY_VALIDATION` and
-//! `GOLDY_VALIDATE_LAYOUTS` only supply [`Validation::from_env`], the default.
+//! reads that value rather than the environment. `NGPU_VALIDATION` and
+//! `NGPU_VALIDATE_LAYOUTS` only supply [`Validation::from_env`], the default.
 //!
 //! **Semantics**
-//! - `GOLDY_VALIDATE_LAYOUTS=1|true|yes` — unchanged; enables Rust/Slang layout and buffer
+//! - `NGPU_VALIDATE_LAYOUTS=1|true|yes` — unchanged; enables Rust/Slang layout and buffer
 //!   stride checks (same family as before).
-//! - `GOLDY_VALIDATION` — list of categories (comma, semicolon, or whitespace separated,
+//! - `NGPU_VALIDATION` — list of categories (comma, semicolon, or whitespace separated,
 //!   case-insensitive):
 //!   - `layout` / `layouts` — layout + stride checks
 //!   - `api` — graphics API validation (Vulkan validation layer + `VK_EXT_debug_utils` where
@@ -22,25 +22,25 @@
 //!     plus graph-level lifetime checks (Accel built in this scheme before TraceRay /
 //!     RayQuery). Cycle detection, mesh/draw mix-ups, and BLAS/TLAS misuse always run.
 //!   - `all` — layout, GPU API, timeline, and scheme
-//! - `GOLDY_VALIDATION=1|true|yes` (no list) — **GPU API only** (does not turn on layout checks,
-//!   so hot-path layout validation stays opt-in). For everything, use **`GOLDY_VALIDATION=all`**
-//!   or **`GOLDY_VALIDATION=layout,api`**.
-//! - `GOLDY_DISABLE_CB_REUSE=1|true|yes` — disable the CB-retention facility entirely:
+//! - `NGPU_VALIDATION=1|true|yes` (no list) — **GPU API only** (does not turn on layout checks,
+//!   so hot-path layout validation stays opt-in). For everything, use **`NGPU_VALIDATION=all`**
+//!   or **`NGPU_VALIDATION=layout,api`**.
+//! - `NGPU_DISABLE_CB_REUSE=1|true|yes` — disable the CB-retention facility entirely:
 //!   no retention fingerprints, no backend CB store/resubmit, no retained-allocator
 //!   retire waits, no topology-dirty registration for replay. Each submit re-records
 //!   via ordinary `submit_graph` / `submit_standalone`. Also implied when
-//!   `GOLDY_GPU_PROFILE` is set, because timestamp queries reference a per-submit
+//!   `NGPU_GPU_PROFILE` is set, because timestamp queries reference a per-submit
 //!   query heap that must not outlive a retained list.
 
-/// Which of Goldy's validation checks run.
+/// Which of Ngpu's validation checks run.
 ///
-/// The default is [`Validation::from_env`], so `GOLDY_VALIDATION` decides unless a program
+/// The default is [`Validation::from_env`], so `NGPU_VALIDATION` decides unless a program
 /// passes its own value to [`crate::Instance::with_validation`] (or a backend constructor).
 /// A backend keeps the value it was created with, and every runtime on it reports that value
 /// through [`crate::Runtime::validation`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Validation {
-    /// Rust/Slang layout and buffer-stride checks (`layout`, or `GOLDY_VALIDATE_LAYOUTS`).
+    /// Rust/Slang layout and buffer-stride checks (`layout`, or `NGPU_VALIDATE_LAYOUTS`).
     pub layout: bool,
     /// Graphics API validation (`api`): the Vulkan validation layer, Metal shader validation,
     /// CUDA driver diagnostics with a stream sync after every operation and no graph capture,
@@ -50,8 +50,8 @@ pub struct Validation {
     pub timeline: bool,
     /// Retained-scheme host-read and graph lifetime checks (`scheme`).
     pub scheme: bool,
-    /// GPU API validation errors fail Goldy calls and panic on backend drop
-    /// (`GOLDY_VALIDATION_FATAL`; `all` does not imply it).
+    /// GPU API validation errors fail Ngpu calls and panic on backend drop
+    /// (`NGPU_VALIDATION_FATAL`; `all` does not imply it).
     pub fatal: bool,
 }
 
@@ -65,7 +65,7 @@ impl Validation {
         fatal: false,
     };
 
-    /// Every check `GOLDY_VALIDATION=all` enables. Errors stay non-fatal.
+    /// Every check `NGPU_VALIDATION=all` enables. Errors stay non-fatal.
     pub const ALL: Self = Self {
         layout: true,
         gpu_api: true,
@@ -74,15 +74,15 @@ impl Validation {
         fatal: false,
     };
 
-    /// The checks `GOLDY_VALIDATION`, `GOLDY_VALIDATE_LAYOUTS` and `GOLDY_VALIDATION_FATAL`
+    /// The checks `NGPU_VALIDATION`, `NGPU_VALIDATE_LAYOUTS` and `NGPU_VALIDATION_FATAL`
     /// request.
     #[must_use]
     pub fn from_env() -> Self {
-        let mut v = std::env::var("GOLDY_VALIDATION")
+        let mut v = std::env::var("NGPU_VALIDATION")
             .map(|s| parse_validation_list(&s))
             .unwrap_or(Self::NONE);
-        v.layout |= env_truthy("GOLDY_VALIDATE_LAYOUTS");
-        v.fatal = env_truthy("GOLDY_VALIDATION_FATAL");
+        v.layout |= env_truthy("NGPU_VALIDATE_LAYOUTS");
+        v.fatal = env_truthy("NGPU_VALIDATION_FATAL");
         v
     }
 }
@@ -159,20 +159,20 @@ pub fn clear_cb_reuse_override() {
 
 /// When true, disable the CB-retention facility entirely (not merely skip resubmit hits).
 ///
-/// Set `GOLDY_DISABLE_CB_REUSE=1` (or `true` / `yes`), or enable `GOLDY_GPU_PROFILE`.
-/// Goldy tears down any live replay ledger and routes retainable partitions through ordinary
+/// Set `NGPU_DISABLE_CB_REUSE=1` (or `true` / `yes`), or enable `NGPU_GPU_PROFILE`.
+/// Ngpu tears down any live replay ledger and routes retainable partitions through ordinary
 /// `submit_graph` — no fingerprints, backend CB storage, allocator retire waits, or replay
 /// topology registration.
 ///
 /// Tests that assert retention behavior must pin the mode with
 /// [`crate::test_support::CbReuseOverride`] so a developer shell exporting
-/// `GOLDY_DISABLE_CB_REUSE=1` cannot flip the suite.
+/// `NGPU_DISABLE_CB_REUSE=1` cannot flip the suite.
 #[must_use]
 pub(crate) fn retained_cb_reuse_disabled() -> bool {
     if let Some(disabled) = TEST_CB_REUSE_DISABLED_OVERRIDE.with(|c| c.get()) {
         return disabled;
     }
-    env_truthy("GOLDY_DISABLE_CB_REUSE") || crate::gpu_profiler::gpu_profile_enabled()
+    env_truthy("NGPU_DISABLE_CB_REUSE") || crate::gpu_profiler::gpu_profile_enabled()
 }
 
 #[cfg(test)]

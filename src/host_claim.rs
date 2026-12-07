@@ -23,9 +23,9 @@
 //!
 //! ```no_run
 //! # fn poll_feedback(
-//! #     pending: &mut Option<goldy::Submission>,
-//! #     counters: &goldy::Buffer,
-//! # ) -> Result<Option<u32>, goldy::GoldyError> {
+//! #     pending: &mut Option<ngpu::Submission>,
+//! #     counters: &ngpu::Buffer,
+//! # ) -> Result<Option<u32>, ngpu::NgpuError> {
 //! let Some(mut sub) = pending.take() else {
 //!     return Ok(None);
 //! };
@@ -43,7 +43,7 @@
 use crate::backend::{GpuCommand, HostMapping};
 use crate::buffer::{Allocation, BufferSource};
 use crate::context::Context;
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use crate::parcel::{Parcel, ParcelStamp};
 use crate::scheme::Submission;
 use crate::texture::TextureBacking;
@@ -60,7 +60,7 @@ use std::sync::Arc;
 /// returns immediately without waiting on the GPU.
 #[must_use = "call take() to realize the host view"]
 pub struct PendingHostRead {
-    inner: Result<HostReadRequest, GoldyError>,
+    inner: Result<HostReadRequest, NgpuError>,
 }
 
 /// Selected read from a scheme-recorded [`crate::HostSink`].
@@ -71,7 +71,7 @@ pub struct PendingHostRead {
 /// and check [`Submission::is_settled`] *before* selecting `&mut submission >> &sink`.
 #[must_use = "call take() to realize the host view"]
 pub struct PendingHostSinkRead {
-    inner: Result<HostSinkReadRequest, GoldyError>,
+    inner: Result<HostSinkReadRequest, NgpuError>,
 }
 
 struct HostSinkReadRequest {
@@ -111,13 +111,13 @@ impl PendingHostRead {
     }
 
     /// Wait for the gate and return a typed view of the parcel bytes.
-    pub fn take<T: bytemuck::Pod>(self) -> Result<HostView<T>, GoldyError> {
+    pub fn take<T: bytemuck::Pod>(self) -> Result<HostView<T>, NgpuError> {
         let req = self.inner?;
         req.realize::<T>()
     }
 
     /// Wait for the gate and return an untyped byte view.
-    pub fn take_bytes(self) -> Result<HostView<u8>, GoldyError> {
+    pub fn take_bytes(self) -> Result<HostView<u8>, NgpuError> {
         self.take::<u8>()
     }
 }
@@ -126,12 +126,12 @@ impl PendingHostSinkRead {
     pub(crate) fn from_submission(submission: &Submission, sink: &crate::HostSink) -> Self {
         let result = (|| {
             if submission.scheme_id() != sink.inner.scheme_id {
-                return Err(GoldyError::Backend(anyhow::anyhow!(
+                return Err(NgpuError::Backend(anyhow::anyhow!(
                     "HostSink belongs to a different scheme than this submission"
                 )));
             }
             if !Arc::ptr_eq(&submission.context().inner, &sink.inner.ctx.inner) {
-                return Err(GoldyError::Backend(anyhow::anyhow!(
+                return Err(NgpuError::Backend(anyhow::anyhow!(
                     "HostSink belongs to a different context than this submission"
                 )));
             }
@@ -146,12 +146,12 @@ impl PendingHostSinkRead {
     }
 
     /// Wait for the recorded sink copy and return its typed contents.
-    pub fn take<T: bytemuck::Pod>(self) -> Result<HostView<T>, GoldyError> {
+    pub fn take<T: bytemuck::Pod>(self) -> Result<HostView<T>, NgpuError> {
         self.inner?.realize::<T>()
     }
 
     /// Wait for the recorded sink copy and return its bytes.
-    pub fn take_bytes(self) -> Result<HostView<u8>, GoldyError> {
+    pub fn take_bytes(self) -> Result<HostView<u8>, NgpuError> {
         self.take::<u8>()
     }
 }
@@ -165,11 +165,11 @@ impl std::fmt::Debug for PendingHostSinkRead {
 }
 
 impl HostSinkReadRequest {
-    fn realize<T: bytemuck::Pod>(mut self) -> Result<HostView<T>, GoldyError> {
+    fn realize<T: bytemuck::Pod>(mut self) -> Result<HostView<T>, NgpuError> {
         let elem = std::mem::size_of::<T>();
         let byte_size = self.sink.byte_size;
         if elem == 0 || !(byte_size as usize).is_multiple_of(elem) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "host sink byte size {byte_size} is not a multiple of {elem}"
             )));
         }
@@ -184,7 +184,7 @@ impl HostSinkReadRequest {
         };
         if let Some(mapping) = mapping {
             if byte_size > mapping.len {
-                return Err(GoldyError::Backend(anyhow::anyhow!(
+                return Err(NgpuError::Backend(anyhow::anyhow!(
                     "host sink byte size {byte_size} exceeds mapped staging length {}",
                     mapping.len
                 )));
@@ -233,17 +233,17 @@ impl std::fmt::Debug for PendingHostRead {
 }
 
 impl HostReadRequest {
-    fn from_submission(submission: &Submission, parcel: &Parcel) -> Result<Self, GoldyError> {
+    fn from_submission(submission: &Submission, parcel: &Parcel) -> Result<Self, NgpuError> {
         let ctx = submission.context().clone();
         if !parcel.is_homed_on(&ctx) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "parcel home device does not match submission context"
             )));
         }
         let kind = if parcel.buffer_handle().is_some() {
             let byte_size = parcel.byte_size();
             if byte_size == 0 {
-                return Err(GoldyError::Backend(anyhow::anyhow!(
+                return Err(NgpuError::Backend(anyhow::anyhow!(
                     "host claim requires a non-zero buffer byte size"
                 )));
             }
@@ -256,21 +256,21 @@ impl HostReadRequest {
             }
         } else if parcel.texture_handle().is_some() {
             let keepalive = parcel.grant_texture_keepalive().map_err(|e| ctx.classify(e))?;
-            let (width, height, format, access, flags) = parcel.texture_descriptor().ok_or_else(|| {
-                GoldyError::Backend(anyhow::anyhow!("host claim requires a buffer or texture parcel"))
-            })?;
+            let (width, height, format, access, flags) = parcel
+                .texture_descriptor()
+                .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("host claim requires a buffer or texture parcel")))?;
             if !flags.contains(TextureFlags::COPY_SRC) {
-                return Err(GoldyError::Backend(anyhow::anyhow!(
+                return Err(NgpuError::Backend(anyhow::anyhow!(
                     "host claim on a texture requires TextureFlags::COPY_SRC"
                 )));
             }
             if matches!(access, TextureKind::Interpolated) {
-                return Err(GoldyError::Backend(anyhow::anyhow!(
+                return Err(NgpuError::Backend(anyhow::anyhow!(
                     "host claim on a texture requires TextureKind::Direct or DirectInterpolated"
                 )));
             }
             if width == 0 || height == 0 {
-                return Err(GoldyError::Backend(anyhow::anyhow!(
+                return Err(NgpuError::Backend(anyhow::anyhow!(
                     "host claim on a texture requires non-zero dimensions"
                 )));
             }
@@ -282,7 +282,7 @@ impl HostReadRequest {
                 format,
             }
         } else {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "host claim requires a buffer or texture parcel"
             )));
         };
@@ -294,7 +294,7 @@ impl HostReadRequest {
         })
     }
 
-    fn wait_ready(&self) -> Result<(), GoldyError> {
+    fn wait_ready(&self) -> Result<(), NgpuError> {
         self.ctx.wait_until(self.ready_after)?;
         let last_write = self.stamp.sync.lock().unwrap().last_write.clone();
         for (c, tv) in last_write.iter() {
@@ -303,7 +303,7 @@ impl HostReadRequest {
         Ok(())
     }
 
-    fn realize<T: bytemuck::Pod>(self) -> Result<HostView<T>, GoldyError> {
+    fn realize<T: bytemuck::Pod>(self) -> Result<HostView<T>, NgpuError> {
         let elem = std::mem::size_of::<T>();
         self.wait_ready()?;
         let HostReadRequest {
@@ -320,7 +320,7 @@ impl HostReadRequest {
                 keepalive,
             } => {
                 if elem == 0 || !(byte_size as usize).is_multiple_of(elem) {
-                    return Err(GoldyError::Backend(anyhow::anyhow!(
+                    return Err(NgpuError::Backend(anyhow::anyhow!(
                         "host claim: parcel byte size {byte_size} is not a multiple of {}",
                         elem
                     )));
@@ -347,7 +347,7 @@ impl HostReadRequest {
         offset: u64,
         byte_size: u64,
         keepalive: Arc<Allocation>,
-    ) -> Result<HostView<T>, GoldyError> {
+    ) -> Result<HostView<T>, NgpuError> {
         let mapping = {
             let backend = ctx.runtime().inner.backend.lock().unwrap();
             backend.host_read_mapping(handle)
@@ -371,9 +371,9 @@ impl HostReadRequest {
         byte_size: u64,
         keepalive: Arc<Allocation>,
         mapping: HostMapping,
-    ) -> Result<HostView<T>, GoldyError> {
+    ) -> Result<HostView<T>, NgpuError> {
         if offset.saturating_add(byte_size) > mapping.len {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "host claim: [{offset}..{}] exceeds mapped length {}",
                 offset + byte_size,
                 mapping.len
@@ -399,7 +399,7 @@ impl HostReadRequest {
         offset: u64,
         byte_size: u64,
         keepalive: Arc<Allocation>,
-    ) -> Result<HostView<T>, GoldyError> {
+    ) -> Result<HostView<T>, NgpuError> {
         let copy_tv = {
             let mut backend = ctx.runtime().inner.backend.lock().unwrap();
             backend
@@ -421,12 +421,12 @@ impl HostReadRequest {
             backend.host_read_twin_mapping(handle)
         };
         let Some(mapping) = mapping else {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "host claim: CPU_READABLE twin mapping missing after copy"
             )));
         };
         if offset.saturating_add(byte_size) > mapping.len {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "host claim: twin mapping shorter than parcel"
             )));
         }
@@ -450,7 +450,7 @@ impl HostReadRequest {
         offset: u64,
         byte_size: u64,
         keepalive: Arc<Allocation>,
-    ) -> Result<HostView<T>, GoldyError> {
+    ) -> Result<HostView<T>, NgpuError> {
         let pool = ctx.host_read_pool();
         let staging = pool.take_or_alloc_buffer(&ctx, byte_size)?;
         let copy_tv = {
@@ -497,7 +497,7 @@ impl HostReadRequest {
         height: u32,
         format: crate::types::TextureFormat,
         elem: usize,
-    ) -> Result<HostView<T>, GoldyError> {
+    ) -> Result<HostView<T>, NgpuError> {
         let layout = {
             let backend = ctx.runtime().inner.backend.lock().unwrap();
             backend
@@ -505,7 +505,7 @@ impl HostReadRequest {
                 .map_err(|e| ctx.classify(e))?
         };
         if elem == 0 || !(layout.logical_bytes as usize).is_multiple_of(elem) {
-            return Err(GoldyError::Backend(anyhow::anyhow!(
+            return Err(NgpuError::Backend(anyhow::anyhow!(
                 "host claim: texture logical size {} is not a multiple of {elem}",
                 layout.logical_bytes
             )));
@@ -789,8 +789,8 @@ mod tests {
         let shader = ShaderModule::from_slang(
             &device,
             r#"
-import goldy_exp;
-[goldy_compute]
+import ngpu_std;
+[ngpu_compute]
 [numthreads(1,1,1)]
 void cs_main(Scattered<uint> input, Scattered<uint> output, ThreadId id) {
     output[id.x] = input[id.x];

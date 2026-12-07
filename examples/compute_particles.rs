@@ -5,7 +5,7 @@
 //! Run with: `cargo run --example compute_particles`
 
 use anyhow::Result;
-use goldy::{
+use ngpu::{
     Buffer, BufferFlags, BufferKind, Color, ComputePipeline, DepositTarget, DepositTransaction, Instance, Lease,
     LeaseRenderTarget, MemoryExchange, NodeAccess, PrimitiveTopology, RenderPipeline, RenderPipelineDesc,
     RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
@@ -24,14 +24,14 @@ use common::CaptureDump;
 
 const NUM_PARTICLES: u32 = 1024;
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct Particle {
         position: [f32; 2],
         velocity: [f32; 2],
     }
 }
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct SimParams {
         delta_time: f32,
     }
@@ -69,8 +69,8 @@ struct App {
 
 struct RenderState {
     window: Option<Arc<Window>>,
-    device: Arc<goldy::Runtime>,
-    ctx: goldy::Context,
+    device: Arc<ngpu::Runtime>,
+    ctx: ngpu::Context,
     surface: Option<SurfaceExchange>,
     capture: Option<CaptureDump>,
     readback: Option<Texture>,
@@ -91,7 +91,7 @@ struct RenderState {
 
 impl RenderState {
     fn create_render_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         render_shader: &ShaderModule,
         format: TextureFormat,
     ) -> Result<RenderPipeline> {
@@ -341,7 +341,7 @@ impl Drop for RenderState {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -352,7 +352,7 @@ impl ApplicationHandler for App {
         if self.state.is_none() {
             let window = Arc::new(
                 event_loop
-                    .create_window(common::hidden_window("Goldy - Compute Particles", 800, 600))
+                    .create_window(common::hidden_window("Ngpu - Compute Particles", 800, 600))
                     .expect("Failed to create window"),
             );
 

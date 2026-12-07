@@ -15,7 +15,7 @@
 //! elides, gets no storage at all.
 
 use crate::context::Context;
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use crate::parcel::ParcelStamp;
 use crate::task_graph::analysis::{build_edges, schedule_waves};
 use crate::task_graph::{GraphIR, NodeKind, ResourceId, TransientId};
@@ -216,7 +216,7 @@ impl TemporaryStorage {
         uses: &[TemporaryUse],
         decls: &[TemporaryDecl],
         hold_until: Option<crate::timeline::TimelineValue>,
-    ) -> Result<Lowered, GoldyError> {
+    ) -> Result<Lowered, NgpuError> {
         for u in uses {
             ir.nodes[u.node as usize].bindings[u.binding as usize].resource =
                 ResourceId::TransientBuffer(TransientId(u.temporary));
@@ -274,7 +274,7 @@ impl TemporaryStorage {
                 _ => unreachable!("temporaries bind only to dispatch nodes"),
             };
             slots[u.slot as usize] = parcel.resource_index(u.descriptor).ok_or_else(|| {
-                GoldyError::Validation(format!(
+                NgpuError::Validation(format!(
                     "temporary {} has no {:?} descriptor for node `{}`",
                     u.temporary, u.descriptor, node.label
                 ))

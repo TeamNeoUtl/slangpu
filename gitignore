@@ -2,12 +2,8 @@
 /target/
 Cargo.lock
 
-# Output files from examples (but not test reference screenshots)
+# Output files from examples
 *.png
-!tests/screenshots/*.png
-!assets/goldy.png
-!docs/src/assets/goldy.png
-!docs/src/favicon.png
 
 
 # no idea
@@ -24,4 +20,14 @@ Cargo.lock
 .vscode/
 *.swp
 
+# Python bindings
+/python/target/
+/python/.venv/
+/python/*.egg-info/
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+*.whl
+.pytest_cache/
 

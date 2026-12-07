@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 struct TimeUniforms {
     float time;

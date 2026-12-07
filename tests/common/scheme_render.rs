@@ -3,12 +3,12 @@
 //! Included from multiple integration test binaries; not every entry point is used in each crate.
 #![allow(dead_code)]
 
-use goldy::{
+use ngpu::{
     Context, DepthFormat, Parcel, Runtime, Scheme, Submission, Texture, TextureFlags, TextureFormat, TextureKind,
 };
 
 /// Acquire a texture parcel suitable as a copy destination and host-claim source.
-pub fn acquire_readback_texture(pool: &goldy::Runtime, width: u32, height: u32, format: TextureFormat) -> Texture {
+pub fn acquire_readback_texture(pool: &ngpu::Runtime, width: u32, height: u32, format: TextureFormat) -> Texture {
     pool.acquire_texture(
         width,
         height,
@@ -33,8 +33,8 @@ pub fn scheme_record_readback(
     depth_format: Option<DepthFormat>,
     readback: &Parcel,
     label: &'static str,
-    color_load: goldy::TargetLoad,
-    record: impl FnOnce(&mut goldy::SchemeRenderPassBuilder<'_>),
+    color_load: ngpu::TargetLoad,
+    record: impl FnOnce(&mut ngpu::SchemeRenderPassBuilder<'_>),
 ) -> Scheme {
     let mut scheme = Scheme::new(ctx);
     let rt = ctx
@@ -58,8 +58,8 @@ pub fn scheme_render_and_readback(
     depth_format: Option<DepthFormat>,
     readback: &Parcel,
     label: &'static str,
-    color_load: goldy::TargetLoad,
-    record: impl FnOnce(&mut goldy::SchemeRenderPassBuilder<'_>),
+    color_load: ngpu::TargetLoad,
+    record: impl FnOnce(&mut ngpu::SchemeRenderPassBuilder<'_>),
 ) -> Vec<u8> {
     let mut scheme = scheme_record_readback(
         ctx,
@@ -77,11 +77,11 @@ pub fn scheme_render_and_readback(
 }
 
 pub fn make_device() -> Option<Runtime> {
-    let instance = goldy::Instance::new().ok()?;
+    let instance = ngpu::Instance::new().ok()?;
     instance
-        .request_adapter(&goldy::RequestAdapterOptions::default())
+        .request_adapter(&ngpu::RequestAdapterOptions::default())
         .ok()?
-        .request_runtime(&goldy::RuntimeDescriptor::default())
+        .request_runtime(&ngpu::RuntimeDescriptor::default())
         .ok()
 }
 

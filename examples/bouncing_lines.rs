@@ -5,7 +5,7 @@
 //! Run with: cargo run --example `bouncing_lines`
 
 use anyhow::Result;
-use goldy::{
+use ngpu::{
     Buffer, BufferKind, Color, ComputePipeline, Instance, Lease, LeaseRenderTarget, NodeAccess, PrimitiveTopology,
     RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig,
     SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction, VertexBufferLayout,
@@ -23,7 +23,7 @@ use common::CaptureDump;
 
 const NUM_LINES: u32 = 20;
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct Line {
         p1: [f32; 2],
         v1: [f32; 2],
@@ -49,7 +49,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Bouncing Lines Example");
+    println!("Ngpu Bouncing Lines Example");
     println!("  Escape - Exit");
 
     let event_loop = EventLoop::new()?;
@@ -68,8 +68,8 @@ struct App {
 
 struct RenderState {
     window: Option<Arc<Window>>,
-    device: Arc<goldy::Runtime>,
-    ctx: goldy::Context,
+    device: Arc<ngpu::Runtime>,
+    ctx: ngpu::Context,
     surface: Option<SurfaceExchange>,
     capture: Option<CaptureDump>,
     readback: Option<Texture>,
@@ -86,7 +86,7 @@ struct RenderState {
 
 impl RenderState {
     fn create_render_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         render_shader: &ShaderModule,
         format: TextureFormat,
     ) -> Result<RenderPipeline> {
@@ -301,7 +301,7 @@ impl Drop for RenderState {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -312,7 +312,7 @@ impl ApplicationHandler for App {
         if self.state.is_none() {
             let window = Arc::new(
                 event_loop
-                    .create_window(common::hidden_window("Goldy - Bouncing Lines", 800, 600))
+                    .create_window(common::hidden_window("Ngpu - Bouncing Lines", 800, 600))
                     .expect("Failed to create window"),
             );
 

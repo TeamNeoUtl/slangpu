@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 
 static const uint NUM_PARTICLES = 1000;
@@ -8,7 +8,7 @@ float hash(float p) {
     return frac(sin(p * 127.1) * 43758.5453);
 }
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(64, 1, 1)]
 void cs_main(Scattered<Particle> PARTICLES, ParticleParams params, ThreadId id) {
     uint idx = id.x;

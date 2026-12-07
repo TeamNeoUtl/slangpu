@@ -264,7 +264,7 @@ impl TransientPool {
     /// bookkeeping must already be released by the caller.
     ///
     /// Retires the parcel stamp before parking: schemes that still bind the returned
-    /// deed fail subsequent submit with [`crate::GoldyError::StaleResource`]. The parked
+    /// deed fail subsequent submit with [`crate::NgpuError::StaleResource`]. The parked
     /// entry gets a fresh stamp for the next acquire.
     pub(crate) fn return_buffer_parcel(&mut self, mut parcel: Parcel, ready_after: ReferenceTable) {
         parcel.retire_stamp_for_pool_return();

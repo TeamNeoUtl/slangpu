@@ -3,13 +3,13 @@
 //! Covers A/B/A recycling, in-flight isolation, best-fit reuse, claim/consume
 //! failure paths, and destination-ledger isolation of staging backings.
 
-use goldy::test_support::{mock_barrier_buffer_count, mock_reset_tracking, mock_runtime, CbReuseOverride};
-use goldy::{BufferKind, ComputePipeline, DepositTarget, MemoryExchange, NodeAccess, Scheme, ShaderModule};
+use ngpu::test_support::{mock_barrier_buffer_count, mock_reset_tracking, mock_runtime, CbReuseOverride};
+use ngpu::{BufferKind, ComputePipeline, DepositTarget, MemoryExchange, NodeAccess, Scheme, ShaderModule};
 
 const READ_SHADER: &str = r"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(1, 1, 1)]
 void cs_main(BufRO<uint> input) {
     uint x = input[0];
@@ -17,12 +17,7 @@ void cs_main(BufRO<uint> input) {
 }
 ";
 
-fn bind_and_write(
-    scheme: &mut Scheme,
-    dest: &goldy::Parcel,
-    capacity: u64,
-    payload: &[u8],
-) -> goldy::DepositTransaction {
+fn bind_and_write(scheme: &mut Scheme, dest: &ngpu::Parcel, capacity: u64, payload: &[u8]) -> ngpu::DepositTransaction {
     let deposit = MemoryExchange::new(scheme.context())
         .bind_deposit(scheme, DepositTarget::buffer(dest, capacity))
         .expect("bind_deposit");
@@ -41,7 +36,7 @@ fn aba_settled_deposits_share_one_backing_and_replay() {
             64,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();
@@ -50,7 +45,7 @@ fn aba_settled_deposits_share_one_backing_and_replay() {
             64,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();
@@ -119,7 +114,7 @@ fn inflight_backing_forces_extra_alloc_then_reuses() {
             32,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();
@@ -128,7 +123,7 @@ fn inflight_backing_forces_extra_alloc_then_reuses() {
             32,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();
@@ -175,7 +170,7 @@ fn best_fit_reuses_larger_backing_and_rejects_undersized() {
             64,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();
@@ -184,7 +179,7 @@ fn best_fit_reuses_larger_backing_and_rejects_undersized() {
             16,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();
@@ -216,7 +211,7 @@ fn best_fit_reuses_larger_backing_and_rejects_undersized() {
             16,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();
@@ -225,7 +220,7 @@ fn best_fit_reuses_larger_backing_and_rejects_undersized() {
             64,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();
@@ -260,7 +255,7 @@ fn claim_paths_write_drop_and_repeat() {
             16,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();
@@ -353,7 +348,7 @@ fn deposit_shl_tenders_occurrence_and_rejects_oversize() {
             16,
             BufferKind::Scattered,
             Some(4),
-            goldy::types::BufferFlags::empty(),
+            ngpu::types::BufferFlags::empty(),
             None,
         )
         .unwrap();

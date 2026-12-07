@@ -12,7 +12,7 @@ use mtl::MTLResourceOptions;
 ///
 /// Host-visible buffers are Shared. On Apple-family GPUs they come from the
 /// Shared heap. On Intel and discrete Macs the heap is Private, so those
-/// buffers are standalone Shared allocations. Goldy does not use Managed
+/// buffers are standalone Shared allocations. Ngpu does not use Managed
 /// storage. GPU-only buffers are Private: Apple silicon keeps the historical
 /// device allocation, and non-Apple GPUs place them in the Private heap.
 ///
@@ -112,7 +112,7 @@ fn debug_assert_not_managed(buffer: &mtl::BufferRef) {
     debug_assert_ne!(
         buffer.storage_mode(),
         mtl::MTLStorageMode::Managed,
-        "Goldy does not allocate MTLStorageModeManaged buffers"
+        "Ngpu does not allocate MTLStorageModeManaged buffers"
     );
 }
 

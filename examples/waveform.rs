@@ -4,7 +4,7 @@
 //!
 //! Run with: `cargo run --example waveform`
 
-use goldy::{
+use ngpu::{
     Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease, LeaseRenderTarget,
     MemoryExchange, NodeAccess, PrimitiveTopology, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions,
     RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat,
@@ -62,8 +62,8 @@ fn waveform_to_vertices(samples: &[f32], y_offset: f32, color: Color) -> Vec<Ver
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     pipeline: Option<RenderPipeline>,
     shader: Option<ShaderModule>,
     channel_parcels: Option<[Buffer; NUM_CHANNELS]>,
@@ -104,7 +104,7 @@ impl App {
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -192,7 +192,7 @@ impl App {
             )
         };
 
-        let shader = ShaderModule::from_slang(&device, goldy::shader::builtins::VERTEX_COLOR_2D)?;
+        let shader = ShaderModule::from_slang(&device, ngpu::shader::builtins::VERTEX_COLOR_2D)?;
         let pipeline = Self::create_pipeline(&device, &shader, format)?;
 
         let channel_parcels = std::array::from_fn(|_| {
@@ -349,7 +349,7 @@ impl Drop for App {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -361,7 +361,7 @@ impl ApplicationHandler for App {
             let window = Arc::new(
                 event_loop
                     .create_window(common::hidden_window(
-                        "Goldy - Waveform Visualizer (Scheme + Present)",
+                        "Ngpu - Waveform Visualizer (Scheme + Present)",
                         1024,
                         600,
                     ))
@@ -423,7 +423,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Waveform Example - Press Escape to exit");
+    println!("Ngpu Waveform Example - Press Escape to exit");
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop.run_app(&mut App::new()?)?;

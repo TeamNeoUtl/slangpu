@@ -1,8 +1,8 @@
 //! Khronos validation message capture via `VK_EXT_debug_utils`.
 //!
 //! Enabling GPU API validation turns on the Khronos layer and this messenger.
-//! Messages are logged with `tracing`. They do **not** fail Goldy calls by
-//! default (`vk*` still returns success). Set `GOLDY_VALIDATION_FATAL=1` to
+//! Messages are logged with `tracing`. They do **not** fail Ngpu calls by
+//! default (`vk*` still returns success). Set `NGPU_VALIDATION_FATAL=1` to
 //! treat ERROR-severity messages as `Err` on subsequent backend `Result` calls
 //! and panic on backend drop (so `cargo test` fails).
 
@@ -88,15 +88,15 @@ unsafe extern "system" fn debug_callback(
     };
 
     if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
-        tracing::error!(target: "goldy::validation", "{formatted}");
+        tracing::error!(target: "ngpu::validation", "{formatted}");
         if !user_data.is_null() {
             let sink = unsafe { &*(user_data as *const ValidationSink) };
             sink.push_error(formatted);
         }
     } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::WARNING) {
-        tracing::warn!(target: "goldy::validation", "{formatted}");
+        tracing::warn!(target: "ngpu::validation", "{formatted}");
     } else {
-        tracing::info!(target: "goldy::validation", "{formatted}");
+        tracing::info!(target: "ngpu::validation", "{formatted}");
     }
     vk::FALSE
 }
@@ -110,7 +110,7 @@ fn fail_if_sink_fatal(sink: &ValidationSink) -> Result<()> {
         return Ok(());
     }
     anyhow::bail!(
-        "GPU API validation error(s) (GOLDY_VALIDATION_FATAL):\n{}",
+        "GPU API validation error(s) (NGPU_VALIDATION_FATAL):\n{}",
         errors.join("\n---\n")
     )
 }
@@ -157,7 +157,7 @@ mod tests {
         sink.push_error("VUID-test: synthetic".into());
         let err = fail_if_sink_fatal(&sink).expect_err("fatal should fail");
         let msg = format!("{err:#}");
-        assert!(msg.contains("GOLDY_VALIDATION_FATAL"), "{msg}");
+        assert!(msg.contains("NGPU_VALIDATION_FATAL"), "{msg}");
         assert!(msg.contains("VUID-test"), "{msg}");
     }
 

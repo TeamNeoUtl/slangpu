@@ -145,7 +145,7 @@ mod buffer_alloc_tests {
         let _ctx = device.create_context().expect("context");
         assert_eq!(device.backend_type(), BackendType::Metal);
         let caps = device.capabilities();
-        let discrete = std::env::var("GOLDY_METAL_PLACEMENT")
+        let discrete = std::env::var("NGPU_METAL_PLACEMENT")
             .ok()
             .is_some_and(|value| value.eq_ignore_ascii_case("discrete"));
         if discrete {
@@ -219,9 +219,9 @@ mod buffer_alloc_tests {
         use crate::types::BufferResizeCost;
         use crate::{BackendType, ComputePipeline, DeviceType, NodeAccess, ShaderModule};
         const SMOKY_SHADER: &str = r#"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(16, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] * 2;

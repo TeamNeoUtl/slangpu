@@ -5,7 +5,7 @@
 
 use crate::backend::BufferHandle;
 use crate::context::Context;
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use crate::texture::TextureCopyFootprint;
 use crate::timeline::TimelineValue;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -36,7 +36,7 @@ impl HostReadStagingPool {
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn take_or_alloc_buffer(&self, ctx: &Context, need: u64) -> Result<BufferHandle, GoldyError> {
+    pub(crate) fn take_or_alloc_buffer(&self, ctx: &Context, need: u64) -> Result<BufferHandle, NgpuError> {
         self.take_or_alloc(ctx, need, false, |backend, device| {
             backend.alloc_readback_buffer(device, need)
         })
@@ -46,7 +46,7 @@ impl HostReadStagingPool {
         &self,
         ctx: &Context,
         layout: TextureCopyFootprint,
-    ) -> Result<BufferHandle, GoldyError> {
+    ) -> Result<BufferHandle, NgpuError> {
         self.take_or_alloc(ctx, layout.staging_bytes, true, |backend, device| {
             backend.alloc_texture_readback_staging(device, layout)
         })
@@ -61,7 +61,7 @@ impl HostReadStagingPool {
             &mut dyn crate::backend::GpuBackend,
             crate::backend::DeviceHandle,
         ) -> anyhow::Result<BufferHandle>,
-    ) -> Result<BufferHandle, GoldyError> {
+    ) -> Result<BufferHandle, NgpuError> {
         let progress = ctx.gpu_progress();
         {
             let mut entries = self.lock();

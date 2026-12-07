@@ -768,15 +768,15 @@ impl CrossSubmitScratch {
     ) -> &SubmitSync {
         self.clear();
         {
-            let _tz = crate::tracy_zone!("goldy.cross_sync.net_access");
+            let _tz = crate::tracy_zone!("ngpu.cross_sync.net_access");
             net_access_for_waves_into(&mut self.net, ir, waves);
         }
         {
-            let _tz = crate::tracy_zone!("goldy.cross_sync.stamp_registry");
+            let _tz = crate::tracy_zone!("ngpu.cross_sync.stamp_registry");
             resource_stamps_from_ir_into(&mut self.registry, &mut self.seen, ir, resource_stamps);
         }
         {
-            let _tz = crate::tracy_zone!("goldy.cross_sync.compute_sync");
+            let _tz = crate::tracy_zone!("ngpu.cross_sync.compute_sync");
             compute_cross_submit_sync_from_stamps_into(
                 &mut self.submit_sync,
                 &mut self.wait_map,
@@ -806,7 +806,7 @@ impl CrossSubmitScratch {
     ) -> &SubmitSync {
         self.clear();
         {
-            let _tz = crate::tracy_zone!("goldy.cross_sync.compute_sync");
+            let _tz = crate::tracy_zone!("ngpu.cross_sync.compute_sync");
             compute_cross_submit_sync_from_stamps_into(
                 &mut self.submit_sync,
                 &mut self.wait_map,
@@ -842,7 +842,7 @@ impl CrossSubmitScratch {
         self.submit_sync.waits.clear();
         self.submit_sync.cpu_waits.clear();
         {
-            let _tz = crate::tracy_zone!("goldy.cross_sync.compute_sync_folded");
+            let _tz = crate::tracy_zone!("ngpu.cross_sync.compute_sync_folded");
             for entry in &folded.hazards {
                 let sync = entry.stamp.sync.lock().unwrap();
                 apply_cross_submit_hazards_for_resource(

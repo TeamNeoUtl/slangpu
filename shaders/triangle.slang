@@ -4,7 +4,7 @@ struct VertexOutput {
     float3 color : COLOR;
 };
 
-[goldy_vertex]
+[ngpu_vertex]
 VertexOutput vs_main(VertexId idx) {
     float2 positions[3];
     positions[0] = float2(0.0, 0.5);
@@ -22,7 +22,7 @@ VertexOutput vs_main(VertexId idx) {
     return output;
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(VertexOutput input) : SV_Target {
     return float4(input.color, 1.0);
 }

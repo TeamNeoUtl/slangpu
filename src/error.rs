@@ -1,10 +1,10 @@
-/// Typed error variants for the goldy public API.
+/// Typed error variants for the ngpu public API.
 ///
 /// Returned by [`crate::Scheme::submit`], [`crate::Submission::wait_until_settled`],
 /// and related wait APIs so callers can distinguish recoverable conditions (timeout)
 /// from permanent ones (device loss) without string-matching.
 #[derive(Debug, thiserror::Error)]
-pub enum GoldyError {
+pub enum NgpuError {
     /// The GPU device has been lost and cannot process further commands.
     ///
     /// Any resources associated with this device are now invalid. The caller
@@ -39,7 +39,7 @@ pub enum GoldyError {
 
     /// Graph or record-time misuse with a diagnosis and a suggested fix.
     ///
-    /// Raised on [`crate::Scheme::submit`] (and some record helpers) when Goldy can
+    /// Raised on [`crate::Scheme::submit`] (and some record helpers) when Ngpu can
     /// explain the problem without waiting for a GPU validation layer.
     #[error("{0}")]
     Validation(String),
@@ -49,7 +49,7 @@ pub enum GoldyError {
     Backend(#[from] anyhow::Error),
 }
 
-impl GoldyError {
+impl NgpuError {
     /// Full error text for logging, including anyhow context chains on backend failures.
     pub fn detail(&self) -> String {
         match self {

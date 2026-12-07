@@ -75,7 +75,7 @@ pub(crate) fn enable_dred_settings() {
     }
 
     tracing::warn!(
-        target: "goldy::backend::dx12::diagnostic",
+        target: "ngpu::backend::dx12::diagnostic",
         "ID3D12DeviceRemovedExtendedDataSettings not available — DRED API setup skipped \
          (D3D12_ENABLE_DRED=1 was set; breadcrumbs may still be active on Win11 22H2+ / recent Agility SDK)"
     );
@@ -105,7 +105,7 @@ pub(crate) fn first_touch_device_removed(
         .is_ok()
     {
         tracing::error!(
-            target: "goldy::dx12::dred",
+            target: "ngpu::dx12::dred",
             location,
             wait_value,
             completed,
@@ -136,16 +136,16 @@ pub(crate) fn log_dred_on_device_removed(device: &windows::Win32::Graphics::Dire
     use windows::Win32::Graphics::Direct3D12::ID3D12DeviceRemovedExtendedData2;
 
     let reason = unsafe { device.GetDeviceRemovedReason() };
-    tracing::error!(target: "goldy::dx12::dred", ?reason, "GetDeviceRemovedReason");
+    tracing::error!(target: "ngpu::dx12::dred", ?reason, "GetDeviceRemovedReason");
 
     if let Ok(dred) = device.cast::<ID3D12DeviceRemovedExtendedData2>() {
         let state = unsafe { dred.GetDeviceState() };
-        tracing::error!(target: "goldy::dx12::dred", ?state, "DRED device state");
+        tracing::error!(target: "ngpu::dx12::dred", ?state, "DRED device state");
 
         let mut fault = Default::default();
         if unsafe { dred.GetPageFaultAllocationOutput2(&mut fault) }.is_ok() {
             tracing::error!(
-                target: "goldy::dx12::dred",
+                target: "ngpu::dx12::dred",
                 page_fault_va = fault.PageFaultVA,
                 page_fault_flags = fault.PageFaultFlags.0,
                 "DRED page fault (see WinDbg/PIX for allocation breadcrumb lists)"
@@ -154,7 +154,7 @@ pub(crate) fn log_dred_on_device_removed(device: &windows::Win32::Graphics::Dire
     }
 
     tracing::error!(
-        target: "goldy::dx12::dred",
+        target: "ngpu::dx12::dred",
         "DRED auto-breadcrumb linked lists omitted here (unsafe to walk from process after TDR); \
          attach WinDbg or enable WDDM DRED dump collection for full command history"
     );

@@ -34,11 +34,11 @@ pub struct RayTracingPipeline {
 /// All three modules may be the same [`ShaderModule`] when raygen, miss, and
 /// closest-hit live in one Slang source.
 pub struct RayTracingPipelineDesc<'a> {
-    /// `[goldy_raygen]` / `rgen_main` module.
+    /// `[ngpu_raygen]` / `rgen_main` module.
     pub raygen: &'a ShaderModule,
-    /// `[goldy_miss]` / `rmiss_main` module.
+    /// `[ngpu_miss]` / `rmiss_main` module.
     pub miss: &'a ShaderModule,
-    /// `[goldy_closesthit]` / `rchit_main` module.
+    /// `[ngpu_closesthit]` / `rchit_main` module.
     pub closest_hit: &'a ShaderModule,
 }
 
@@ -54,7 +54,7 @@ impl RayTracingPipeline {
             device.capabilities().ray_tracing_pipelines,
             "this adapter does not support ray tracing pipelines \
              (RuntimeCapabilities::ray_tracing_pipelines is false). \
-             hint: use inline RayQuery in a [goldy_compute] kernel when ray_query is true \
+             hint: use inline RayQuery in a [ngpu_compute] kernel when ray_query is true \
              (all Metal RT, many iGPUs). Full TraceRays needs Vulkan VK_KHR_ray_tracing_pipeline \
              or DXR. Query device.capabilities().ray_tracing_pipelines."
         );

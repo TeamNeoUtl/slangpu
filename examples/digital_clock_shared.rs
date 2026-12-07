@@ -1,8 +1,8 @@
 //! Shared digital-clock rendering helpers for the `digital_clock` example.
 
-use goldy::types::Color;
+use ngpu::types::Color;
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     /// Vertex with 2D position and RGBA color.
     #[derive(Debug)]
     pub struct ClockVertex {

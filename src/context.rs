@@ -5,7 +5,7 @@
 
 use crate::backend::ContextHandle;
 use crate::deposit_pool::DepositExchangePool;
-use crate::error::GoldyError;
+use crate::error::NgpuError;
 use crate::host_read_pool::HostReadStagingPool;
 use crate::parcel::BytesByKind;
 use crate::runtime::Runtime;
@@ -159,18 +159,18 @@ impl Drop for ContextInner {
 }
 
 impl Context {
-    pub(crate) fn new(device: Runtime) -> Result<Self, GoldyError> {
+    pub(crate) fn new(device: Runtime) -> Result<Self, NgpuError> {
         let handle = {
             let mut backend = device.inner.backend.lock().unwrap();
             backend
                 .create_context(device.inner.handle)
-                .map_err(GoldyError::Backend)?
+                .map_err(NgpuError::Backend)?
         };
         let (deletion_flush, reclamation_scope) = {
             let backend = device.inner.backend.lock().unwrap();
             let deletion_flush = backend
                 .clone_context_deletion_flush(handle)
-                .ok_or_else(|| GoldyError::Backend(anyhow::anyhow!("missing context deletion flush")))?;
+                .ok_or_else(|| NgpuError::Backend(anyhow::anyhow!("missing context deletion flush")))?;
             let reclamation_scope = backend.clone_context_reclamation_scope(handle);
             (deletion_flush, reclamation_scope)
         };
@@ -363,7 +363,7 @@ impl Context {
         format: crate::types::TextureFormat,
         access: crate::types::TextureKind,
         flags: crate::types::TextureFlags,
-    ) -> Result<crate::scheme::Lease<crate::scheme::LeaseTexture>, GoldyError> {
+    ) -> Result<crate::scheme::Lease<crate::scheme::LeaseTexture>, NgpuError> {
         crate::scheme::Lease::mint_texture(self, width, height, format, access, flags)
     }
 
@@ -379,7 +379,7 @@ impl Context {
     ///
     /// A full inaugural-write shape check (unique-minimal-write scheme validation per
     /// design §8) is not yet implemented; callers are responsible for this invariant today.
-    pub fn lease_buffer(&self, size: u64) -> Result<crate::scheme::Lease<crate::scheme::LeaseBuffer>, GoldyError> {
+    pub fn lease_buffer(&self, size: u64) -> Result<crate::scheme::Lease<crate::scheme::LeaseBuffer>, NgpuError> {
         self.lease_buffer_with(
             size,
             crate::types::BufferKind::Scattered,
@@ -397,7 +397,7 @@ impl Context {
         size: u64,
         kind: crate::types::BufferKind,
         flags: crate::types::BufferFlags,
-    ) -> Result<crate::scheme::Lease<crate::scheme::LeaseBuffer>, GoldyError> {
+    ) -> Result<crate::scheme::Lease<crate::scheme::LeaseBuffer>, NgpuError> {
         crate::scheme::Lease::mint_buffer(self, size, kind, flags)
     }
 
@@ -412,15 +412,15 @@ impl Context {
         height: u32,
         format: crate::types::TextureFormat,
         depth_format: Option<crate::types::DepthFormat>,
-    ) -> Result<crate::scheme::Lease<crate::scheme::LeaseRenderTarget>, GoldyError> {
+    ) -> Result<crate::scheme::Lease<crate::scheme::LeaseRenderTarget>, NgpuError> {
         crate::scheme::Lease::mint_render_target(self, width, height, format, depth_format)
     }
 
-    pub(crate) fn classify(&self, e: anyhow::Error) -> GoldyError {
+    pub(crate) fn classify(&self, e: anyhow::Error) -> NgpuError {
         if self.runtime().is_device_lost() {
-            return GoldyError::DeviceLost;
+            return NgpuError::DeviceLost;
         }
-        GoldyError::Backend(e)
+        NgpuError::Backend(e)
     }
 
     /// Latest GPU completion counter on this context's timeline.
@@ -440,7 +440,7 @@ impl Context {
     }
 
     /// Block until the timeline reaches at least `value`.
-    pub(crate) fn wait_until(&self, value: TimelineValue) -> Result<(), GoldyError> {
+    pub(crate) fn wait_until(&self, value: TimelineValue) -> Result<(), NgpuError> {
         self.wait_until_context(self.inner.handle, value)
     }
 
@@ -448,11 +448,11 @@ impl Context {
     ///
     /// Used by CPU dispatches to retire cross-context dependencies on the host before
     /// the host function runs (there is no GPU queue to carry the wait).
-    pub(crate) fn wait_until_epoch(&self, epoch: crate::timeline::Epoch) -> Result<(), GoldyError> {
+    pub(crate) fn wait_until_epoch(&self, epoch: crate::timeline::Epoch) -> Result<(), NgpuError> {
         self.wait_until_context(epoch.context, epoch.value)
     }
 
-    fn wait_until_context(&self, ctx: ContextHandle, value: TimelineValue) -> Result<(), GoldyError> {
+    fn wait_until_context(&self, ctx: ContextHandle, value: TimelineValue) -> Result<(), NgpuError> {
         let _tz = crate::tracy_zone!("context.wait_until");
         let progress = self.gpu_progress();
         let already_complete = if ctx == self.inner.handle {
@@ -496,8 +496,8 @@ impl Context {
         Ok(())
     }
 
-    /// Like [`wait_until`](Self::wait_until) but returns `Err(`[`GoldyError::SubmitTimeout`]`)` on timeout.
-    pub(crate) fn wait_until_timeout(&self, value: TimelineValue, timeout_ms: u32) -> Result<(), GoldyError> {
+    /// Like [`wait_until`](Self::wait_until) but returns `Err(`[`NgpuError::SubmitTimeout`]`)` on timeout.
+    pub(crate) fn wait_until_timeout(&self, value: TimelineValue, timeout_ms: u32) -> Result<(), NgpuError> {
         let ctx = self.inner.handle;
         let already_complete = self.gpu_progress() >= value;
         let backend_mutex = &self.inner.device.inner.backend;
@@ -521,7 +521,7 @@ impl Context {
             if let Some(wait) = blocking {
                 let _block = crate::tracy_zone!("context.wait_until.block");
                 if !wait.block_timeout(timeout_ms).map_err(|e| self.classify(e))? {
-                    return Err(GoldyError::SubmitTimeout);
+                    return Err(NgpuError::SubmitTimeout);
                 }
             }
         }
@@ -541,7 +541,7 @@ impl Context {
     /// Use before destroying surfaces or other resources that may still be
     /// referenced by in-flight work. Prefer [`crate::Submission::wait_until_settled`]
     /// when waiting for a specific receipt.
-    pub fn wait_until_idle(&self) -> Result<(), GoldyError> {
+    pub fn wait_until_idle(&self) -> Result<(), NgpuError> {
         let hw = self.high_water_timeline();
         if hw == 0 {
             return Ok(());
@@ -735,7 +735,7 @@ impl Context {
         is_ready(refs, &progress)
     }
 
-    pub fn try_resubmit_retained(&self, key: u64) -> Result<Option<TimelineValue>, GoldyError> {
+    pub fn try_resubmit_retained(&self, key: u64) -> Result<Option<TimelineValue>, NgpuError> {
         if crate::validation_env::retained_cb_reuse_disabled() {
             return Ok(None);
         }

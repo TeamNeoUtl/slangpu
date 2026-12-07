@@ -175,7 +175,7 @@ fn patch_msl_threadgroup_copies(msl: &str) -> String {
 /// Fix the Slang bug where an internal dispatch function emits `[[stage_in]]` on a
 /// `thread*` pointer parameter instead of a value parameter.
 ///
-/// For shaders compiled with `[goldy_vertex]` Slang generates two function signatures:
+/// For shaders compiled with `[ngpu_vertex]` Slang generates two function signatures:
 ///
 /// 1. An internal wrapper, e.g.:
 ///    ```text
@@ -263,13 +263,13 @@ pub(super) fn patch_mesh_msl_user_semantics(msl: &str) -> String {
 /// vertex shaders with `uniform` entry-point parameters, but — unlike compute shaders —
 /// it never exposes the struct as a `[[buffer(1)]]` parameter in the vertex entry point.
 /// The `entryPointParams_0` pointer in `KernelContext_0` therefore remains uninitialized,
-/// causing `goldy_scattered` / `goldy_broadcast` to read from garbage memory.
+/// causing `ngpu_scattered` / `ngpu_broadcast` to read from garbage memory.
 ///
 /// This function patches the generated MSL to:
-///   1. Add `EntryPointParams_0 constant* _goldy_ep [[buffer(1)]]` to the entry-point
+///   1. Add `EntryPointParams_0 constant* _ngpu_ep [[buffer(1)]]` to the entry-point
 ///      parameter list (right before the closing `)` after `[[buffer(0)]]`).
-///   2. Set `(&kernelContextN)->entryPointParams_0 = _goldy_ep;` immediately after the
-///      `gGoldy_0` assignment that already exists in the entry-point body.
+///   2. Set `(&kernelContextN)->entryPointParams_0 = _ngpu_ep;` immediately after the
+///      `gNgpu_0` assignment that already exists in the entry-point body.
 ///
 /// Only applied when `EntryPointParams_0` appears in the source but is not yet a
 /// `[[buffer(1)]]` parameter (i.e., the Slang bug is present).
@@ -282,7 +282,7 @@ pub(super) fn patch_vertex_msl_entry_point_params(msl: &str) -> String {
     }
 
     const SIG_NEEDLE: &str = "[[buffer(0)]])";
-    const SIG_REPLACEMENT: &str = "[[buffer(0)]], EntryPointParams_0 constant* _goldy_ep [[buffer(1)]])";
+    const SIG_REPLACEMENT: &str = "[[buffer(0)]], EntryPointParams_0 constant* _ngpu_ep [[buffer(1)]])";
     let patched = if let Some(pos) = msl.find(SIG_NEEDLE) {
         let mut s = String::with_capacity(msl.len() + 80);
         s.push_str(&msl[..pos]);
@@ -293,7 +293,7 @@ pub(super) fn patch_vertex_msl_entry_point_params(msl: &str) -> String {
         return msl.to_string();
     };
 
-    const ASSIGN_NEEDLE: &str = ")->gGoldy_0 = ";
+    const ASSIGN_NEEDLE: &str = ")->gNgpu_0 = ";
     if let Some(arrow_pos) = patched.find(ASSIGN_NEEDLE) {
         let prefix = &patched[..arrow_pos];
         if let Some(amp_pos) = prefix.rfind("(&") {
@@ -301,7 +301,7 @@ pub(super) fn patch_vertex_msl_entry_point_params(msl: &str) -> String {
             let after_arrow = &patched[arrow_pos + ASSIGN_NEEDLE.len()..];
             if let Some(semi_rel) = after_arrow.find(';') {
                 let semi_abs = arrow_pos + ASSIGN_NEEDLE.len() + semi_rel;
-                let injection = format!("\n    (&{})->entryPointParams_0 = _goldy_ep;", kctx_name);
+                let injection = format!("\n    (&{})->entryPointParams_0 = _ngpu_ep;", kctx_name);
                 let mut result = String::with_capacity(patched.len() + injection.len());
                 result.push_str(&patched[..=semi_abs]);
                 result.push_str(&injection);
@@ -403,7 +403,7 @@ fn compile_stage_with_reflection(
 
     tracing::debug!("Compiled MSL {} shader ({} bytes)", desc.entry_point, msl_source.len());
 
-    if let Ok(dump_dir) = std::env::var("GOLDY_DUMP_SHADERS") {
+    if let Ok(dump_dir) = std::env::var("NGPU_DUMP_SHADERS") {
         use std::io::Write;
         use std::sync::atomic::{AtomicU32, Ordering};
         static DUMP_IDX: AtomicU32 = AtomicU32::new(0);
@@ -526,13 +526,13 @@ pub(super) fn ensure_stage_compiled(
     let search_path_refs: Vec<&str> = scratch.search_paths.iter().map(|s| s.as_str()).collect();
     let extra_defines: Vec<(&str, &str)> = scratch.defines.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let mut extra_defines = extra_defines;
-    if extra_defines.iter().all(|(k, _)| *k != "GOLDY_RAY_QUERY")
+    if extra_defines.iter().all(|(k, _)| *k != "NGPU_RAY_QUERY")
         && state
             .devices
             .get(&scratch.device_handle)
             .is_some_and(|ld| ld.device.supports_raytracing())
     {
-        extra_defines.push(("GOLDY_RAY_QUERY", "1"));
+        extra_defines.push(("NGPU_RAY_QUERY", "1"));
     }
     let compile_desc = ShaderStageCompileDesc {
         slang_source: &scratch.slang_source,
@@ -683,8 +683,8 @@ mod tests {
             "{\n    return _pt0_0;\n}\n",
             "[[vertex]] vs_main_Result_0 vs_main(",
             "vertexInput_0 _S19 [[stage_in]], ",
-            "GoldyBindlessResources_default_0 constant* gGoldy_1 [[buffer(0)]], ",
-            "EntryPointParams_0 constant* _goldy_ep [[buffer(1)]])\n",
+            "NgpuBindlessResources_default_0 constant* gNgpu_1 [[buffer(0)]], ",
+            "EntryPointParams_0 constant* _ngpu_ep [[buffer(1)]])\n",
             "{\n    return _S19;\n}\n",
         );
 
@@ -715,7 +715,7 @@ mod tests {
     #[test]
     fn stage_in_preserved_when_thread_star_only_in_helper_fn() {
         let msl = concat!(
-            "VertexOutput_0 _goldy_user_vs_main_0(const VertexInput_0 thread* input_0)\n",
+            "VertexOutput_0 _ngpu_user_vs_main_0(const VertexInput_0 thread* input_0)\n",
             "{\n    return *input_0;\n}\n",
             "[[vertex]] vs_main_Result_0 vs_main(vertexInput_0 _S1 [[stage_in]])\n",
             "{\n    return _S1;\n}\n",
@@ -765,15 +765,15 @@ mod tests {
         let msl = concat!(
             "struct EntryPointParams_0 { uint _bw0_0; };\n",
             "struct KernelContext_0 {\n",
-            "    GoldyBindlessResources_default_0 constant* gGoldy_0;\n",
+            "    NgpuBindlessResources_default_0 constant* gNgpu_0;\n",
             "    EntryPointParams_0 constant* entryPointParams_0;\n",
             "};\n",
             "[[vertex]] vs_main_Result_0 vs_main(",
             "vertexInput_0 _S19 [[stage_in]], ",
-            "GoldyBindlessResources_default_0 constant* gGoldy_1 [[buffer(0)]])\n",
+            "NgpuBindlessResources_default_0 constant* gNgpu_1 [[buffer(0)]])\n",
             "{\n",
             "    KernelContext_0 kernelContext_5;\n",
-            "    (&kernelContext_5)->gGoldy_0 = gGoldy_1;\n",
+            "    (&kernelContext_5)->gNgpu_0 = gNgpu_1;\n",
             "    return _S19;\n",
             "}\n",
         );
@@ -781,12 +781,12 @@ mod tests {
         let out = patch_vertex_msl_entry_point_params(msl);
 
         assert!(
-            out.contains("EntryPointParams_0 constant* _goldy_ep [[buffer(1)]])"),
+            out.contains("EntryPointParams_0 constant* _ngpu_ep [[buffer(1)]])"),
             "[[buffer(1)]] parameter must be injected into the entry-point signature"
         );
         assert!(
-            out.contains("(&kernelContext_5)->entryPointParams_0 = _goldy_ep;"),
-            "entryPointParams_0 field must be wired to _goldy_ep in the entry-point body"
+            out.contains("(&kernelContext_5)->entryPointParams_0 = _ngpu_ep;"),
+            "entryPointParams_0 field must be wired to _ngpu_ep in the entry-point body"
         );
         assert!(
             out.contains("[[buffer(0)]]"),
@@ -801,8 +801,8 @@ mod tests {
             "struct EntryPointParams_0 { uint _bw0_0; };\n",
             "[[vertex]] vs_main_Result_0 vs_main(",
             "vertexInput_0 _S19 [[stage_in]], ",
-            "GoldyBindlessResources_default_0 constant* gGoldy_1 [[buffer(0)]], ",
-            "EntryPointParams_0 constant* _goldy_ep [[buffer(1)]])\n",
+            "NgpuBindlessResources_default_0 constant* gNgpu_1 [[buffer(0)]], ",
+            "EntryPointParams_0 constant* _ngpu_ep [[buffer(1)]])\n",
             "{\n    return _S19;\n}\n",
         );
 
@@ -830,7 +830,7 @@ mod tests {
             "struct EntryPointParams_0 { uint _bw0_0; };\n",
             "[[fragment]] pixelOutput_0 fs_main(",
             "pixelInput_0 _S11 [[stage_in]], ",
-            "GoldyBindlessResources_default_0 constant* gGoldy_1 [[buffer(0)]], ",
+            "NgpuBindlessResources_default_0 constant* gNgpu_1 [[buffer(0)]], ",
             "EntryPointParams_0 constant* entryPointParams_1 [[buffer(1)]])\n",
             "{\n    return _S11;\n}\n",
         );

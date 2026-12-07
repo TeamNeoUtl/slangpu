@@ -4,7 +4,7 @@
 //!
 //! Run with: `cargo run --example tunnel`
 
-use goldy::{
+use ngpu::{
     shaders, Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease,
     LeaseRenderTarget, MemoryExchange, NodeAccess, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions,
     RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat,
@@ -22,7 +22,7 @@ use winit::{
 mod common;
 use common::CaptureDump;
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     struct TimeUniforms {
         time: f32,
     }
@@ -30,8 +30,8 @@ goldy::gpu_struct! {
 
 struct App {
     instance: Instance,
-    ctx: Option<goldy::Context>,
-    device: Option<Arc<goldy::Runtime>>,
+    ctx: Option<ngpu::Context>,
+    device: Option<Arc<ngpu::Runtime>>,
     pipeline: Option<RenderPipeline>,
     shader: Option<ShaderModule>,
     uniform: Option<Buffer>,
@@ -72,7 +72,7 @@ impl App {
     }
 
     fn create_pipeline(
-        device: &goldy::Runtime,
+        device: &ngpu::Runtime,
         shader: &ShaderModule,
         format: TextureFormat,
     ) -> anyhow::Result<RenderPipeline> {
@@ -259,7 +259,7 @@ impl Drop for App {
             0.0
         };
         println!(
-            "GOLDY_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
+            "NGPU_PERF: frames={} elapsed={elapsed:.2}s avg_fps={fps:.1}",
             self.frame_count
         );
     }
@@ -271,7 +271,7 @@ impl ApplicationHandler for App {
             let window = Arc::new(
                 event_loop
                     .create_window(common::hidden_window(
-                        "Goldy - Tunnel Effect (Scheme + Present)",
+                        "Ngpu - Tunnel Effect (Scheme + Present)",
                         800,
                         800,
                     ))
@@ -333,7 +333,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Goldy Tunnel Example - Press Escape to exit");
+    println!("Ngpu Tunnel Example - Press Escape to exit");
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop.run_app(&mut App::new()?)?;

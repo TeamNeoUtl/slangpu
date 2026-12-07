@@ -1,8 +1,8 @@
 //! Optional command-buffer replay ledger.
 //!
 //! Separated from [`super::graph::CompiledCacheEntry`] (CPU schedule/emission cache)
-//! so that when replay is disabled (`GOLDY_DISABLE_CB_REUSE`, GPU profiling, or an
-//! explicit off path) Goldy never computes retention fingerprints, stores closed
+//! so that when replay is disabled (`NGPU_DISABLE_CB_REUSE`, GPU profiling, or an
+//! explicit off path) Ngpu never computes retention fingerprints, stores closed
 //! command lists, waits for retained allocators, or registers topology-dirty edges.
 
 use std::collections::HashSet;
@@ -118,7 +118,7 @@ impl CbReplayState {
     }
 }
 
-/// True when Goldy must not retain or resubmit closed command buffers.
+/// True when Ngpu must not retain or resubmit closed command buffers.
 #[inline]
 pub(crate) fn cb_replay_disabled() -> bool {
     crate::validation_env::retained_cb_reuse_disabled()

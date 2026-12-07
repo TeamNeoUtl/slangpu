@@ -1,8 +1,8 @@
 
-import goldy_exp;
+import ngpu_std;
 
 
-[goldy_vertex]
+[ngpu_vertex]
 FullscreenVarying vs_main(VertexId vertex_id) {
     return vs_fullscreen_triangle(vertex_id.value);
 }
@@ -12,7 +12,7 @@ float metaball(float2 p, float2 center, float radius) {
     return radius / (d * d + 0.001);
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(TimeUniforms uniforms, FullscreenVarying input) : SV_Target {
     float2 uv = (input.uv - 0.5) * 2.0;
     float t = uniforms.time;

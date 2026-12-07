@@ -1,16 +1,16 @@
 //! Deterministic mock-backend integration tests for epoch-driven cross-scheme sync.
 
-use goldy::test_support::{
+use ngpu::test_support::{
     mock_all_graph_syncs_some, mock_barrier_buffer_count, mock_compute_dispatch_count,
     mock_has_nonempty_deferred_host_writes, mock_has_nonempty_host_observed_waits, mock_recorded_graph_syncs,
     mock_recorded_waits, mock_reset_tracking, mock_retained_resubmit_count, mock_runtime,
 };
-use goldy::{
+use ngpu::{
     BufferKind, ComputePipeline, Context, DepositTarget, MemoryExchange, NodeAccess, Parcel, Runtime, Scheme,
     ShaderModule,
 };
 #[cfg(feature = "graphics")]
-use goldy::{RenderPipeline, RenderPipelineDesc, TextureFormat};
+use ngpu::{RenderPipeline, RenderPipelineDesc, TextureFormat};
 
 fn mock_ctx(device: &Runtime) -> Context {
     device.create_context().expect("context")
@@ -45,16 +45,16 @@ fn all_graph_syncs_some(device: &Runtime) -> bool {
 }
 
 const WRITE_SHADER: &str = r"
-import goldy_exp;
-[goldy_compute][numthreads(1,1,1)]
+import ngpu_std;
+[ngpu_compute][numthreads(1,1,1)]
 void cs_main(Scattered<uint> buf, ThreadId id) {
     buf[id.x] = 42u;
 }
 ";
 
 const READ_SHADER: &str = r"
-import goldy_exp;
-[goldy_compute][numthreads(1,1,1)]
+import ngpu_std;
+[ngpu_compute][numthreads(1,1,1)]
 void cs_main(BufRO<uint> buf, ThreadId id) {
     let _ = buf[id.x];
 }
@@ -331,7 +331,7 @@ fn render_read_scheme(ctx: &Context, parcel: &Parcel, pipeline: &RenderPipeline)
     let rt = ctx
         .lease_render_target(4, 4, TextureFormat::Rgba8Unorm, None)
         .expect("render target lease");
-    let mut pass = s.render_pass("render_read", &rt, goldy::TargetLoad::Discard);
+    let mut pass = s.render_pass("render_read", &rt, ngpu::TargetLoad::Discard);
     pass.with_parcel(parcel, NodeAccess::Read);
     pass.set_pipeline(pipeline);
     pass.draw(0..3, 0..1);
@@ -357,9 +357,9 @@ fn stamp_monotonicity_never_regresses() {
     }
     let ctx_handle = ctx.test_backend_handle();
     let _ = ctx_handle;
-    let epoch = goldy::test_support::parcel_last_epoch_on(parcel.whole(), &ctx).expect("stamped");
+    let epoch = ngpu::test_support::parcel_last_epoch_on(parcel.whole(), &ctx).expect("stamped");
     scheme.submit().expect("again");
-    let later = goldy::test_support::parcel_last_epoch_on(parcel.whole(), &ctx).expect("stamped");
+    let later = ngpu::test_support::parcel_last_epoch_on(parcel.whole(), &ctx).expect("stamped");
     assert!(later >= epoch);
 }
 
@@ -603,8 +603,8 @@ fn topology_kind_change_on_existing_scheme_dirties_peers() {
 
 #[test]
 fn retained_resubmit_carries_reuse_epochs_and_deferred_host_writes() {
-    use goldy::types::BufferFlags;
-    use goldy::Buffer;
+    use ngpu::types::BufferFlags;
+    use ngpu::Buffer;
 
     let device = mock_runtime();
     let ctx = mock_ctx(&device);
@@ -628,7 +628,7 @@ fn retained_resubmit_carries_reuse_epochs_and_deferred_host_writes() {
         .with_parcel(&dest, NodeAccess::Write)
         .dispatch(1, 1, 1);
     let first = scheme.submit().expect("record");
-    let first_tv = goldy::test_support::submission_epoch(&first);
+    let first_tv = ngpu::test_support::submission_epoch(&first);
 
     clear_mock(&device);
 

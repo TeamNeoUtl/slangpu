@@ -36,7 +36,7 @@ mod types;
 mod utils;
 
 use super::*;
-use crate::{goldy_event, goldy_span};
+use crate::{ngpu_event, ngpu_span};
 use ::metal as mtl;
 use anyhow::{Context, Result};
 use types::MetalState;
@@ -166,7 +166,7 @@ impl MetalBackend {
     /// Create a Metal backend with explicit validation. `MTL_SHADER_VALIDATION` is
     /// process-wide, so only the first backend's `gpu_api` choice reaches Metal itself.
     pub fn with_validation(validation: crate::Validation) -> Result<Self> {
-        let _span = goldy_span!("backend.metal.init").entered();
+        let _span = ngpu_span!("backend.metal.init").entered();
         tracing::info!("Initializing Metal backend");
 
         api_log::init();
@@ -174,11 +174,11 @@ impl MetalBackend {
         METAL_VALIDATION_INIT.call_once(|| {
             if validation.gpu_api && std::env::var_os("MTL_SHADER_VALIDATION").is_none() {
                 unsafe { std::env::set_var("MTL_SHADER_VALIDATION", "1") };
-                tracing::info!("Set MTL_SHADER_VALIDATION=1 (GOLDY_VALIDATION api)");
+                tracing::info!("Set MTL_SHADER_VALIDATION=1 (NGPU_VALIDATION api)");
             }
             if metal_capture::enabled() && std::env::var_os("METAL_CAPTURE_ENABLED").is_none() {
                 unsafe { std::env::set_var("METAL_CAPTURE_ENABLED", "1") };
-                tracing::info!("Set METAL_CAPTURE_ENABLED=1 (GOLDY_METAL_CAPTURE)");
+                tracing::info!("Set METAL_CAPTURE_ENABLED=1 (NGPU_METAL_CAPTURE)");
             }
         });
         let shader_validation = std::env::var_os("MTL_SHADER_VALIDATION").is_some_and(|v| v != "0");
@@ -186,7 +186,7 @@ impl MetalBackend {
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| {
                 tracing::warn!(
-                    target: "goldy::validation",
+                    target: "ngpu::validation",
                     "Metal shader validation is {} for the whole process (MTL_SHADER_VALIDATION), \
                      but this backend requested GPU API validation {}",
                     if shader_validation { "on" } else { "off" },
@@ -206,7 +206,7 @@ impl MetalBackend {
             })
             .collect();
 
-        goldy_event!("backend.metal.init", success = true);
+        ngpu_event!("backend.metal.init", success = true);
 
         Ok(Self {
             state: MetalState {

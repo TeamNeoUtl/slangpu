@@ -379,12 +379,12 @@ pub(super) fn acquire(
     let width = surface.width;
     let height = surface.height;
     let dxgi_format = surface.format;
-    let goldy_format = dxgi_to_format(dxgi_format).unwrap_or(TextureFormat::Bgra8Unorm);
+    let ngpu_format = dxgi_to_format(dxgi_format).unwrap_or(TextureFormat::Bgra8Unorm);
     let idx = image_index as usize;
 
     let tex_handle = {
         let _tz = crate::tracy_zone!("surface.acquire.ensure_scratch");
-        ensure_compute_scratch_texture(state, surface_handle, idx, width, height, goldy_format, device_handle)?
+        ensure_compute_scratch_texture(state, surface_handle, idx, width, height, ngpu_format, device_handle)?
     };
 
     {

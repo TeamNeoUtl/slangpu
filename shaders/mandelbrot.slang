@@ -1,8 +1,8 @@
 
-import goldy_exp;
+import ngpu_std;
 
 
-[goldy_vertex]
+[ngpu_vertex]
 FullscreenVarying vs_main(VertexId vertex_id) {
     FullscreenVarying output;
     
@@ -17,7 +17,7 @@ FullscreenVarying vs_main(VertexId vertex_id) {
     return output;
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(ViewUniforms view, FullscreenVarying input) : SV_Target {
     float2 c = view.center + (input.uv - 0.5) * 4.0 / view.zoom;
     float2 z = float2(0.0, 0.0);

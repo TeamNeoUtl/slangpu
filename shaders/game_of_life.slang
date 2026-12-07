@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 static const uint GRID_WIDTH = 128;
 static const uint GRID_HEIGHT = 128;
@@ -23,7 +23,7 @@ uint countNeighbors(Scattered<uint> state, int x, int y) {
     return count;
 }
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(8, 8, 1)]
 void cs_main(Scattered<uint> CURRENT_STATE, Scattered<uint> NEXT_STATE,
              ThreadId id) {

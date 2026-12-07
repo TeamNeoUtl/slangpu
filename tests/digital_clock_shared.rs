@@ -2,7 +2,7 @@
 mod digital_clock_shared;
 
 use digital_clock_shared::{generate_clock_vertices, TimeData};
-use goldy::Color;
+use ngpu::Color;
 
 #[test]
 fn digital_clock_shared_time_data_from_elapsed() {

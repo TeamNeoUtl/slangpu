@@ -1,4 +1,4 @@
-//! Structured instrumentation for Goldy.
+//! Structured instrumentation for Ngpu.
 //!
 //! Provides named observation points with structured context data.
 //! Zero-cost when the `instrumentation` feature is disabled.
@@ -6,7 +6,7 @@
 //!
 //! # Observation Points
 //!
-//! Goldy uses hierarchical dot-notation for observation point names:
+//! Ngpu uses hierarchical dot-notation for observation point names:
 //!
 //! | Category | Point Name | Emitted Data |
 //! |----------|------------|--------------|
@@ -27,22 +27,22 @@
 //! # Usage
 //!
 //! ```rust,ignore
-//! use goldy::{goldy_span, goldy_event};
+//! use ngpu::{ngpu_span, ngpu_event};
 //!
 //! fn render(&mut self) {
-//!     let _frame_span = goldy_span!("render.frame", frame_id = self.frame_count).entered();
+//!     let _frame_span = ngpu_span!("render.frame", frame_id = self.frame_count).entered();
 //!     
 //!     // ... rendering code ...
 //!     
-//!     goldy_event!("render.frame.end", frame_id = self.frame_count);
+//!     ngpu_event!("render.frame.end", frame_id = self.frame_count);
 //! }
 //! ```
 //!
 //! # Filtering
 //!
 //! Use environment variables to filter instrumentation output:
-//! - `RUST_LOG=goldy=debug` - Enable all Goldy instrumentation
-//! - `RUST_LOG=goldy::render=trace` - Enable only render-related points
+//! - `RUST_LOG=ngpu=debug` - Enable all Ngpu instrumentation
+//! - `RUST_LOG=ngpu::render=trace` - Enable only render-related points
 
 #[cfg(feature = "instrumentation")]
 mod json_subscriber;
@@ -50,8 +50,8 @@ mod json_subscriber;
 #[cfg(feature = "instrumentation")]
 pub use json_subscriber::JsonFileLayer;
 
-/// Target name for all Goldy instrumentation (enables filtering).
-pub const TARGET: &str = "goldy";
+/// Target name for all Ngpu instrumentation (enables filtering).
+pub const TARGET: &str = "ngpu";
 
 /// Create a span for timing a section of code.
 ///
@@ -60,17 +60,17 @@ pub const TARGET: &str = "goldy";
 /// # Example
 ///
 /// ```rust,ignore
-/// use goldy::goldy_span;
+/// use ngpu::ngpu_span;
 ///
 /// fn compile_shader(&self) {
-///     let _span = goldy_span!("slang.compile", target = "metal").entered();
+///     let _span = ngpu_span!("slang.compile", target = "metal").entered();
 ///     // ... compilation code ...
 ///     // Span automatically records duration when dropped
 /// }
 /// ```
 #[cfg(feature = "instrumentation")]
 #[macro_export]
-macro_rules! goldy_span {
+macro_rules! ngpu_span {
     ($name:expr $(, $($rest:tt)*)?) => {
         tracing::span!(
             target: $crate::instrumentation::TARGET,
@@ -84,7 +84,7 @@ macro_rules! goldy_span {
 /// No-op version when instrumentation is disabled.
 #[cfg(not(feature = "instrumentation"))]
 #[macro_export]
-macro_rules! goldy_span {
+macro_rules! ngpu_span {
     ($name:expr $(, $($rest:tt)*)?) => {
         $crate::instrumentation::NoopSpan
     };
@@ -97,16 +97,16 @@ macro_rules! goldy_span {
 /// # Example
 ///
 /// ```rust,ignore
-/// use goldy::goldy_event;
+/// use ngpu::ngpu_event;
 ///
-/// goldy_event!("slang.library.load",
+/// ngpu_event!("slang.library.load",
 ///     path = %lib_path.display(),
 ///     success = true
 /// );
 /// ```
 #[cfg(feature = "instrumentation")]
 #[macro_export]
-macro_rules! goldy_event {
+macro_rules! ngpu_event {
     ($name:expr $(, $($rest:tt)*)?) => {
         tracing::event!(
             target: $crate::instrumentation::TARGET,
@@ -120,7 +120,7 @@ macro_rules! goldy_event {
 /// No-op version when instrumentation is disabled.
 #[cfg(not(feature = "instrumentation"))]
 #[macro_export]
-macro_rules! goldy_event {
+macro_rules! ngpu_event {
     ($name:expr $(, $($rest:tt)*)?) => {};
 }
 
@@ -137,20 +137,20 @@ impl NoopSpan {
     }
 }
 
-/// Install a JSON file logger for Goldy instrumentation.
+/// Install a JSON file logger for Ngpu instrumentation.
 ///
 /// This creates a tracing subscriber that writes structured JSON logs to the
-/// specified file path. Only events targeting "goldy" are captured.
+/// specified file path. Only events targeting "ngpu" are captured.
 ///
 /// # Example
 ///
 /// ```rust,ignore
-/// use goldy::instrumentation::install_json_logger;
+/// use ngpu::instrumentation::install_json_logger;
 ///
 /// // At application startup
-/// install_json_logger("/tmp/goldy-debug.json")?;
+/// install_json_logger("/tmp/ngpu-debug.json")?;
 ///
-/// // Now all goldy_span!/goldy_event! calls will be logged to the file
+/// // Now all ngpu_span!/ngpu_event! calls will be logged to the file
 /// ```
 #[cfg(feature = "instrumentation")]
 pub fn install_json_logger(path: &str) -> std::io::Result<()> {

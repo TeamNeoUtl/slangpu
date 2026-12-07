@@ -1,5 +1,5 @@
 
-import goldy_exp;
+import ngpu_std;
 
 
 struct VSOutput {
@@ -12,7 +12,7 @@ static const float2 quadVerts[6] = {
     float2(-1, -1), float2( 1,  1), float2(-1,  1)
 };
 
-[goldy_vertex]
+[ngpu_vertex]
 VSOutput vs_main(Scattered<Particle> PARTICLES, VertexId vertexID, InstanceId instanceID) {
     VSOutput output;
     
@@ -36,7 +36,7 @@ VSOutput vs_main(Scattered<Particle> PARTICLES, VertexId vertexID, InstanceId in
     return output;
 }
 
-[goldy_fragment]
+[ngpu_fragment]
 float4 fs_main(VSOutput input) : SV_Target {
     return input.color;
 }

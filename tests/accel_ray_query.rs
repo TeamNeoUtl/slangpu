@@ -4,7 +4,7 @@ mod submission;
 #[cfg(feature = "gpu")]
 mod imp {
     use crate::submission::{skip_dx12_warp_ray_tracing, submission_context};
-    use goldy::{
+    use ngpu::{
         types::BufferFlags, AccelInstance, AccelerationStructure, BufferKind, ComputePipeline, Instance, NodeAccess,
         RequestAdapterOptions, Runtime, RuntimeDescriptor, Scheme, ShaderModule,
     };
@@ -26,9 +26,9 @@ mod imp {
     }
 
     const TRACE_SLANG: &str = r"
-import goldy_exp;
+import ngpu_std;
 
-[goldy_compute]
+[ngpu_compute]
 [numthreads(1, 1, 1)]
 void cs_main(Accel scene, Scattered<uint> hits, ThreadId id)
 {
@@ -208,8 +208,8 @@ void cs_main(Accel scene, Scattered<uint> hits, ThreadId id)
         let blas = AccelerationStructure::blas_triangles(&device, 2, 6, 12).expect("BLAS");
         let tlas = AccelerationStructure::tlas(&device, 1).expect("TLAS");
         const SLANG: &str = r"
-import goldy_exp;
-[goldy_compute]
+import ngpu_std;
+[ngpu_compute]
 [numthreads(2, 1, 1)]
 void cs_main(Accel scene, BufRO<float> verts, BufRO<uint> indices, Scattered<uint> outp, ThreadId id)
 {

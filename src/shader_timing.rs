@@ -1,7 +1,7 @@
 //! Opt-in wall-clock breakdown for shader compile / PSO create.
 //!
-//! Set `GOLDY_SHADER_TIMING=1` to print per-phase lines and running totals.
-//! Used to validate [goldy#175](https://github.com/koubaa/goldy/issues/175).
+//! Set `NGPU_SHADER_TIMING=1` to print per-phase lines and running totals.
+//! Used to validate [ngpu#175](https://github.com/koubaa/goldy/issues/175).
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -11,7 +11,7 @@ use std::time::Instant;
 
 fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GOLDY_SHADER_TIMING").is_some_and(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("NGPU_SHADER_TIMING").is_some_and(|v| v != "0"))
 }
 
 struct Totals {
@@ -36,9 +36,9 @@ pub(crate) fn record(phase: &'static str, detail: &str, dur: Duration) {
     }
     let ms = dur.as_secs_f64() * 1000.0;
     if detail.is_empty() {
-        eprintln!("GOLDY_SHADER_TIMING {phase} {ms:.3}ms");
+        eprintln!("NGPU_SHADER_TIMING {phase} {ms:.3}ms");
     } else {
-        eprintln!("GOLDY_SHADER_TIMING {phase} {detail} {ms:.3}ms");
+        eprintln!("NGPU_SHADER_TIMING {phase} {detail} {ms:.3}ms");
     }
     let mut t = totals().lock().unwrap_or_else(|e| e.into_inner());
     *t.ns.entry(phase).or_insert(0) += dur.as_nanos() as u64;
@@ -72,21 +72,21 @@ impl Drop for TimingScope {
     }
 }
 
-/// Print accumulated phase totals (no-op unless `GOLDY_SHADER_TIMING` is set).
+/// Print accumulated phase totals (no-op unless `NGPU_SHADER_TIMING` is set).
 pub fn dump_totals(label: &str) {
     if !enabled() {
         return;
     }
     let t = totals().lock().unwrap_or_else(|e| e.into_inner());
-    eprintln!("GOLDY_SHADER_TIMING TOTALS {label}");
+    eprintln!("NGPU_SHADER_TIMING TOTALS {label}");
     for (phase, ns) in &t.ns {
         let n = t.n.get(phase).copied().unwrap_or(0);
         let ms = *ns as f64 / 1_000_000.0;
-        eprintln!("GOLDY_SHADER_TIMING SUM {phase} n={n} {ms:.3}ms");
+        eprintln!("NGPU_SHADER_TIMING SUM {phase} n={n} {ms:.3}ms");
     }
 }
 
-/// Clear accumulators so sequential `GoldyRenderer::new` calls can be compared.
+/// Clear accumulators so sequential `NgpuRenderer::new` calls can be compared.
 pub fn reset_totals() {
     if !enabled() {
         return;

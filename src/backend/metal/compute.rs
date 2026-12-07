@@ -336,14 +336,14 @@ use objc::{msg_send, sel, sel_impl};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
-/// Submit counter for `goldy::diag::mem` throttling.
+/// Submit counter for `ngpu::diag::mem` throttling.
 static MEM_DIAG_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Cadence for `goldy::diag::mem` snapshots. Reads `GOLDY_MEM_CADENCE` once, defaults to 60.
+/// Cadence for `ngpu::diag::mem` snapshots. Reads `NGPU_MEM_CADENCE` once, defaults to 60.
 fn mem_diag_cadence() -> u64 {
     static CADENCE: OnceLock<u64> = OnceLock::new();
     *CADENCE.get_or_init(|| {
-        std::env::var("GOLDY_MEM_CADENCE")
+        std::env::var("NGPU_MEM_CADENCE")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(60)
@@ -351,7 +351,7 @@ fn mem_diag_cadence() -> u64 {
 }
 
 fn maybe_log_mem_diag(ld: &super::types::LogicalDevice) {
-    if tracing::enabled!(target: "goldy::diag::mem", tracing::Level::INFO) {
+    if tracing::enabled!(target: "ngpu::diag::mem", tracing::Level::INFO) {
         let n = MEM_DIAG_COUNTER.fetch_add(1, Ordering::Relaxed);
         if n.is_multiple_of(mem_diag_cadence()) {
             let mib = ld.device.current_allocated_size() / (1024 * 1024);
@@ -360,7 +360,7 @@ fn maybe_log_mem_diag(ld: &super::types::LogicalDevice) {
             let heap_overflow = ha.overflow_count();
             let heap_hwm_mib = ha.high_water_mark() / (1024 * 1024);
             tracing::info!(
-                target: "goldy::diag::mem",
+                target: "ngpu::diag::mem",
                 metal_current_allocated_mib = mib,
                 heap_primary_mib,
                 heap_overflow,
@@ -375,7 +375,7 @@ fn maybe_log_mem_diag(ld: &super::types::LogicalDevice) {
 ///
 /// Collects the unique sequence of pipeline names (in order of first appearance)
 /// and counts total dispatch calls. Used by `submit` / `submit_graph` when
-/// `goldy::diag::submit` is enabled in `RUST_LOG`.
+/// `ngpu::diag::submit` is enabled in `RUST_LOG`.
 fn summarise_commands<'a>(commands: impl Iterator<Item = &'a super::super::GpuCommand>) -> (usize, Vec<&'a str>) {
     let mut dispatch_count = 0usize;
     let mut pipeline_names: Vec<&'a str> = Vec::new();
@@ -1533,10 +1533,10 @@ fn submit_inner(
     crate::frame_table::lower_gpu_commands(&mut owned_commands);
     let commands = owned_commands.as_slice();
 
-    if tracing::enabled!(target: "goldy::diag::submit", tracing::Level::INFO) {
+    if tracing::enabled!(target: "ngpu::diag::submit", tracing::Level::INFO) {
         let (dispatch_count, pipeline_names) = summarise_commands(commands.iter());
         tracing::info!(
-            target: "goldy::diag::submit",
+            target: "ngpu::diag::submit",
             dispatch_count,
             ?pipeline_names,
             "gpu.submit kind=compute"
@@ -1569,7 +1569,7 @@ fn submit_inner(
         let capture_session = super::metal_capture::CaptureSession::start(ld.command_queue.as_ref());
         let cb = ld.command_queue.new_command_buffer().to_owned();
         if capture_session.is_active() {
-            cb.set_label("goldy.capture.submit");
+            cb.set_label("ngpu.capture.submit");
         }
         (capture_session, cb)
     };
@@ -1709,7 +1709,7 @@ fn submit_graph_inner(
         anyhow::bail!("GPU device is lost (earlier wait timed out); refusing to submit new work");
     }
 
-    if tracing::enabled!(target: "goldy::diag::submit", tracing::Level::INFO) {
+    if tracing::enabled!(target: "ngpu::diag::submit", tracing::Level::INFO) {
         let gpu_cmds = commands.iter().filter_map(|c| {
             if let GraphCommand::Compute(gc) = c {
                 Some(gc)
@@ -1723,7 +1723,7 @@ fn submit_graph_inner(
             .filter(|c| matches!(c, GraphCommand::Render { .. }))
             .count();
         tracing::info!(
-            target: "goldy::diag::submit",
+            target: "ngpu::diag::submit",
             dispatch_count,
             render_passes,
             ?pipeline_names,
@@ -1793,7 +1793,7 @@ fn submit_graph_inner(
         let capture_session = super::metal_capture::CaptureSession::start(ld.command_queue.as_ref());
         let cb = ld.command_queue.new_command_buffer().to_owned();
         if capture_session.is_active() {
-            cb.set_label("goldy.capture.submit_graph");
+            cb.set_label("ngpu.capture.submit_graph");
         }
         (capture_session, cb)
     };
@@ -2446,7 +2446,7 @@ pub(super) fn submit_graph_and_retain(
     let _ = remove_retained_graph(state, ctx, key);
     submit_graph(state, ctx, commands, Some(key), sync).inspect_err(|e| {
         tracing::error!(
-            target: "goldy::diag::submit",
+            target: "ngpu::diag::submit",
             ctx = ?ctx,
             key,
             "submit_graph_and_retain: submit failed after evicting retained snapshot: {e:#}"
@@ -2532,7 +2532,7 @@ pub(super) fn try_resubmit_retained(
                 let capture_session = super::metal_capture::CaptureSession::start(ld.command_queue.as_ref());
                 let cb = ld.command_queue.new_command_buffer().to_owned();
                 if capture_session.is_active() {
-                    cb.set_label("goldy.capture.resubmit_retained");
+                    cb.set_label("ngpu.capture.resubmit_retained");
                 }
                 (capture_session, cb)
             };
@@ -2674,7 +2674,7 @@ fn record_render_pass_to_buffer(
 
     let is_mesh = super::render_commands::commands_use_mesh(commands);
     if is_mesh {
-        eprintln!("[goldy-mesh] record_render_pass_to_buffer is_mesh=true");
+        eprintln!("[ngpu-mesh] record_render_pass_to_buffer is_mesh=true");
     }
     super::frame_table::stage_bindless_uploads(logical_device, command_buffer);
     let encoder = if is_mesh {

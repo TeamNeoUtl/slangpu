@@ -7,7 +7,7 @@ mod upload;
 mod imp {
     use crate::submission::submission_context;
     use crate::upload::write_to_parcel;
-    use goldy::{
+    use ngpu::{
         types::{BufferFlags, DispatchShape, TextureFlags, TextureFormat, TextureKind},
         BackendType, BufferKind, ComputePipeline, DepositTarget, Instance, MemoryExchange, NodeAccess, Parcel,
         RequestAdapterOptions, Runtime, RuntimeDescriptor, Sampler, Scheme, ShaderModule, StructuredBufferElement,
@@ -18,10 +18,10 @@ mod imp {
 
     fn make_device() -> Runtime {
         #[cfg(all(feature = "dx12", target_os = "windows"))]
-        if std::env::var("GOLDY_DX12_ALLOW_WARP").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
+        if std::env::var("NGPU_DX12_ALLOW_WARP").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
             let instance = Instance::new().expect("Failed to create instance");
             if let Ok(adapter) = instance.request_adapter(&RequestAdapterOptions {
-                power_preference: goldy::PowerPreference::None,
+                power_preference: ngpu::PowerPreference::None,
                 force_fallback_adapter: true,
             }) {
                 if let Ok(dev) = adapter.request_runtime(&RuntimeDescriptor::default()) {
@@ -46,14 +46,14 @@ mod imp {
         format: TextureFormat,
         access: TextureKind,
         flags: TextureFlags,
-    ) -> goldy::Texture {
+    ) -> ngpu::Texture {
         Arc::new(device.clone())
             .acquire_texture(width, height, format, access, flags, Some(data))
             .expect("acquire_texture")
     }
 
     /// Read a scheme-tracked texture via a host claim.
-    fn read_texture_via_scheme_copy(ctx: &goldy::Context, texture: &goldy::Texture) -> Vec<u8> {
+    fn read_texture_via_scheme_copy(ctx: &ngpu::Context, texture: &ngpu::Texture) -> Vec<u8> {
         let mut scheme = Scheme::new(ctx);
         let mut frame = scheme.submit().expect("submit");
         (&mut frame >> texture).take::<u8>().expect("host take").to_vec()
@@ -73,13 +73,13 @@ mod imp {
     }
 
     /// Read parcel bytes after an upload micro-scheme (grant-only verification scheme).
-    fn read_uploaded_parcel_u32(ctx: &goldy::Context, parcel: &Parcel, count: usize) -> Vec<u32> {
+    fn read_uploaded_parcel_u32(ctx: &ngpu::Context, parcel: &Parcel, count: usize) -> Vec<u32> {
         let mut scheme = Scheme::new(ctx);
         let mut frame = scheme.submit().expect("submit");
         read_grant_u32(&mut frame, parcel, count)
     }
 
-    fn dispatch_u32_write_and_read(ctx: &goldy::Context, shader_src: &str, out: &Parcel, count: usize) -> Vec<u32> {
+    fn dispatch_u32_write_and_read(ctx: &ngpu::Context, shader_src: &str, out: &Parcel, count: usize) -> Vec<u32> {
         let device = ctx.runtime();
         let shader = ShaderModule::from_slang(device, shader_src).expect("compile shader");
         let pipeline = ComputePipeline::new(device, &shader).expect("create pipeline");
@@ -93,14 +93,14 @@ mod imp {
         read_grant_u32(&mut frame, out, count)
     }
 
-    fn write_zeros_to_parcel(ctx: &goldy::Context, parcel: &Parcel, byte_len: usize) {
+    fn write_zeros_to_parcel(ctx: &ngpu::Context, parcel: &Parcel, byte_len: usize) {
         write_to_parcel(ctx, parcel, &vec![0u8; byte_len]).expect("write_to_parcel zeros");
     }
 
     const DOUBLE_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> input, Scattered<uint> output, ThreadId id) {
         output[id.x] = input[id.x] * 2;
@@ -108,9 +108,9 @@ mod imp {
     ";
 
     const IN_PLACE_DOUBLE_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] * 2;
@@ -118,9 +118,9 @@ mod imp {
     ";
 
     const ADD_TEN_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] + 10;
@@ -128,9 +128,9 @@ mod imp {
     ";
 
     const FILL_42_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = 42;
@@ -138,9 +138,9 @@ mod imp {
     ";
 
     const FILL_99_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = 99;
@@ -148,9 +148,9 @@ mod imp {
     ";
 
     const SUM_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> a, Scattered<uint> b, Scattered<uint> out, ThreadId id) {
         out[id.x] = a[id.x] + b[id.x];
@@ -158,9 +158,9 @@ mod imp {
     ";
 
     const COPY_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> input, Scattered<uint> output, ThreadId id) {
         output[id.x] = input[id.x];
@@ -168,9 +168,9 @@ mod imp {
     ";
 
     const INCREMENT_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] + 1;
@@ -178,8 +178,8 @@ mod imp {
     ";
 
     const FILL_SRC_WITH_INDEX_SHADER: &str = r"
-    import goldy_exp;
-    [goldy_compute]
+    import ngpu_std;
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = id.x;
@@ -187,9 +187,9 @@ mod imp {
     ";
 
     const WRITE_IOTA_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         if (id.x < 64) data[id.x] = id.x + 1;
@@ -197,9 +197,9 @@ mod imp {
     ";
 
     const SIX_SLOT_SUM_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> a, Scattered<uint> b, Scattered<uint> c,
                  Scattered<uint> d, Scattered<uint> e, Scattered<uint> out,
@@ -228,9 +228,9 @@ mod imp {
     /// uniform unreferenced, and wgpu's auto layout then stops expecting a binding the
     /// recorded dispatch still supplies.
     const TINT_SPECIALIZABLE_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id, uint factor, uint offset) {
         data[id.x] = id.x * factor + offset;
@@ -240,9 +240,9 @@ mod imp {
     /// A shader with two ordinary `with_param` scalars and no specialization plumbing of its
     /// own. Baking either one is something the runtime can do without the author's help.
     const SCALED_BIAS_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id, uint factor, uint bias) {
         data[id.x] = id.x * factor + bias;
@@ -256,7 +256,7 @@ mod imp {
     /// baked — that is what proves the push-constant layout is unchanged, and therefore that a
     /// baked pipeline can be swapped under an already-recorded dispatch.
     fn scheme_bakes_scalar_param_without_shader_cooperation(device: &Runtime) {
-        use goldy::slang::virtual_main::scalar_specialization_macro;
+        use ngpu::slang::virtual_main::scalar_specialization_macro;
         let ctx = submission_context(device);
 
         let universal_module = ShaderModule::from_slang(device, SCALED_BIAS_SHADER).expect("universal shader");
@@ -324,7 +324,7 @@ mod imp {
         let universal_module = ShaderModule::from_slang(device, TINT_SPECIALIZABLE_SHADER).expect("universal shader");
         let specialized_module = universal_module
             .variant(&[(
-                goldy::slang::virtual_main::scalar_specialization_macro("cs_main", 0).as_str(),
+                ngpu::slang::virtual_main::scalar_specialization_macro("cs_main", 0).as_str(),
                 "10u",
             )])
             .expect("specialized variant");
@@ -1223,9 +1223,9 @@ mod imp {
     }
 
     const WRITE_SCALE_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         if (id.x < 64) data[id.x] = (id.x + 1u) * 100u;
@@ -1327,14 +1327,14 @@ mod imp {
     }
 
     const PARTICLE_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
     struct Particle {
         float2 position;
         float2 velocity;
     };
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<Particle> particles, ThreadId id) {
         uint idx = id.x;
@@ -1346,11 +1346,11 @@ mod imp {
     ";
 
     const TYPED_PAIR_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
     struct Pair { uint a; uint b; };
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(BufRO<Pair> input, Scattered<Pair> output, ThreadId id) {
         uint idx = id.x;
@@ -1362,9 +1362,9 @@ mod imp {
     ";
 
     const WRITE_TEXTURE_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(8, 8, 1)]
     void cs_main(DirectSpatial<float4> output, ThreadId id) {
         uint2 dims;
@@ -1376,9 +1376,9 @@ mod imp {
     ";
 
     const WAVE_SCAN_64_UNIFORM: &str = r"
-    import goldy_exp;
+    import ngpu_std;
     groupshared uint sh_scratch[32];
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
         uint ix  = local_id.x;
@@ -1403,9 +1403,9 @@ mod imp {
     ";
 
     const WAVE_SCAN_64_RAMP: &str = r"
-    import goldy_exp;
+    import ngpu_std;
     groupshared uint sh_scratch[32];
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
         uint ix  = local_id.x;
@@ -1430,9 +1430,9 @@ mod imp {
     ";
 
     const WAVE_SCAN_256_UNIFORM: &str = r"
-    import goldy_exp;
+    import ngpu_std;
     groupshared uint sh_scratch[64];
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(256, 1, 1)]
     void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
         uint ix  = local_id.x;
@@ -1457,9 +1457,9 @@ mod imp {
     ";
 
     const REDUCE_64_UNIFORM: &str = r"
-    import goldy_exp;
+    import ngpu_std;
     groupshared uint sh_scratch[64];
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
         uint ix  = local_id.x;
@@ -1477,9 +1477,9 @@ mod imp {
     ";
 
     const INCLUSIVE_SCAN_64_UNIFORM: &str = r"
-    import goldy_exp;
+    import ngpu_std;
     groupshared uint sh_scratch[64];
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
         uint ix  = local_id.x;
@@ -1497,9 +1497,9 @@ mod imp {
     ";
 
     const BROADCAST_64: &str = r"
-    import goldy_exp;
+    import ngpu_std;
     groupshared uint sh_slot[1];
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
         uint ix = local_id.x;
@@ -1510,9 +1510,9 @@ mod imp {
     ";
 
     const UPPER_BOUND_64: &str = r"
-    import goldy_exp;
+    import ngpu_std;
     groupshared uint sh_ps[64];
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> OUT, GroupThreadId local_id) {
         uint ix = local_id.x;
@@ -1523,9 +1523,9 @@ mod imp {
     ";
 
     const DUAL_VIEW_WRITE_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(4, 4, 1)]
     void cs_main(DirectSpatial<float4> dst, ThreadId id) {
         uint x = id.x;
@@ -1535,9 +1535,9 @@ mod imp {
     ";
 
     const DUAL_VIEW_READ_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(4, 4, 1)]
     void cs_main(Interpolated<float4> src, Filter smp, Scattered<uint> out, ThreadId id) {
         uint x = id.x;
@@ -1588,9 +1588,9 @@ mod imp {
     }
 
     const DOUBLE_SHADER_COHERENT: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> data, ThreadId id) {
         data[id.x] = data[id.x] * 2;
@@ -1716,8 +1716,8 @@ mod imp {
         assert_write_texture_red_pixel(output);
     }
 
-    /// Verify that a [`goldy::Texture`] from [`Runtime`] can be bound via
-    /// [`goldy::scheme::SchemeNodeBuilder::with_parcel`] using its parcel stamp.
+    /// Verify that a [`ngpu::Texture`] from [`Runtime`] can be bound via
+    /// [`ngpu::scheme::SchemeNodeBuilder::with_parcel`] using its parcel stamp.
     fn scheme_with_parcel_raw_texture(device: &Runtime) {
         let ctx = submission_context(device);
         let format = TextureFormat::Rgba8Unorm;
@@ -2055,8 +2055,8 @@ mod imp {
 
     fn scheme_uniform_param_uint_roundtrip(device: &Runtime) {
         const SHADER: &str = r"
-    import goldy_exp;
-    [goldy_compute]
+    import ngpu_std;
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> out, uint value, ThreadId id) {
         out[0] = value;
@@ -2084,8 +2084,8 @@ mod imp {
 
     fn scheme_uniform_param_uint_zero(device: &Runtime) {
         const SHADER: &str = r"
-    import goldy_exp;
-    [goldy_compute]
+    import ngpu_std;
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> out, uint value, ThreadId id) {
         out[0] = value;
@@ -2112,8 +2112,8 @@ mod imp {
 
     fn scheme_uniform_param_uint_max(device: &Runtime) {
         const SHADER: &str = r"
-    import goldy_exp;
-    [goldy_compute]
+    import ngpu_std;
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> out, uint value, ThreadId id) {
         out[0] = value;
@@ -2140,8 +2140,8 @@ mod imp {
 
     fn scheme_uniform_param_float_reinterpret(device: &Runtime) {
         const SHADER: &str = r"
-    import goldy_exp;
-    [goldy_compute]
+    import ngpu_std;
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<float> out, float value, ThreadId id) {
         out[0] = value;
@@ -2172,8 +2172,8 @@ mod imp {
 
     fn scheme_uniform_two_independent_scalar_params(device: &Runtime) {
         const SHADER: &str = r"
-    import goldy_exp;
-    [goldy_compute]
+    import ngpu_std;
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> out, uint a, uint b, ThreadId id) {
         out[0] = a;
@@ -2207,8 +2207,8 @@ mod imp {
 
     fn scheme_uniform_scalar_after_two_buffer_params(device: &Runtime) {
         const SHADER: &str = r"
-    import goldy_exp;
-    [goldy_compute]
+    import ngpu_std;
+    [ngpu_compute]
     [numthreads(64, 1, 1)]
     void cs_main(Scattered<uint> inp, Scattered<uint> out, uint offset, ThreadId id) {
         out[id.x] = inp[id.x] + offset;
@@ -2246,8 +2246,8 @@ mod imp {
 
     fn scheme_dispatch_batch_distinct_scalars(device: &Runtime) {
         const SHADER: &str = r"
-    import goldy_exp;
-    [goldy_compute]
+    import ngpu_std;
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<uint> out, uint value, ThreadId id) {
         out[0] = value;
@@ -2283,7 +2283,7 @@ mod imp {
 
     /// Two fields in one buffer. Shader copies from field A to field B.
     fn scheme_buffer_view_copy_between_sub_regions(device: &Runtime) {
-        use goldy::{ordinal, Init};
+        use ngpu::{ordinal, Init};
 
         let ctx = submission_context(device);
 
@@ -2328,7 +2328,7 @@ mod imp {
 
     /// Shader doubles values in one field — the sibling field must be untouched.
     fn scheme_buffer_view_isolation(device: &Runtime) {
-        use goldy::{ordinal, Init};
+        use ngpu::{ordinal, Init};
 
         let ctx = submission_context(device);
 
@@ -2371,9 +2371,9 @@ mod imp {
     }
 
     const WRITE_DISPATCH_SHAPE_SHADER: &str = r"
-    import goldy_exp;
+    import ngpu_std;
 
-    [goldy_compute]
+    [ngpu_compute]
     [numthreads(1, 1, 1)]
     void cs_main(Scattered<DispatchShape> shape, ThreadId id) {
         DispatchShape s;
@@ -3466,7 +3466,7 @@ mod imp {
             .acquire_buffer(byte_size, BufferKind::Scattered, None, BufferFlags::CPU_WRITABLE, None)
             .expect("staging");
 
-        let write_pitched = |buf: &goldy::Buffer| {
+        let write_pitched = |buf: &ngpu::Buffer| {
             if footprint.row_pitch == footprint.tight_row_bytes() {
                 buf.write(footprint.footprint_offset, &pixels).expect("write tight");
             } else {
@@ -3505,7 +3505,7 @@ mod imp {
             )
             .expect("copy_buffer_to_texture_parcel pitched");
 
-        let refresh_and_submit = |scheme: &mut Scheme, staging: &goldy::Buffer| {
+        let refresh_and_submit = |scheme: &mut Scheme, staging: &ngpu::Buffer| {
             write_pitched(staging);
             scheme.submit().expect("submit");
         };
@@ -3533,8 +3533,8 @@ mod imp {
     const CROSS_RETENTION_ELEMS: usize = 64;
 
     struct CrossRetentionBuffers {
-        input: goldy::Buffer,
-        shared: goldy::Buffer,
+        input: ngpu::Buffer,
+        shared: ngpu::Buffer,
     }
 
     fn cross_retention_buffers(device: &Runtime) -> CrossRetentionBuffers {
@@ -3557,7 +3557,7 @@ mod imp {
     }
 
     fn cross_retention_buffer_writer(
-        ctx: &goldy::Context,
+        ctx: &ngpu::Context,
         pipeline: &ComputePipeline,
         buffers: &CrossRetentionBuffers,
     ) -> Scheme {
@@ -3570,15 +3570,15 @@ mod imp {
         worker
     }
 
-    fn cross_retention_buffer_reader(ctx: &goldy::Context, _shared: &goldy::Buffer) -> Scheme {
+    fn cross_retention_buffer_reader(ctx: &ngpu::Context, _shared: &ngpu::Buffer) -> Scheme {
         Scheme::new(ctx)
     }
 
     fn cross_retention_run_worker_then_reader(
         worker: &mut Scheme,
         reader: &mut Scheme,
-        shared: &goldy::Buffer,
-        _ctx: &goldy::Context,
+        shared: &ngpu::Buffer,
+        _ctx: &ngpu::Context,
     ) {
         worker.submit().expect("worker submit");
         let mut frame = reader.submit().expect("reader submit");
@@ -3594,7 +3594,7 @@ mod imp {
     /// graph. The worker's subsequent `Write` to the same parcel is therefore a WAR hazard
     /// against this foreign read, which the worker must resolve with a baked prologue
     /// barrier — forcing exactly one topology-driven re-record.
-    fn cross_retention_copy_reader(ctx: &goldy::Context, shared: &goldy::Buffer) -> (Scheme, goldy::Buffer) {
+    fn cross_retention_copy_reader(ctx: &ngpu::Context, shared: &ngpu::Buffer) -> (Scheme, ngpu::Buffer) {
         let pool = ctx.runtime();
         let dst = pool
             .acquire_buffer_with_data(&vec![0u32; CROSS_RETENTION_ELEMS], BufferKind::Scattered)
@@ -4020,7 +4020,7 @@ mod imp {
     const CROSS_RETENTION_TEX_W: u32 = 16;
     const CROSS_RETENTION_TEX_H: u32 = 16;
 
-    fn cross_retention_texture(device: &Runtime) -> goldy::Texture {
+    fn cross_retention_texture(device: &Runtime) -> ngpu::Texture {
         let format = TextureFormat::Rgba8Unorm;
         Arc::new(device.clone())
             .acquire_texture(
@@ -4035,9 +4035,9 @@ mod imp {
     }
 
     fn cross_retention_texture_writer(
-        ctx: &goldy::Context,
+        ctx: &ngpu::Context,
         pipeline: &ComputePipeline,
-        texture: &goldy::Texture,
+        texture: &ngpu::Texture,
     ) -> Scheme {
         let mut worker = Scheme::new(ctx);
         worker
@@ -4050,7 +4050,7 @@ mod imp {
     /// A retained reader scheme that host-claims the shared texture.
     /// The host claim is topology-invisible, but we still bind a `copy_texture` reader elsewhere
     /// when testing topology refresh; this helper uses a host claim for observation.
-    fn cross_retention_texture_reader(ctx: &goldy::Context, _texture: &goldy::Texture) -> Scheme {
+    fn cross_retention_texture_reader(ctx: &ngpu::Context, _texture: &ngpu::Texture) -> Scheme {
         Scheme::new(ctx)
     }
 
@@ -4123,7 +4123,7 @@ mod imp {
         ctx.return_transient_texture(tex);
 
         assert!(
-            matches!(scheme.submit(), Err(goldy::GoldyError::StaleResource)),
+            matches!(scheme.submit(), Err(ngpu::NgpuError::StaleResource)),
             "retained resubmit after return_transient_texture must return StaleResource \
              (Metal/Vulkan/DX12); returning a bound transient ends its deed"
         );
@@ -4178,7 +4178,7 @@ mod imp {
         let buffer = device
             .acquire_buffer_with_data(&initial, BufferKind::Scattered)
             .expect("source buffer");
-        let exchange = goldy::MemoryExchange::new(&ctx);
+        let exchange = ngpu::MemoryExchange::new(&ctx);
         let mut scheme = Scheme::new(&ctx);
         let sink = exchange
             .bind_host_sink(&mut scheme, buffer.whole())

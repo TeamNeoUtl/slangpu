@@ -1,6 +1,6 @@
 //! Per-instance data for the instancing example.
 
-goldy::gpu_struct! {
+ngpu::gpu_struct! {
     #[derive(Debug, Default)]
     pub struct Instance2D {
         pub position: [f32; 2],

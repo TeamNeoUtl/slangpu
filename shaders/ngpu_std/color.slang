@@ -1,5 +1,5 @@
 
-implementing goldy_exp;
+implementing ngpu_std;
 
 public float3 rainbow(float t) {
     float r = sin(t * PI) * 0.5 + 0.5;

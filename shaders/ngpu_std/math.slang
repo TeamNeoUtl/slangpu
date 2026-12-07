@@ -1,5 +1,5 @@
 
-implementing goldy_exp;
+implementing ngpu_std;
 
 public static const float PI = 3.14159265359;
 public static const float TAU = 6.28318530718;
@@ -28,7 +28,7 @@ public float2 to_polar(float2 uv) {
 
 /// `a + b` rounded to float on its own: the device must not reassociate it with the
 /// operation that reads it, as by adding two constant offsets first.
-public float goldy_exact_add(float a, float b) {
+public float ngpu_exact_add(float a, float b) {
     __target_switch
     {
     case spirv:
@@ -47,8 +47,8 @@ public float goldy_exact_add(float a, float b) {
     }
 }
 
-/// `a - b` rounded to float on its own, as `goldy_exact_add`.
-public float goldy_exact_sub(float a, float b) {
+/// `a - b` rounded to float on its own, as `ngpu_exact_add`.
+public float ngpu_exact_sub(float a, float b) {
     __target_switch
     {
     case spirv:
@@ -69,7 +69,7 @@ public float goldy_exact_sub(float a, float b) {
 
 /// `a * b` rounded to float on its own: the device must not contract it into a
 /// multiply-add with the operation that reads it.
-public float goldy_exact_mul(float a, float b) {
+public float ngpu_exact_mul(float a, float b) {
     __target_switch
     {
     case spirv:
@@ -93,7 +93,7 @@ public float goldy_exact_mul(float a, float b) {
 /// `|x| < 0.5` uses the odd Taylor series through `x^11`. Larger `|x|` uses the
 /// split `exp` form, which never evaluates `exp` of a large positive argument,
 /// so large inputs saturate to 0 or 1.
-public float goldy_sigmoid(float x) {
+public float ngpu_sigmoid(float x) {
     float a = abs(x);
     if (a < 0.5) {
         float x2 = x * x;
@@ -112,7 +112,7 @@ public float goldy_sigmoid(float x) {
 /// `(1 - exp(-2|x|)) / (1 + exp(-2|x|))` cancels in f32 near zero. `|x| >= 10`
 /// is already ±1 in f32, including the softcaps at 25 and 30, so those inputs
 /// skip `exp`.
-public float goldy_tanh(float x) {
+public float ngpu_tanh(float x) {
     float a = abs(x);
     if (a < 0.5) {
         float x2 = x * x;
@@ -134,7 +134,7 @@ public float goldy_tanh(float x) {
 
 /// `a / b` rounded to float on its own: the device must not rewrite it, as into a
 /// multiply by the reciprocal of a constant divisor.
-public float goldy_exact_div(float a, float b) {
+public float ngpu_exact_div(float a, float b) {
     __target_switch
     {
     case spirv:
@@ -154,10 +154,10 @@ public float goldy_exact_div(float a, float b) {
 }
 
 /// `sqrt(x)` computed on its own: the device must not simplify it with the function
-/// or operation that reads it. `goldy_exact_exp`, `goldy_exact_log`, `goldy_exact_sin`
-/// and `goldy_exact_cos` do the same for their functions, so `log(exp(x))` stays two
+/// or operation that reads it. `ngpu_exact_exp`, `ngpu_exact_log`, `ngpu_exact_sin`
+/// and `ngpu_exact_cos` do the same for their functions, so `log(exp(x))` stays two
 /// functions rather than `x`.
-public float goldy_exact_sqrt(float x) {
+public float ngpu_exact_sqrt(float x) {
     __target_switch
     {
     case spirv:
@@ -175,7 +175,7 @@ public float goldy_exact_sqrt(float x) {
     }
 }
 
-public float goldy_exact_exp(float x) {
+public float ngpu_exact_exp(float x) {
     __target_switch
     {
     case spirv:
@@ -193,7 +193,7 @@ public float goldy_exact_exp(float x) {
     }
 }
 
-public float goldy_exact_log(float x) {
+public float ngpu_exact_log(float x) {
     __target_switch
     {
     case spirv:
@@ -211,7 +211,7 @@ public float goldy_exact_log(float x) {
     }
 }
 
-public float goldy_exact_sin(float x) {
+public float ngpu_exact_sin(float x) {
     __target_switch
     {
     case spirv:
@@ -229,7 +229,7 @@ public float goldy_exact_sin(float x) {
     }
 }
 
-public float goldy_exact_cos(float x) {
+public float ngpu_exact_cos(float x) {
     __target_switch
     {
     case spirv:

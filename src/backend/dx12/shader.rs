@@ -117,7 +117,7 @@ pub(super) fn ensure_stage_compiled(
     for (k, v) in &extra_defines {
         defines.push((k.as_str(), v.as_str()));
     }
-    if extra_defines.iter().all(|(k, _)| k.as_str() != "GOLDY_RAY_QUERY") {
+    if extra_defines.iter().all(|(k, _)| k.as_str() != "NGPU_RAY_QUERY") {
         if let Some(shader) = state.shaders.read().unwrap().entries.get(&shader_handle) {
             if let Some(ld) = state.devices.get(&shader.device_handle) {
                 if state
@@ -126,14 +126,14 @@ pub(super) fn ensure_stage_compiled(
                     .find(|a| a.adapter_id == ld.adapter_id)
                     .is_some_and(|a| a.ray_query || a.ray_tracing_pipelines)
                 {
-                    defines.push(("GOLDY_RAY_QUERY", "1"));
+                    defines.push(("NGPU_RAY_QUERY", "1"));
                 }
             }
         }
     }
 
     let compile_result = {
-        let _tz = crate::tracy_zone!("goldy.ensure_stage_compiled.slang_cache");
+        let _tz = crate::tracy_zone!("ngpu.ensure_stage_compiled.slang_cache");
         let _st = crate::shader_timing::scope("dx12.ensure_stage_compiled.slang", entry_point_name);
         state.slang_compiler.compile_with_reflection(
             &slang_source,
@@ -163,7 +163,7 @@ pub(super) fn ensure_stage_compiled(
 
     tracing::debug!("Compiled {} to DXIL ({} bytes)", entry_point_name, bytecode.len(),);
 
-    if let Ok(dump_dir) = std::env::var("GOLDY_DUMP_SHADERS") {
+    if let Ok(dump_dir) = std::env::var("NGPU_DUMP_SHADERS") {
         use std::io::Write;
         let dir = std::path::Path::new(&dump_dir);
         let _ = std::fs::create_dir_all(dir);

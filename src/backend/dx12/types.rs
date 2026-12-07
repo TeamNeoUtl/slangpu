@@ -635,7 +635,7 @@ pub(crate) struct Dx12SubmissionContext {
 /// |---|---|
 /// | **Retained CL** (this type) | Host-recorded DAG replay — closest to CUDA Graph capture/launch. Cuts CPU record cost when the scheme is clean. |
 /// | **`ExecuteIndirect`** | GPU fills dispatch (or batched-direct) args under a fixed PSO — used for `DispatchDim::Indirect` / same-pipeline batches. Does **not** choose child nodes or switch shaders. |
-/// | **DX12 Work Graphs** | GPU emits records to child nodes; hardware schedules producer→consumer fan-out across PSOs. Unused by Goldy today. |
+/// | **DX12 Work Graphs** | GPU emits records to child nodes; hardware schedules producer→consumer fan-out across PSOs. Unused by Ngpu today. |
 ///
 /// A scheme (dispatches + precedences) could in principle lower onto Work
 /// Graphs as a future backend transformation; the current path is command-list

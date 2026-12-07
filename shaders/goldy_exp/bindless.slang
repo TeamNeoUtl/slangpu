@@ -1,4 +1,0 @@
-
-implementing goldy_exp;
-
-
