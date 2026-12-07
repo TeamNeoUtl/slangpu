@@ -245,7 +245,7 @@ impl ShaderLibrary {
     ///     return float4(rainbow(uv.x), 1.0);
     /// }
     /// ```
-    pub fn ngpu_stderimental() -> Self {
+    pub fn ngpu_std() -> Self {
         Self::from_embedded(
             "ngpu_std",
             &[
@@ -321,7 +321,7 @@ mod tests {
 
     #[test]
     fn test_ngpu_library_has_expected_modules() {
-        let lib = ShaderLibrary::ngpu_stderimental();
+        let lib = ShaderLibrary::ngpu_std();
 
         assert_eq!(lib.name(), "ngpu_std");
         assert!(lib.has_module("ngpu_std"));
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn test_ngpu_library_modules_are_valid() {
-        let lib = ShaderLibrary::ngpu_stderimental();
+        let lib = ShaderLibrary::ngpu_std();
 
         let primary = lib.get_module("ngpu_std").unwrap();
         assert!(primary.contains("module ngpu_std;"));

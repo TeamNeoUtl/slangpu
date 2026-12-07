@@ -5,8 +5,8 @@ mod submission;
 mod imp {
     use crate::submission::{skip_dx12_warp_ray_tracing, submission_context};
     use ngpu::{
-        types::BufferFlags, AccelInstance, AccelerationStructure, BufferKind, ComputePipeline, Instance, NodeAccess,
-        RequestAdapterOptions, Runtime, RuntimeDescriptor, Scheme, ShaderModule,
+        AccelInstance, AccelerationStructure, BufferKind, ComputePipeline, Instance, NodeAccess, RequestAdapterOptions,
+        Runtime, RuntimeDescriptor, Scheme, ShaderModule, types::BufferFlags,
     };
     use std::sync::Mutex;
 

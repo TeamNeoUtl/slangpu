@@ -1,7 +1,7 @@
 //! DX12 frame-table buffers and prologue (staging upload + device-local copy).
 
-use super::types::{BufferState, Dx12State, LogicalDevice, SharedContextFrameTable};
 use super::BufferHandle;
+use super::types::{BufferState, Dx12State, LogicalDevice, SharedContextFrameTable};
 use crate::backend::GpuCommand;
 use crate::frame_table::{
     FRAME_TABLE_MAX_ROWS, FRAME_TABLE_ROW_STRIDE, FRAME_TABLE_STAGING_BYTES, FRAME_TABLE_TABLE_U32S,
@@ -872,9 +872,11 @@ mod tests {
         tokens[0].store(7, Ordering::Release);
         let prev = tokens[0].load(Ordering::Acquire);
         assert_eq!(prev, 7);
-        assert!(tokens[0]
-            .compare_exchange(prev, ROW_IN_USE, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok());
+        assert!(
+            tokens[0]
+                .compare_exchange(prev, ROW_IN_USE, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        );
         assert_eq!(tokens[0].load(Ordering::Acquire), ROW_IN_USE);
     }
 }

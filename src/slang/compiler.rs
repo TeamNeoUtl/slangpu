@@ -1089,11 +1089,7 @@ impl SlangCompiler {
     ) -> Option<u32> {
         let layout_ptr = self.reflect_type_layout_ptr(request, type_name)?;
         let size = unsafe { (self.library.reflection_type_layout_get_size)(layout_ptr, layout_cat as i32) } as u32;
-        if size > 0 {
-            Some(size)
-        } else {
-            None
-        }
+        if size > 0 { Some(size) } else { None }
     }
 
     /// Structured-buffer element size from per-field offsets (natural struct extent).
@@ -1131,11 +1127,7 @@ impl SlangCompiler {
             extent = extent.max(field_extent);
         }
 
-        if extent > 0 {
-            Some(extent)
-        } else {
-            None
-        }
+        if extent > 0 { Some(extent) } else { None }
     }
 
     fn reflect_type_layout_ptr(
@@ -1406,7 +1398,7 @@ impl SlangCompiler {
         out: &mut Vec<crate::slang::graphics_link::StageIoField>,
     ) {
         use crate::slang::ffi::{SlangScalarType, SlangTypeKind};
-        use crate::slang::graphics_link::{parse_semantic, InterpolationMode, StageIoField};
+        use crate::slang::graphics_link::{InterpolationMode, StageIoField, parse_semantic};
 
         let variable = unsafe { (self.library.reflection_variable_layout_get_variable)(var_layout) };
         let field_name = if !variable.is_null() {

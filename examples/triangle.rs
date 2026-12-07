@@ -5,9 +5,9 @@
 //! Run with: cargo run --example triangle --features examples
 
 use ngpu::{
-    shader::builtins, Buffer, BufferKind, Color, Instance, Lease, LeaseRenderTarget, NodeAccess, RenderPipeline,
-    RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange,
-    TargetLoad, Texture, TextureFormat, Transaction, Vertex2D,
+    Buffer, BufferKind, Color, Instance, Lease, LeaseRenderTarget, NodeAccess, RenderPipeline, RenderPipelineDesc,
+    RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
+    Texture, TextureFormat, Transaction, Vertex2D, shader::builtins,
 };
 use std::sync::Arc;
 use std::time::Instant;

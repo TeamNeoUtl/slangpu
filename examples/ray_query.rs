@@ -7,9 +7,9 @@
 
 use anyhow::Result;
 use ngpu::{
-    types::BufferFlags, AccelInstance, AccelerationStructure, Buffer, BufferKind, ComputePipeline, DepositTarget,
-    DepositTransaction, Instance, MemoryExchange, NodeAccess, RequestAdapterOptions, RuntimeDescriptor, Scheme,
-    ShaderModule, SurfaceConfig, SurfaceExchange, Texture, Transaction,
+    AccelInstance, AccelerationStructure, Buffer, BufferKind, ComputePipeline, DepositTarget, DepositTransaction,
+    Instance, MemoryExchange, NodeAccess, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule,
+    SurfaceConfig, SurfaceExchange, Texture, Transaction, types::BufferFlags,
 };
 use std::sync::Arc;
 use std::time::Instant;

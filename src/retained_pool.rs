@@ -5,7 +5,7 @@
 //! Buffers are acquired aggregates; bind their [`crate::Parcel`] units. Relinquish via
 //! [`crate::Context::release_buffer`] / [`crate::Context::release_texture`] or by dropping.
 
-use crate::buffer::{alloc_scattered_subregions, ScatteredSubregionSpec, StructuredBufferElement};
+use crate::buffer::{ScatteredSubregionSpec, StructuredBufferElement, alloc_scattered_subregions};
 use crate::context::Context;
 use crate::parcel::{BookkeepingGuard, Buffer, BytesByKind, Init, PoolBookkeeping, RecordField, Texture};
 use crate::runtime::Runtime;
@@ -232,7 +232,7 @@ impl Context {
 mod tests {
     use super::*;
     use crate::backend::mock::MockBackend;
-    use crate::parcel::{field, Init};
+    use crate::parcel::{Init, field};
     use crate::types::{ResourceAccess, TextureFormat};
     use crate::{DepositTarget, MemoryExchange};
 

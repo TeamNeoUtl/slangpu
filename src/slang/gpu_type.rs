@@ -9,7 +9,7 @@
 //! in Metal structured buffers, which would desync the packer from reflection.
 
 use crate::types::{VertexAttribute, VertexBufferLayout, VertexFormat};
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 /// Portable field types supported by [`GpuType`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

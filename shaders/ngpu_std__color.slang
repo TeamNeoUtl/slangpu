@@ -1,0 +1,134 @@
+
+implementing ngpu_std;
+
+public float3 rainbow(float t) {
+    float r = sin(t * PI) * 0.5 + 0.5;
+    float g = sin(t * PI + 2.094) * 0.5 + 0.5;
+    float b = sin(t * PI + 4.188) * 0.5 + 0.5;
+    return float3(r, g, b);
+}
+
+public float3 palette(float t, float3 freq, float3 phase) {
+    return sin(t * freq + phase) * 0.5 + 0.5;
+}
+
+public float3 heat(float t) {
+    return float3(
+        clamp(t * 3.0, 0.0, 1.0),
+        clamp(t * 3.0 - 1.0, 0.0, 1.0),
+        clamp(t * 3.0 - 2.0, 0.0, 1.0)
+    );
+}
+
+public float3 hsv_to_rgb(float3 hsv) {
+    float4 K = float4(1.0, 2.0/3.0, 1.0/3.0, 3.0);
+    float3 p = abs(frac(hsv.xxx + K.xyz) * 6.0 - K.www);
+    return hsv.z * lerp(K.xxx, clamp(p - K.xxx, 0.0, 1.0), hsv.y);
+}
+
+public float luminance(float3 rgb) {
+    return dot(rgb, float3(0.2126, 0.7152, 0.0722));
+}
+
+public float3 gamma_correct(float3 color, float gamma) {
+    return pow(color, float3(1.0 / gamma, 1.0 / gamma, 1.0 / gamma));
+}
+
+
+
+/// リミテッドレンジのサンプル (Y, Cb, Cr) を Y:[0,1], Cb/Cr:[-0.5,0.5] へ正規化する。
+public float3 ngpu_limited_range_to_ycbcr(float3 yuv, uint bits)
+{
+    float scale = float((1u << bits) - 1u);
+    float shift = float(1u << (bits - 8u));
+    float3 code = yuv * scale;
+    float y = (code.x - 16.0 * shift) / (219.0 * shift);
+    float2 c = (code.yz - 128.0 * shift) / (224.0 * shift);
+    return float3(y, c.x, c.y);
+}
+
+/// 正規化 YCbCr を、輝度係数 (kr, kb) の非線形 RGB へ変換する。
+public float3 ngpu_ycbcr_to_rgb(float3 ycc, float kr, float kb)
+{
+    float kg = 1.0 - kr - kb;
+    float r = ycc.x + 2.0 * (1.0 - kr) * ycc.z;
+    float b = ycc.x + 2.0 * (1.0 - kb) * ycc.y;
+    float g = (ycc.x - kr * r - kb * b) / kg;
+    return float3(r, g, b);
+}
+
+/// BT.601 / BT.709 共通の逆 OETF (非線形 -> リニア)。
+public float3 ngpu_bt709_to_linear(float3 v)
+{
+    float3 low = v / 4.5;
+    float3 high = pow(max((v + 0.099) / 1.099, 0.0), float3(1.0 / 0.45));
+    return select(v < 0.081, low, high);
+}
+
+/// SMPTE ST 2084 (PQ) の EOTF。出力は 10000 nit を 1.0 とするリニア。
+public float3 ngpu_pq_to_linear(float3 e)
+{
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+    float3 p = pow(max(e, 0.0), float3(1.0 / m2));
+    float3 num = max(p - c1, 0.0);
+    float3 den = c2 - c3 * p;
+    return pow(num / den, float3(1.0 / m1));
+}
+
+/// ARIB STD-B67 (HLG) の逆 OETF。出力はシーンリニア [0,1]。
+public float3 ngpu_hlg_to_linear(float3 e)
+{
+    const float a = 0.17883277;
+    const float b = 0.28466892;
+    const float c = 0.55991073;
+    float3 low = e * e / 3.0;
+    float3 high = (exp((e - c) / a) + b) / 12.0;
+    return select(e <= 0.5, low, high);
+}
+
+/// リニア BT.2020 -> リニア BT.709 (ITU-R BT.2407)。
+public float3 ngpu_bt2020_to_bt709(float3 rgb)
+{
+    float3x3 m = float3x3(
+        1.6605, -0.5876, -0.0728,
+        -0.1246, 1.1329, -0.0083,
+        -0.0182, -0.1006, 1.1187);
+    return mul(m, rgb);
+}
+
+/// SDR BT.601 リミテッドレンジ -> リニア BT.709 原色 RGB。
+public float3 ngpu_yuv_bt601_to_linear(float3 yuv, uint bits)
+{
+    return ngpu_bt709_to_linear(ngpu_ycbcr_to_rgb(ngpu_limited_range_to_ycbcr(yuv, bits), 0.299, 0.114));
+}
+
+/// SDR BT.709 リミテッドレンジ -> リニア RGB。
+public float3 ngpu_yuv_bt709_to_linear(float3 yuv, uint bits)
+{
+    return ngpu_bt709_to_linear(ngpu_ycbcr_to_rgb(ngpu_limited_range_to_ycbcr(yuv, bits), 0.2126, 0.0722));
+}
+
+/// HDR10 (BT.2020 + PQ) -> リニア BT.709 原色 RGB。10000 nit = 1.0。
+public float3 ngpu_yuv_bt2020_pq_to_linear(float3 yuv, uint bits)
+{
+    float3 rgb = ngpu_ycbcr_to_rgb(ngpu_limited_range_to_ycbcr(yuv, bits), 0.2627, 0.0593);
+    return ngpu_bt2020_to_bt709(ngpu_pq_to_linear(rgb));
+}
+
+/// HLG (BT.2020) -> リニア BT.709 原色 RGB。シーンリニア。
+public float3 ngpu_yuv_bt2020_hlg_to_linear(float3 yuv, uint bits)
+{
+    float3 rgb = ngpu_ycbcr_to_rgb(ngpu_limited_range_to_ycbcr(yuv, bits), 0.2627, 0.0593);
+    return ngpu_bt2020_to_bt709(ngpu_hlg_to_linear(rgb));
+}
+
+/// P010 の生バイト (Rg8Unorm の lo, hi) から 10 bit コード比 (code10 / 1023 ≒ 0..1) を復元する。
+public float ngpu_p010_decode(float2 lo_hi)
+{
+    float raw16 = lo_hi.x * 255.0 + lo_hi.y * 255.0 * 256.0;
+    return (raw16 / 64.0) / 1023.0;
+}

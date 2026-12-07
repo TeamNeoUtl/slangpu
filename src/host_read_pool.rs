@@ -8,8 +8,8 @@ use crate::context::Context;
 use crate::error::NgpuError;
 use crate::texture::TextureCopyFootprint;
 use crate::timeline::TimelineValue;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct StampedStaging {
     handle: BufferHandle,

@@ -15,8 +15,8 @@
 use std::ffi::c_void;
 
 use anyhow::{Context, Result};
-use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::core::Interface;
 
 /// Standard buffer virtual tile size (64 KiB) when tiled resources are supported.
 pub const BUFFER_TILE_BYTES: u32 = 65536;

@@ -7,16 +7,16 @@
 
 use super::device;
 use super::types::DxgiAdapterInfo;
-use super::{env_allow_warp, env_enable_dred, is_debug_mode, WARP_ADAPTER_ID};
+use super::{WARP_ADAPTER_ID, env_allow_warp, env_enable_dred, is_debug_mode};
 use anyhow::{Context, Result};
 use std::sync::{Arc, Once, OnceLock};
-use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D12::{D3D12GetDebugInterface, ID3D12Debug, ID3D12Debug1};
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory2, IDXGIAdapter, IDXGIAdapter1, IDXGIFactory4, IDXGIFactory5, DXGI_ADAPTER_FLAG,
-    DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_DEBUG, DXGI_CREATE_FACTORY_FLAGS,
-    DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+    CreateDXGIFactory2, DXGI_ADAPTER_FLAG, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_DEBUG,
+    DXGI_CREATE_FACTORY_FLAGS, DXGI_FEATURE_PRESENT_ALLOW_TEARING, IDXGIAdapter, IDXGIAdapter1, IDXGIFactory4,
+    IDXGIFactory5,
 };
+use windows::core::Interface;
 
 static DEBUG_LAYER_INIT: Once = Once::new();
 

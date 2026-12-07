@@ -5,9 +5,9 @@
 //! lifetime/access hints (Accel must be GPU-built on this object before RayQuery /
 //! TraceRays; missing `ACCEL_INPUT`).
 
+use super::ResourceId;
 use super::analysis::build_edges;
 use super::ir::{GraphIR, NodeAccess, NodeKind};
-use super::ResourceId;
 #[cfg(feature = "graphics")]
 use crate::backend::RenderCommand;
 use crate::error::NgpuError;

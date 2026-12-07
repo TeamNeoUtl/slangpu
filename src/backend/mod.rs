@@ -96,11 +96,7 @@ pub(crate) fn with_layout_validation<F>(validation: crate::Validation, f: F) -> 
 where
     F: FnOnce() -> Result<()>,
 {
-    if validation.layout {
-        f()
-    } else {
-        Ok(())
-    }
+    if validation.layout { f() } else { Ok(()) }
 }
 
 /// Validate raw bindless indices against per-slot SRV/UAV expectations (DX12).
@@ -2419,11 +2415,7 @@ mod binding_stride_validation_tests {
                 }
             },
             |h| {
-                if h == 1 {
-                    Some(16)
-                } else {
-                    None
-                }
+                if h == 1 { Some(16) } else { None }
             },
         )
         .expect_err("mismatched render bind must fail");

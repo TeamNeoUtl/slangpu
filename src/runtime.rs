@@ -329,7 +329,7 @@ impl Adapter {
         drop(backend);
 
         let mut registry = ShaderLibraryRegistry::new();
-        registry.register(ShaderLibrary::ngpu_stderimental())?;
+        registry.register(ShaderLibrary::ngpu_std())?;
 
         tracing::info!(
             adapter_id = self.inner.info.id,
@@ -1315,7 +1315,7 @@ impl Runtime {
         };
 
         let mut registry = ShaderLibraryRegistry::new();
-        registry.register(ShaderLibrary::ngpu_stderimental())?;
+        registry.register(ShaderLibrary::ngpu_std())?;
 
         Ok(Self {
             inner: Arc::new(DeviceInner {

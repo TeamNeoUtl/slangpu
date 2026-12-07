@@ -645,9 +645,9 @@ impl Shr<&crate::parcel::Texture> for &mut Submission {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Scheme;
     use crate::test_support::mock_runtime;
     use crate::types::{BufferFlags, BufferKind};
-    use crate::Scheme;
 
     fn take_u32(submission: &mut Submission, parcel: &Parcel) -> Vec<u32> {
         (submission >> parcel).take::<u32>().expect("take").to_vec()
@@ -759,7 +759,7 @@ mod tests {
 
     #[test]
     fn range_parcel_take_uses_field_offset() {
-        use crate::parcel::{field, Init};
+        use crate::parcel::{Init, field};
         let device = mock_runtime();
         let ctx = device.create_context().unwrap();
         let buf = device

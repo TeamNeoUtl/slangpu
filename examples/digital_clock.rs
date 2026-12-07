@@ -6,7 +6,7 @@
 
 mod digital_clock_shared;
 
-use digital_clock_shared::{generate_clock_vertices, ClockState, ClockVertex, TimeData};
+use digital_clock_shared::{ClockState, ClockVertex, TimeData, generate_clock_vertices};
 use ngpu::{
     Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease, LeaseRenderTarget,
     MemoryExchange, NodeAccess, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme,

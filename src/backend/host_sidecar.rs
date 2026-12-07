@@ -1,7 +1,7 @@
 //! Helpers for relocating reuse waits and deferred host writes to the submission worker.
 
 use crate::backend::{DeferredHostWrite, SubmitSync};
-use crate::timeline::{mark_reference, Epoch, ReferenceTable};
+use crate::timeline::{Epoch, ReferenceTable, mark_reference};
 
 /// Merge `from` into `into`, keeping the maximum timeline value per context.
 pub fn merge_epochs(into: &mut Vec<Epoch>, from: &[Epoch]) {

@@ -1,8 +1,8 @@
 //! Async GPU submission work enqueued on the per-device submission worker.
 
+use super::ContextHandle;
 use super::host_wait::HostWait;
 use super::types::{ContextFenceEntry, LogicalDevice, SharedBufferTable, SharedLogicalDevice, SharedSubmissionContext};
-use super::ContextHandle;
 use crate::backend::submission_worker::PendingSubmit;
 use crate::backend::{DeferredHostWrite, SubmitSync};
 use crate::timeline::TimelineValue;

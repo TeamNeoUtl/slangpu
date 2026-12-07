@@ -48,13 +48,13 @@
 //! touched in that path.
 
 use super::types::{
-    self, FrameSync, LogicalDevice, SharedTextureTable, SurfaceState, TextureState, MAX_FRAMES_IN_FLIGHT,
+    self, FrameSync, LogicalDevice, MAX_FRAMES_IN_FLIGHT, SharedTextureTable, SurfaceState, TextureState,
 };
 use super::utils::{depth_aspect_mask, depth_format_to_vk, find_memory_type, with_image_sharing};
 use super::{DeviceHandle, SurfaceHandle, SwapchainImageHandle, TextureHandle};
 use crate::types::{DepthFormat, TextureFormat};
 use anyhow::{Context, Result};
-use ash::{khr, vk, Entry, Instance};
+use ash::{Entry, Instance, khr, vk};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 

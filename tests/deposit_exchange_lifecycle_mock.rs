@@ -3,7 +3,7 @@
 //! Covers A/B/A recycling, in-flight isolation, best-fit reuse, claim/consume
 //! failure paths, and destination-ledger isolation of staging backings.
 
-use ngpu::test_support::{mock_barrier_buffer_count, mock_reset_tracking, mock_runtime, CbReuseOverride};
+use ngpu::test_support::{CbReuseOverride, mock_barrier_buffer_count, mock_reset_tracking, mock_runtime};
 use ngpu::{BufferKind, ComputePipeline, DepositTarget, MemoryExchange, NodeAccess, Scheme, ShaderModule};
 
 const READ_SHADER: &str = r"

@@ -9,8 +9,8 @@ use super::staging::TextureStagingEntry;
 use super::types::MetalSlotKey;
 use super::types::RESOURCE_SLOT_BUFFER;
 use super::types::{ComputePipelineState, MetalState, PushLayout};
-use crate::slang::parse_numthreads;
 use crate::slang::SlangStage;
+use crate::slang::parse_numthreads;
 use crate::tracy_zone;
 use std::borrow::Borrow;
 use std::sync::Arc;
@@ -333,8 +333,8 @@ use anyhow::{Context, Result};
 use metal as mtl;
 use mtl::{MTLBlitOption, MTLOrigin, MTLSize};
 use objc::{msg_send, sel, sel_impl};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Submit counter for `ngpu::diag::mem` throttling.
 static MEM_DIAG_COUNTER: AtomicU64 = AtomicU64::new(0);

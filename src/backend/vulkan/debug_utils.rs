@@ -8,7 +8,7 @@
 
 use anyhow::Result;
 use ash::vk;
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 use std::sync::{Arc, Mutex};
 
 const MAX_RECORDED_ERRORS: usize = 32;

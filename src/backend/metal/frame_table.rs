@@ -4,18 +4,18 @@
 //! init. Each submission CPU-memwrites the active row payload and selector cell;
 //! the N-frame ring guard prevents overwriting a row still read by in-flight GPU work.
 
-use super::types::{LogicalDevice, ARGUMENT_BUFFER_SIZE};
+use super::types::{ARGUMENT_BUFFER_SIZE, LogicalDevice};
 use crate::backend::GpuCommand;
 use crate::frame_table::{
-    FrameTableStaging, FRAME_TABLE_MAX_ROWS, FRAME_TABLE_ROW_STRIDE, FRAME_TABLE_TABLE_BYTES, FRAME_TABLE_TABLE_U32S,
-    FRAME_TABLE_TRANSIENT_ROWS, FRAME_TABLE_USER_SLOT_BASE,
+    FRAME_TABLE_MAX_ROWS, FRAME_TABLE_ROW_STRIDE, FRAME_TABLE_TABLE_BYTES, FRAME_TABLE_TABLE_U32S,
+    FRAME_TABLE_TRANSIENT_ROWS, FRAME_TABLE_USER_SLOT_BASE, FrameTableStaging,
 };
 use crate::timeline::TimelineValue;
 use ::metal as mtl;
 use anyhow::{Context, Result};
 use mtl::MTLResourceOptions;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) const PERSISTENT_ROW_COUNT: usize = (FRAME_TABLE_MAX_ROWS - FRAME_TABLE_TRANSIENT_ROWS) as usize;
 
@@ -107,11 +107,7 @@ impl FrameTableRing {
     /// If the prior writer of `row` is still in flight relative to `completed`, return its token.
     pub(super) fn wait_required(&self, row: u32, completed: TimelineValue) -> Option<TimelineValue> {
         let tok = self.last_token.get(row as usize).and_then(|t| *t)?;
-        if tok > completed {
-            Some(tok)
-        } else {
-            None
-        }
+        if tok > completed { Some(tok) } else { None }
     }
 
     pub(super) fn record(&mut self, row: u32, token: TimelineValue) {

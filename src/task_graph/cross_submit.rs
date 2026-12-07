@@ -5,8 +5,8 @@
 //! (spec §5): the standing per-parcel ownership record on [`crate::parcel::ParcelStamp`].
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -14,10 +14,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::backend::RenderTargetHandle;
 use crate::backend::{AccelerationStructureHandle, BufferHandle, ContextHandle, SubmitSync, TextureHandle};
 use crate::parcel::{InteractionEdge, InteractionRole, ParcelStamp};
+use crate::task_graph::ResourceId;
 use crate::task_graph::ir::{
     BarrierSet, BarrierUsage, GraphIR, NodeAccess, NodeKind, ResourceBinding, SlotUsageSet, UsageKindFlags,
 };
-use crate::task_graph::ResourceId;
 use crate::timeline::{Epoch, ResourceSync, WRITE_KINDS_COMPUTE_TRANSFER};
 
 /// Aggregated access for one resource within a single submission.
@@ -1247,8 +1247,8 @@ pub(crate) fn reregister_scheme_topology(
 mod tests {
     use super::*;
     use crate::backend::ContextHandle;
-    use crate::task_graph::ir::{GraphIR, NodeAccess, NodeKind, ResourceBinding, TaskNode};
     use crate::task_graph::ResourceId;
+    use crate::task_graph::ir::{GraphIR, NodeAccess, NodeKind, ResourceBinding, TaskNode};
     use crate::timeline::{ResourceSync, WRITE_KINDS_COMPUTE_TRANSFER};
     use std::sync::Weak;
 

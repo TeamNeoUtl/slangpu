@@ -1,8 +1,8 @@
 //! Background fence / timeline polling for Vulkan and DX12 signal delivery.
 
 use crate::signal::SignalQueue;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 

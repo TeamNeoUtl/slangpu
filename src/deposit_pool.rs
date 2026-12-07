@@ -9,8 +9,8 @@ use crate::context::Context;
 use crate::error::NgpuError;
 use crate::timeline::TimelineValue;
 use crate::types::{BufferFlags, BufferKind};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 static NEXT_DEPOSIT_AFFINITY: AtomicU64 = AtomicU64::new(1);
 

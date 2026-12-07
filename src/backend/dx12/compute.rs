@@ -1,11 +1,11 @@
 //! Compute pipeline and dispatch logic.
 
 use super::super::shared;
-use super::super::shared::{PushLayout, DISPATCH_BATCH_STRIDE};
+use super::super::shared::{DISPATCH_BATCH_STRIDE, PushLayout};
 use super::barriers;
 use super::pso_cache;
 use super::shader;
-use super::submit_session::{record_state_from_backend, Dx12SubmitScope};
+use super::submit_session::{Dx12SubmitScope, record_state_from_backend};
 use super::types::{self, ComputeAllocatorSlot, ComputePipelineState, DeferredSlot, Dx12State};
 use super::{ComputePipelineHandle, ContextHandle, DeviceHandle, RayTracingPipelineHandle, ShaderHandle};
 use crate::backend::submission_worker::allocate_timeline_value;
@@ -13,9 +13,9 @@ use crate::backend::{GpuCommand, GraphCommand, RenderCommand, SubmitSync};
 use crate::timeline::TimelineValue;
 use crate::tracy_zone;
 use anyhow::{Context, Result};
-use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
+use windows::core::Interface;
 
 use crate::task_graph::{NodeAccessUnion, SlotUsageSet, UsageKindFlags};
 use crate::types::ResourceCategory;
@@ -489,11 +489,7 @@ fn drain_info_queue(device: &ID3D12Device10) -> Option<String> {
         }
     }
     unsafe { info_queue.ClearStoredMessages() };
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// Create a compute pipeline.
@@ -1269,7 +1265,7 @@ fn record_gpu_command(
                 ctx.pending_deletions
                     .push(super::types::PendingDeletion::StandaloneResource(arg_resource));
             } else {
-                use crate::backend::shared::{PushLayout, DISPATCH_BATCH_STRIDE};
+                use crate::backend::shared::{DISPATCH_BATCH_STRIDE, PushLayout};
                 let stride = DISPATCH_BATCH_STRIDE;
                 let push_size = std::mem::size_of::<PushLayout>();
                 for i in 0..*count as usize {

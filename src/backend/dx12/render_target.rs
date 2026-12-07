@@ -5,17 +5,17 @@
 use super::barriers;
 use super::types::RenderTargetState;
 use super::utils::{depth_format_to_dxgi, execute_command_lists_and_signal_device, format_to_dxgi, wait_for_fence};
-use super::{render_commands, DeviceHandle, Dx12State, RenderTargetHandle};
+use super::{DeviceHandle, Dx12State, RenderTargetHandle, render_commands};
 use crate::backend::ContextHandle;
 use crate::backend::RenderCommand;
 use crate::types::{DepthFormat, TargetLoad, TextureFormat};
 use anyhow::{Context, Result};
 use windows::{
-    core::Interface,
     Win32::{
         Foundation::RECT,
         Graphics::{Direct3D12::*, Dxgi::Common::*},
     },
+    core::Interface,
 };
 
 /// Create a render target with optional depth buffer.

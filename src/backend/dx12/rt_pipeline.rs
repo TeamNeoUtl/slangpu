@@ -4,9 +4,9 @@ use super::shader;
 use super::types::{Dx12State, RayTracingPipelineState};
 use super::{DeviceHandle, RayTracingPipelineHandle, ShaderHandle};
 use anyhow::{Context, Result};
-use windows::core::{Interface, PCWSTR};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
+use windows::core::{Interface, PCWSTR};
 
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

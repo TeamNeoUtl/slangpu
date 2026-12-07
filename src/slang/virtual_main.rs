@@ -2335,11 +2335,7 @@ fn reclassify_passthrough(params: &mut [ParamItem], stage: Stage) {
                 let has_sv_after = params[idx + 1..]
                     .iter()
                     .any(|item| matches!(item, ParamItem::Single(p) if matches!(p.kind, ParamKind::SystemValue(_))));
-                if has_sv_after {
-                    None
-                } else {
-                    Some(idx)
-                }
+                if has_sv_after { None } else { Some(idx) }
             } else {
                 None
             }
@@ -3712,9 +3708,11 @@ void copy(BufRW<float> dst, ThreadId id, uint n, BufRO<NgpuTensorLayout> _ngpu_t
             })
             .collect();
         assert_eq!(words, (0..TENSOR_LAUNCH_WORDS).collect::<Vec<_>>());
-        assert!(layout[layout.len() - TENSOR_LAUNCH_WORDS..]
-            .iter()
-            .all(|k| matches!(k, CudaLaunchArgKind::LaunchWord { .. })));
+        assert!(
+            layout[layout.len() - TENSOR_LAUNCH_WORDS..]
+                .iter()
+                .all(|k| matches!(k, CudaLaunchArgKind::LaunchWord { .. }))
+        );
         let cuda = transform_virtual_main_cuda_compute(TENSOR_KERNEL_SRC, &[]).unwrap();
         let last = TENSOR_LAUNCH_WORDS - 1;
         assert!(cuda.contains(&format!("uniform uint _ngpu_cuda_launch_{last}")));

@@ -44,7 +44,7 @@
 use crate::backend::{GpuBackend, ShaderHandle};
 use crate::runtime::Runtime;
 use crate::slang::{GpuType, LayoutCheck, OwnedLayoutCheck};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, OnceLock};
 

@@ -18,7 +18,7 @@ mod heap_tests {
 
     use crate::buffer::Allocation;
     use crate::parcel::Parcel;
-    use crate::test_support::{scheme_advance_timeline, SerialGpuRuntime};
+    use crate::test_support::{SerialGpuRuntime, scheme_advance_timeline};
     use crate::types::{BufferFlags, TextureFlags, TextureFormat, TextureKind};
     use crate::{BufferKind, Scheme};
     use std::sync::Arc;

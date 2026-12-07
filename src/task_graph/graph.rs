@@ -1,13 +1,13 @@
 //! Shared graph IR submit engine used by [`crate::Scheme`].
 
-use super::analysis;
-use super::cross_submit::{
-    apply_folded_stamp_updates, apply_resource_sync_updates, apply_stamp_targets_legacy, net_access_for_waves,
-    prepend_prologue, CrossSubmitScratch, FoldedPartitionStamps, ResourceKey, ResourceKeyMap,
-};
-use super::ir::{CompiledSchedule, DispatchDim, GraphIR, NodeAccess, NodeKind, Wave};
 #[cfg(test)]
 use super::ResourceId;
+use super::analysis;
+use super::cross_submit::{
+    CrossSubmitScratch, FoldedPartitionStamps, ResourceKey, ResourceKeyMap, apply_folded_stamp_updates,
+    apply_resource_sync_updates, apply_stamp_targets_legacy, net_access_for_waves, prepend_prologue,
+};
+use super::ir::{CompiledSchedule, DispatchDim, GraphIR, NodeAccess, NodeKind, Wave};
 use crate::backend::{GpuCommand, GraphCommand, SubmitSync};
 use crate::sampler::Sampler;
 use crate::timeline::TimelineValue;

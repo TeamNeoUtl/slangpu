@@ -1,11 +1,11 @@
 //! Vulkan frame-table buffers and prologue (staging upload + device-local copy).
 
+use super::BufferHandle;
 use super::types::{
     self, BufferState, LogicalDevice, SharedBufferTable, SharedContextFrameTable, SharedContextMap,
     SharedPipelineTable, VulkanState,
 };
 use super::utils::{find_memory_type, with_buffer_sharing};
-use super::BufferHandle;
 use crate::backend::GpuCommand;
 use crate::frame_table::{
     FRAME_TABLE_MAX_ROWS, FRAME_TABLE_ROW_STRIDE, FRAME_TABLE_STAGING_BYTES, FRAME_TABLE_TABLE_U32S,

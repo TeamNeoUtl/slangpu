@@ -1,7 +1,7 @@
 //! Shader management logic.
 
-use super::types::{Dx12State, ShaderState};
 use super::ShaderHandle;
+use super::types::{Dx12State, ShaderState};
 use anyhow::{Context, Result};
 
 pub(super) fn create_with_checks(

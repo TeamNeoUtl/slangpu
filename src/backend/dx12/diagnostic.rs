@@ -43,8 +43,8 @@ pub(crate) fn prepare_dred_env() {}
 #[cfg(windows)]
 pub(crate) fn enable_dred_settings() {
     use windows::Win32::Graphics::Direct3D12::{
-        D3D12GetDebugInterface, ID3D12DeviceRemovedExtendedDataSettings, ID3D12DeviceRemovedExtendedDataSettings1,
-        D3D12_DRED_ENABLEMENT_FORCED_ON,
+        D3D12_DRED_ENABLEMENT_FORCED_ON, D3D12GetDebugInterface, ID3D12DeviceRemovedExtendedDataSettings,
+        ID3D12DeviceRemovedExtendedDataSettings1,
     };
 
     let mut settings1: Option<ID3D12DeviceRemovedExtendedDataSettings1> = None;
@@ -132,8 +132,8 @@ pub(crate) fn first_touch_device_removed(
 /// Full breadcrumb dumps belong in WinDbg / PIX after attaching post-mortem.
 #[cfg(windows)]
 pub(crate) fn log_dred_on_device_removed(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device10) {
-    use windows::core::Interface;
     use windows::Win32::Graphics::Direct3D12::ID3D12DeviceRemovedExtendedData2;
+    use windows::core::Interface;
 
     let reason = unsafe { device.GetDeviceRemovedReason() };
     tracing::error!(target: "ngpu::dx12::dred", ?reason, "GetDeviceRemovedReason");
@@ -165,7 +165,7 @@ pub(crate) fn log_dred_on_device_removed(_device: &()) {}
 
 #[cfg(windows)]
 mod windows_impl {
-    use std::ffi::{c_void, OsString};
+    use std::ffi::{OsString, c_void};
     use std::os::windows::ffi::OsStringExt;
 
     unsafe extern "system" {

@@ -1,7 +1,7 @@
 //! Buffer management logic.
 
 use super::super::{BufferHandle, DeviceHandle};
-use super::types::{BufferState, MetalState, ResourceRegistry, ARGUMENT_BUFFER_SIZE, MAX_HEAP_SIZE};
+use super::types::{ARGUMENT_BUFFER_SIZE, BufferState, MAX_HEAP_SIZE, MetalState, ResourceRegistry};
 use crate::backend::BufferKind;
 use crate::types::BufferFlags;
 use ::metal as mtl;
@@ -27,7 +27,7 @@ fn allocate_mtl_storage_buffer(
     kind: BufferKind,
     flags: BufferFlags,
 ) -> Result<(mtl::Buffer, bool, crate::backend::metal_storage::MetalBufferPlacement)> {
-    use crate::backend::metal_storage::{buffer_is_host_visible, MetalBufferPlacement};
+    use crate::backend::metal_storage::{MetalBufferPlacement, buffer_is_host_visible};
 
     let discrete = state
         .devices
@@ -363,7 +363,7 @@ pub(super) fn hint_unused_above(state: &mut MetalState, buffer_handle: BufferHan
     }
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        use libc::{sysconf, _SC_PAGESIZE};
+        use libc::{_SC_PAGESIZE, sysconf};
         let ptr = b.buffer.contents() as *mut u8;
         if ptr.is_null() {
             return;

@@ -392,7 +392,7 @@ fn get_platform_dir() -> io::Result<String> {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 format!("Unsupported Slang target {os}-{arch} (set NGPU_SLANG_PLATFORM to override)"),
-            ))
+            ));
         }
     };
     Ok(dir.to_owned())

@@ -17,8 +17,8 @@ use crate::tracy_zone;
 use anyhow::{Context, Result};
 use ash::vk;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 fn slot_key_from_category(cat: crate::types::ResourceCategory, index: u32) -> Option<SlotKey> {
     use crate::types::ResourceCategory;
@@ -362,10 +362,12 @@ fn build_submit_signal_infos(
     signal_value: u64,
 ) -> Result<Vec<vk::SemaphoreSubmitInfo<'static>>> {
     let submit_sem = scope.sc.lock().unwrap().timeline_semaphore;
-    let mut infos = vec![vk::SemaphoreSubmitInfo::default()
-        .semaphore(submit_sem)
-        .value(signal_value)
-        .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
+    let mut infos = vec![
+        vk::SemaphoreSubmitInfo::default()
+            .semaphore(submit_sem)
+            .value(signal_value)
+            .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
+    ];
     if route_device {
         let owner = scope
             .device_owner
@@ -598,11 +600,7 @@ fn reap_signaled_fences(view: &VulkanSubmitView<'_>) {
             .filter_map(|(token, (device_handle, fence, _))| {
                 let logical_device = view.devices.get(device_handle)?;
                 let signaled = unsafe { logical_device.device.get_fence_status(*fence) }.unwrap_or(false);
-                if signaled {
-                    Some(*token)
-                } else {
-                    None
-                }
+                if signaled { Some(*token) } else { None }
             })
             .collect()
     };
@@ -3237,8 +3235,8 @@ pub(super) fn reap_timeline_cmd_buffers_up_to(
 #[cfg(test)]
 mod profile_query_tests {
     use super::{collect_dispatch_labels_compute, collect_dispatch_labels_graph};
-    use crate::backend::{GpuCommand, GraphCommand};
     use crate::SchemeLabel;
+    use crate::backend::{GpuCommand, GraphCommand};
     use std::sync::Arc;
 
     #[test]

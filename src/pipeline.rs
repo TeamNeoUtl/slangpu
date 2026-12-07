@@ -5,8 +5,8 @@ use crate::runtime::Runtime;
 use crate::shader::ShaderModule;
 use crate::slang::ffi::SlangStage;
 use crate::slang::graphics_link::{
-    remap_is_identity, GraphicsPipelineInterface, LinkedMeshPipeline, LinkedRasterPipeline, PipelineResourceContract,
-    SlotRemap,
+    GraphicsPipelineInterface, LinkedMeshPipeline, LinkedRasterPipeline, PipelineResourceContract, SlotRemap,
+    remap_is_identity,
 };
 use crate::slang::virtual_main::Stage;
 use crate::types::*;

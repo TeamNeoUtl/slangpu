@@ -146,11 +146,7 @@ fn contexts_on_device(state: &Dx12State, device: DeviceHandle) -> Vec<ContextHan
 /// When exactly one live context exists on `device`, return it for destroy attribution.
 pub(super) fn sole_context_on_device(state: &Dx12State, device: DeviceHandle) -> Option<ContextHandle> {
     let mut on_device = contexts_on_device(state, device);
-    if on_device.len() == 1 {
-        on_device.pop()
-    } else {
-        None
-    }
+    if on_device.len() == 1 { on_device.pop() } else { None }
 }
 
 /// Context to receive a user-initiated buffer/texture destroy when attribution is unambiguous.

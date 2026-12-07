@@ -1,6 +1,6 @@
 //! Pipeline and shader bytecode cache integration checks.
 
-use ngpu::shader_cache::{ShaderBytecodeDiskCache, NGPU_SHADER_CACHE_MAGIC};
+use ngpu::shader_cache::{NGPU_SHADER_CACHE_MAGIC, ShaderBytecodeDiskCache};
 #[cfg(feature = "vulkan")]
 use ngpu::types::BackendType;
 use ngpu::{ComputePipeline, Instance, RequestAdapterOptions, RuntimeDescriptor, ShaderModule};

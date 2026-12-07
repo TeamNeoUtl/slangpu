@@ -25,6 +25,8 @@
 //!   after it settles, dropping the [`crate::HostView`] immediately so later GPU writes never
 //!   collide with a live host claim.
 
+use crate::Buffer;
+use crate::Texture;
 use crate::backend::BufferHandle;
 use crate::buffer::StructuredBufferElement;
 use crate::context::Context;
@@ -41,8 +43,6 @@ use crate::swapchain_pool::{PresentLease, SwapchainPool};
 use crate::timeline::TimelineValue;
 #[cfg(feature = "graphics")]
 use crate::types::{PresentMode, SurfaceConfig, TextureFormat};
-use crate::Buffer;
-use crate::Texture;
 #[cfg(feature = "graphics")]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::ops::{Shl, Shr};

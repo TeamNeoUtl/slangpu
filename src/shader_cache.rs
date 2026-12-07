@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Result;
 
-use crate::slang::{ffi::SlangStage, CompiledShaderWithReflection, OwnedLayoutCheck, ShaderTarget};
+use crate::slang::{CompiledShaderWithReflection, OwnedLayoutCheck, ShaderTarget, ffi::SlangStage};
 use crate::types::OptimizationLevel;
 
 /// Leading bytes of the decompressed shader cache payload.
@@ -460,11 +460,11 @@ fn flatten_map_to_disk(dest: &mut Vec<u8>, map: &HashMap<u64, Vec<u8>>) -> Resul
 mod tests {
     use super::*;
     use crate::slang::{
+        CompiledShader, CompiledShaderWithReflection, OwnedLayoutCheck, ShaderReflection, ShaderTarget,
         ffi::SlangStage,
         virtual_main::{
-            effective_slang_source_for_compile, transform_virtual_main, transform_virtual_main_with_remaps, Stage,
+            Stage, effective_slang_source_for_compile, transform_virtual_main, transform_virtual_main_with_remaps,
         },
-        CompiledShader, CompiledShaderWithReflection, OwnedLayoutCheck, ShaderReflection, ShaderTarget,
     };
     use crate::types::OptimizationLevel;
     use tempfile::TempDir;

@@ -44,7 +44,7 @@ use super::*;
 use anyhow::{Context, Result};
 use ash::{khr, vk};
 use std::collections::{HashMap, HashSet};
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// Process-global lock serialising `vkCreateInstance` and `vkDestroyInstance`.

@@ -7,8 +7,8 @@ use super::{BufferHandle, DeviceHandle};
 use crate::backend::BufferKind;
 use crate::types::BufferFlags;
 use anyhow::{Context, Result};
-use windows::core::Interface;
 use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
+use windows::core::Interface;
 
 use super::types::LogicalDevice;
 

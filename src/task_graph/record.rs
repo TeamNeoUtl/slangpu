@@ -3,8 +3,8 @@
 //! [`RenderPassRecord`] mirrors scheme render-pass recording but can be held across
 //! FFI calls while commands accumulate, then committed with [`RenderPassRecord::commit_scheme`].
 
-use super::ir::{DispatchDim, NodeAccess, ResourceBinding};
 use super::ResourceId;
+use super::ir::{DispatchDim, NodeAccess, ResourceBinding};
 #[cfg(feature = "graphics")]
 use crate::backend::RenderCommand;
 use crate::buffer::BufferView;

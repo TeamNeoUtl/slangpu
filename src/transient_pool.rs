@@ -10,7 +10,7 @@
 use crate::context::Context;
 use crate::parcel::{BookkeepingGuard, BytesByKind, Parcel, PoolBookkeeping, Texture};
 use crate::retained_pool::{RetainedHold, StampedParcel};
-use crate::timeline::{is_ready, ReferenceTable, TimelineValue};
+use crate::timeline::{ReferenceTable, TimelineValue, is_ready};
 use crate::types::{BufferFlags, BufferKind, TextureFlags, TextureFormat, TextureKind};
 use crate::vram_allocator::ParcelType;
 use anyhow::Result;

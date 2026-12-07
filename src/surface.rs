@@ -3,6 +3,7 @@
 //! This module provides zero-copy GPU presentation to windows.
 //! Use `Surface` to render directly to a window without CPU readback.
 
+use crate::Texture;
 use crate::backend::{FrameToken, GpuBackend, SurfaceHandle};
 use crate::context::Context as GpuContext;
 use crate::timeline::TimelineValue;
@@ -10,7 +11,6 @@ use crate::tracy_frame_mark;
 use crate::tracy_zone;
 use crate::types::{PresentMode, SurfaceConfig, TextureFormat};
 use crate::vram_allocator::DeferredPayload;
-use crate::Texture;
 use anyhow::Result;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::sync::{Arc, Mutex};

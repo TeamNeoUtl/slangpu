@@ -7,12 +7,12 @@
 //! `TextureStagingPool` pools individual HOST_VISIBLE buffers for texture uploads,
 //! eliminating per-frame `vkAllocateMemory` / `vkFreeMemory` calls.
 
-use super::super::shared::{BeltChunk as BeltChunkTrait, StagingBeltCore};
 use super::super::DeviceHandle;
+use super::super::shared::{BeltChunk as BeltChunkTrait, StagingBeltCore};
 use super::types::{ComputeFencePool, LogicalDevice};
 use super::utils::{find_memory_type, with_buffer_sharing};
 use anyhow::{Context, Result};
-use ash::{vk, Instance};
+use ash::{Instance, vk};
 use std::collections::HashMap;
 
 /// Default belt chunk size — many small uploads per submit without fragmentation.

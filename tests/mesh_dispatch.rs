@@ -9,8 +9,8 @@ mod imp {
     use crate::scheme_render::{acquire_readback_texture, scheme_render_and_readback};
     use crate::submission::submission_context;
     use ngpu::{
-        types::BackendType, Color, Instance, MeshPipeline, MeshPipelineDesc, RequestAdapterOptions, Runtime,
-        RuntimeDescriptor, ShaderModule, TargetLoad, TextureFormat,
+        Color, Instance, MeshPipeline, MeshPipelineDesc, RequestAdapterOptions, Runtime, RuntimeDescriptor,
+        ShaderModule, TargetLoad, TextureFormat, types::BackendType,
     };
     use std::sync::Mutex;
 

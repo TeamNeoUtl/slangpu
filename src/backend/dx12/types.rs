@@ -19,8 +19,8 @@ use crate::types::{DepthFormat, SamplerDesc, TextureFormat};
 use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     Arc, Mutex, RwLock,
+    atomic::{AtomicU64, Ordering},
 };
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::{Direct3D12, Dxgi};

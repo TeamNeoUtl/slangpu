@@ -389,13 +389,15 @@ mod tests {
 
         assert!(texture.is_owned());
         assert_eq!(texture.gpu_handle(), handle);
-        assert!(device
-            .inner
-            .backend
-            .lock()
-            .unwrap()
-            .texture_bindless_index(handle)
-            .is_some());
+        assert!(
+            device
+                .inner
+                .backend
+                .lock()
+                .unwrap()
+                .texture_bindless_index(handle)
+                .is_some()
+        );
     }
 
     #[test]

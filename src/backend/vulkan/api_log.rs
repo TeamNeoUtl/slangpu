@@ -7,8 +7,8 @@
 //! Must be configured before `vkCreateInstance` (called from `VulkanBackend::with_validation`).
 
 use ash::Entry;
-use std::ffi::c_char;
 use std::ffi::CStr;
+use std::ffi::c_char;
 
 const API_DUMP_LAYER: &str = "VK_LAYER_LUNARG_api_dump";
 

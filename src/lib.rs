@@ -15,6 +15,7 @@
 extern crate self as ngpu;
 
 pub mod accel;
+pub mod api;
 pub(crate) mod backend;
 pub mod buffer;
 pub mod compute;
@@ -25,6 +26,7 @@ pub(crate) mod handles;
 pub(crate) mod observer;
 #[cfg(feature = "graphics")]
 pub mod pipeline;
+pub mod readback;
 #[cfg(feature = "graphics")]
 pub(crate) mod render_target;
 pub mod runtime;
@@ -45,6 +47,7 @@ pub mod shader_cache;
 pub(crate) mod shader_timing;
 pub mod slang;
 pub mod validation_env;
+pub mod video;
 
 pub(crate) mod gpu_profiler;
 pub(crate) mod instrumentation;
@@ -78,7 +81,7 @@ pub use error::NgpuError;
 pub use exchange::{Claim, PendingClaim, SurfaceExchange};
 pub use exchange::{DepositTarget, DepositTransaction, HostSink, MemoryExchange};
 pub use host_claim::{HostView, PendingHostRead, PendingHostSinkRead};
-pub use parcel::{field, ordinal, Buffer, Init, Parcel, RecordField, Texture};
+pub use parcel::{Buffer, Init, Parcel, RecordField, Texture, field, ordinal};
 pub use scheme::{
     GroupBuilder, GroupId, Lease, LeaseBuffer, LeaseTexture, NodeId, ReplayStats, Scheme, SchemeNodeBuilder, Submission,
 };
@@ -88,9 +91,9 @@ pub use scheme_label::SchemeLabel;
 pub use shader_timing::{dump_totals, reset_totals};
 #[cfg(feature = "graphics")]
 pub use swapchain_pool::{AcquiredPresent, PresentLease};
-pub use task_graph::ShaderResourceSlot;
 #[cfg(feature = "graphics")]
 pub use task_graph::PRESENT_LEASE_SLOT_PLACEHOLDER;
+pub use task_graph::ShaderResourceSlot;
 pub use temporary::Temporary;
 pub use vram_allocator::DeferredPayload;
 
@@ -111,9 +114,9 @@ pub mod __private {
 pub use pipeline::{
     MeshPipeline, MeshPipelineBuilder, MeshPipelineDesc, RenderPipeline, RenderPipelineBuilder, RenderPipelineDesc,
 };
-pub use rt_pipeline::{RayTracingPipeline, RayTracingPipelineDesc, MAX_RAY_PAYLOAD_BYTES};
+pub use rt_pipeline::{MAX_RAY_PAYLOAD_BYTES, RayTracingPipeline, RayTracingPipelineDesc};
 pub use sampler::Sampler;
-pub use shader::{builtins, ShaderModule};
+pub use shader::{ShaderModule, builtins};
 pub use shader_library::ShaderLibrary;
 pub use signal::{OversubscribedReason, Signal};
 pub use slang::{

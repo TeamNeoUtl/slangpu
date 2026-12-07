@@ -2,8 +2,8 @@
 
 use super::super::DeviceHandle;
 use super::types::{
-    DeletionQueue, DescriptorRegistry, HeapAllocator, LogicalDevice, MetalAdapterInfo, MetalState,
-    TextureHeapAllocator, ARGUMENT_BUFFER_SIZE,
+    ARGUMENT_BUFFER_SIZE, DeletionQueue, DescriptorRegistry, HeapAllocator, LogicalDevice, MetalAdapterInfo,
+    MetalState, TextureHeapAllocator,
 };
 use crate::backend::metal_storage::{HeapStorage, TextureStorage};
 use crate::backend::{AdapterInfo, BackendType};

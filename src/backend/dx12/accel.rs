@@ -6,9 +6,9 @@ use super::types::{AccelState, Dx12State};
 use super::{AccelerationStructureHandle, DeviceHandle};
 use crate::backend::{AccelBuildCommand, GpuAccelCreate};
 use anyhow::{Context, Result};
-use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::Interface;
 
 fn default_heap() -> D3D12_HEAP_PROPERTIES {
     D3D12_HEAP_PROPERTIES {

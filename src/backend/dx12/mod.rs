@@ -163,11 +163,7 @@ pub(super) fn install_debug_layer_exception_handler() {
             } else {
                 0
             };
-            if code == D3D12_DEBUG_LAYER_EXCEPTION {
-                -1
-            } else {
-                0
-            }
+            if code == D3D12_DEBUG_LAYER_EXCEPTION { -1 } else { 0 }
         }
         unsafe {
             SetUnhandledExceptionFilter(Some(d3d12_exception_filter));
@@ -688,11 +684,11 @@ impl GpuBackend for Dx12Backend {
     }
 
     fn query_video_memory(&self, device: DeviceHandle) -> Option<crate::backend::VideoMemoryInfo> {
-        use windows::core::Interface;
         use windows::Win32::Graphics::Dxgi::{
-            IDXGIAdapter3, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
-            DXGI_QUERY_VIDEO_MEMORY_INFO,
+            DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
+            IDXGIAdapter3,
         };
+        use windows::core::Interface;
 
         let ld = self.state.devices.get(&device)?;
         let adapter = self

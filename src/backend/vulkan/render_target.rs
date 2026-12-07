@@ -8,7 +8,7 @@ use super::{DeviceHandle, PipelineHandle, RenderTargetHandle};
 use crate::backend::RenderCommand;
 use crate::types::{Color, TargetLoad, TextureFormat};
 use anyhow::{Context, Result};
-use ash::{vk, Instance};
+use ash::{Instance, vk};
 use std::collections::HashMap;
 
 /// Helper to find a suitable memory type.

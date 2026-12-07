@@ -8,10 +8,10 @@ mod imp {
     use crate::submission::submission_context;
     use crate::upload::write_to_parcel;
     use ngpu::{
-        types::{BufferFlags, DispatchShape, TextureFlags, TextureFormat, TextureKind},
         BackendType, BufferKind, ComputePipeline, DepositTarget, Instance, MemoryExchange, NodeAccess, Parcel,
         RequestAdapterOptions, Runtime, RuntimeDescriptor, Sampler, Scheme, ShaderModule, StructuredBufferElement,
         Submission,
+        types::{BufferFlags, DispatchShape, TextureFlags, TextureFormat, TextureKind},
     };
 
     use std::sync::Arc;
@@ -2283,7 +2283,7 @@ mod imp {
 
     /// Two fields in one buffer. Shader copies from field A to field B.
     fn scheme_buffer_view_copy_between_sub_regions(device: &Runtime) {
-        use ngpu::{ordinal, Init};
+        use ngpu::{Init, ordinal};
 
         let ctx = submission_context(device);
 
@@ -2328,7 +2328,7 @@ mod imp {
 
     /// Shader doubles values in one field — the sibling field must be untouched.
     fn scheme_buffer_view_isolation(device: &Runtime) {
-        use ngpu::{ordinal, Init};
+        use ngpu::{Init, ordinal};
 
         let ctx = submission_context(device);
 

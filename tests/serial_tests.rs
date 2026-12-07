@@ -13,8 +13,8 @@ mod imp {
 
     use crate::submission::submission_context;
     use ngpu::{
-        types::BufferFlags, Buffer, BufferKind, ComputePipeline, Instance, NodeAccess, RequestAdapterOptions, Runtime,
-        RuntimeDescriptor, Scheme, ShaderModule,
+        Buffer, BufferKind, ComputePipeline, Instance, NodeAccess, RequestAdapterOptions, Runtime, RuntimeDescriptor,
+        Scheme, ShaderModule, types::BufferFlags,
     };
     use std::sync::Arc;
 

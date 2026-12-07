@@ -1,7 +1,7 @@
 //! Lock-split present path for Vulkan (copy submit + WSI present without global backend lock).
 
-use super::types::{SharedLogicalDevice, VulkanState};
 use super::SurfaceHandle;
+use super::types::{SharedLogicalDevice, VulkanState};
 use anyhow::{Context, Result};
 use ash::{khr, vk};
 

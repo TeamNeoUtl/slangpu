@@ -126,7 +126,7 @@ pub fn parse_numthreads(source: &str) -> Option<[u32; 3]> {
 
 #[cfg(test)]
 mod canonical_entry_point_tests {
-    use super::{canonical_entry_point, SlangStage};
+    use super::{SlangStage, canonical_entry_point};
 
     #[test]
     fn maps_graphics_compute_rt_and_mesh() {

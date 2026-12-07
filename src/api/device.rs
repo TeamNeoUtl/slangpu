@@ -1,0 +1,164 @@
+//! 資源・パイプライン生成のエントリポイント。
+
+use super::Result;
+use super::encoder::CommandEncoder;
+use super::pipeline::{ComputePipeline, ComputePipelineDesc, RayTracingPipeline};
+use super::queue::Queue;
+use super::resource::{Buffer, BufferDesc, BufferInitDesc, Sampler, ShaderDesc, Texture, TextureDesc, lock_backend};
+use crate::accel::AccelerationStructure;
+use crate::error::NgpuError;
+use crate::runtime::Runtime;
+use crate::shader::ShaderModule;
+use crate::types::SamplerDesc;
+
+/// 論理デバイス。複製は同一ランタイムへの参照。
+#[derive(Clone)]
+pub struct Device {
+    runtime: Runtime,
+}
+
+impl Device {
+    /// `runtime` から `Device` と、その提出コンテキストを担う [`Queue`] を作る。
+    ///
+    /// # Errors
+    /// 提出コンテキストの作成に失敗した場合。
+    pub fn new(runtime: Runtime) -> Result<(Self, Queue)> {
+        let context = runtime.create_context()?;
+        Ok((Self { runtime }, Queue::new(context)))
+    }
+
+    /// 下層ランタイム。
+    #[must_use]
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
+    /// バッファを作る。
+    ///
+    /// # Errors
+    /// `size` が 0、またはバックエンドが作成に失敗した場合。
+    pub fn create_buffer(&self, desc: &BufferDesc<'_>) -> Result<Buffer> {
+        Buffer::create(&self.runtime, desc)
+    }
+
+    /// 初期内容つきバッファを作る。サイズは `contents.len()`。
+    ///
+    /// # Errors
+    /// `contents` が空、作成または書き込みに失敗した場合。
+    pub fn create_buffer_init(&self, desc: &BufferInitDesc<'_>) -> Result<Buffer> {
+        let size = u64::try_from(desc.contents.len()).map_err(|e| NgpuError::Backend(e.into()))?;
+        let buffer = self.create_buffer(&BufferDesc {
+            label: desc.label,
+            size,
+            kind: desc.kind,
+            element_stride: desc.element_stride,
+            flags: desc.flags,
+        })?;
+        let written = {
+            let mut backend = lock_backend(&self.runtime)?;
+            backend.write_buffer(buffer.raw(), 0, desc.contents)
+        };
+        written?;
+        Ok(buffer)
+    }
+
+    /// テクスチャを作る。
+    ///
+    /// # Errors
+    /// 幅または高さが 0、またはバックエンドが作成に失敗した場合。
+    pub fn create_texture(&self, desc: &TextureDesc<'_>) -> Result<Texture> {
+        Texture::create(&self.runtime, desc)
+    }
+
+    /// サンプラを作る。
+    ///
+    /// # Errors
+    /// バックエンドが作成に失敗した場合。
+    pub fn create_sampler(&self, desc: &SamplerDesc) -> Result<Sampler> {
+        Sampler::create(&self.runtime, desc)
+    }
+
+    /// Slang ソースからシェーダーを作る。
+    ///
+    /// # Errors
+    /// ソースのコンパイルに失敗した場合。
+    pub fn create_shader(&self, desc: &ShaderDesc<'_>) -> Result<ShaderModule> {
+        tracing::trace!(label = ?desc.label, "creating shader");
+        Ok(ShaderModule::from_slang(&self.runtime, desc.source)?)
+    }
+
+    /// コンピュートパイプラインを作る。
+    ///
+    /// # Errors
+    /// パイプライン作成に失敗した場合。
+    pub fn create_compute_pipeline(&self, desc: &ComputePipelineDesc<'_>) -> Result<ComputePipeline> {
+        ComputePipeline::create(&self.runtime, desc)
+    }
+
+    /// レンダーパイプラインを作る。
+    ///
+    /// # Errors
+    /// ステージ連結またはパイプライン作成に失敗した場合。
+    #[cfg(feature = "graphics")]
+    pub fn create_render_pipeline(
+        &self,
+        desc: &super::pipeline::RenderPipelineDesc<'_>,
+    ) -> Result<super::pipeline::RenderPipeline> {
+        super::pipeline::RenderPipeline::create(&self.runtime, desc)
+    }
+
+    /// レイトレーシングパイプラインを作る。
+    ///
+    /// # Errors
+    /// アダプターが非対応、または作成に失敗した場合。
+    pub fn create_ray_tracing_pipeline(
+        &self,
+        desc: &crate::rt_pipeline::RayTracingPipelineDesc<'_>,
+    ) -> Result<RayTracingPipeline> {
+        RayTracingPipeline::create(&self.runtime, desc)
+    }
+
+    /// オフスクリーン描画先を作る。
+    ///
+    /// # Errors
+    /// バックエンドが作成に失敗した場合。
+    #[cfg(feature = "graphics")]
+    pub fn create_render_target(
+        &self,
+        desc: &super::pipeline::RenderTargetDesc,
+    ) -> Result<super::pipeline::RenderTarget> {
+        super::pipeline::RenderTarget::create(&self.runtime, desc)
+    }
+
+    /// 三角形メッシュ用 BLAS を作る。
+    ///
+    /// # Errors
+    /// アダプターが非対応、またはサイズが不正な場合。
+    pub fn create_blas(
+        &self,
+        max_triangles: u32,
+        max_vertices: u32,
+        vertex_stride: u32,
+    ) -> Result<AccelerationStructure> {
+        Ok(AccelerationStructure::blas_triangles(
+            &self.runtime,
+            max_triangles,
+            max_vertices,
+            vertex_stride,
+        )?)
+    }
+
+    /// TLAS を作る。
+    ///
+    /// # Errors
+    /// アダプターが非対応、または `max_instances` が 0 の場合。
+    pub fn create_tlas(&self, max_instances: u32) -> Result<AccelerationStructure> {
+        Ok(AccelerationStructure::tlas(&self.runtime, max_instances)?)
+    }
+
+    /// コマンドエンコーダを作る。
+    #[must_use]
+    pub fn create_command_encoder(&self, label: Option<&str>) -> CommandEncoder {
+        CommandEncoder::new(&self.runtime, label)
+    }
+}

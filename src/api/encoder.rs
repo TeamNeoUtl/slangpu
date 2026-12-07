@@ -1,0 +1,506 @@
+//! 順序保存のコマンド記録。解析・ハッシュ・バリア推論は行わない。
+//!
+//! 不正な記録（範囲外・パイプライン未設定など）は最初の 1 件を保持し、
+//! [`CommandEncoder::finish`] で返す。
+
+use super::Result;
+use super::pipeline::{ComputePipeline, RayTracingPipeline};
+use super::resource::{Buffer, Texture, TextureDataLayout};
+use crate::backend::{GpuCommand, GraphCommand};
+use crate::error::NgpuError;
+use crate::runtime::Runtime;
+use crate::task_graph::{BarrierUsage, NodeAccessUnion, SlotUsageSet, UsageKindFlags};
+use std::any::Any;
+use std::sync::Arc;
+
+mod accel;
+#[cfg(feature = "graphics")]
+mod render_pass;
+
+pub use accel::AccelBuild;
+#[cfg(feature = "graphics")]
+pub use render_pass::{RenderPass, RenderPassDesc};
+
+/// 記録済みコマンドが参照する資源を提出まで生存させる所有権。
+pub(super) type Keepalive = Arc<dyn Any + Send + Sync>;
+
+/// バリア側のアクセス方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// 読み取りのみ。
+    Read,
+    /// 書き込みを含む。
+    Write,
+}
+
+/// バリア側のパイプライン種別。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// コンピュート。
+    Compute,
+    /// コピー。
+    Transfer,
+    /// レンダー。
+    Render,
+}
+
+/// バリアの片側の使用状況。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    /// アクセス方向。
+    pub access: Access,
+    /// パイプライン種別。
+    pub stage: Stage,
+}
+
+impl Usage {
+    fn lower(self) -> SlotUsageSet {
+        SlotUsageSet {
+            access: match self.access {
+                Access::Read => NodeAccessUnion::ReadOnly,
+                Access::Write => NodeAccessUnion::Write,
+            },
+            kinds: match self.stage {
+                Stage::Compute => UsageKindFlags::COMPUTE,
+                Stage::Transfer => UsageKindFlags::TRANSFER,
+                Stage::Render => UsageKindFlags::RENDER,
+            },
+        }
+    }
+}
+
+/// 明示的リソースバリア。
+pub enum ResourceBarrier<'a> {
+    /// バッファ。
+    Buffer {
+        /// 対象。
+        buffer: &'a Buffer,
+        /// 直前の使用。
+        before: Usage,
+        /// 直後の使用。
+        after: Usage,
+    },
+    /// テクスチャ。
+    Texture {
+        /// 対象。
+        texture: &'a Texture,
+        /// 直前の使用。
+        before: Usage,
+        /// 直後の使用。
+        after: Usage,
+    },
+}
+
+/// テクスチャ間コピーの矩形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextureCopyRegion {
+    /// コピー元の左端。
+    pub src_x: u32,
+    /// コピー元の上端。
+    pub src_y: u32,
+    /// コピー先の左端。
+    pub dst_x: u32,
+    /// コピー先の上端。
+    pub dst_y: u32,
+    /// 幅。
+    pub width: u32,
+    /// 高さ。
+    pub height: u32,
+}
+
+/// コマンドエンコーダ。[`Self::finish`] で [`CommandBuffer`] になる。
+pub struct CommandEncoder {
+    runtime: Runtime,
+    commands: Vec<GraphCommand>,
+    keepalive: Vec<Keepalive>,
+    error: Option<NgpuError>,
+}
+
+/// 提出可能な記録済みコマンド。
+pub struct CommandBuffer {
+    pub(super) runtime: Runtime,
+    pub(super) commands: Vec<GraphCommand>,
+    _keepalive: Vec<Keepalive>,
+}
+
+impl CommandEncoder {
+    pub(super) fn new(runtime: &Runtime, label: Option<&str>) -> Self {
+        tracing::trace!(?label, "begin command encoder");
+        Self {
+            runtime: runtime.clone(),
+            commands: Vec::new(),
+            keepalive: Vec::new(),
+            error: None,
+        }
+    }
+
+    fn push(&mut self, command: GpuCommand) {
+        self.commands.push(GraphCommand::Compute(command));
+    }
+
+    fn hold(&mut self, resource: Keepalive) {
+        self.keepalive.push(resource);
+    }
+
+    fn check(&mut self, outcome: Result<()>) -> bool {
+        match outcome {
+            Ok(()) => true,
+            Err(error) => {
+                self.fail(error);
+                false
+            }
+        }
+    }
+
+    fn fail(&mut self, error: NgpuError) {
+        if self.error.is_none() {
+            self.error = Some(error);
+        }
+    }
+
+    fn fail_validation(&mut self, message: &str) {
+        self.fail(NgpuError::Validation(message.to_owned()));
+    }
+
+    fn bind_words(&mut self, words: &[u32]) {
+        if !words.is_empty() {
+            self.push(GpuCommand::BindResourcesRaw {
+                indices: Vec::new(),
+                user: words.to_vec(),
+                frame_table_base: 0,
+            });
+        }
+    }
+
+    /// コンピュートパスを開始する。
+    pub fn begin_compute_pass(&mut self, label: Option<&str>) -> ComputePass<'_> {
+        tracing::trace!(?label, "begin compute pass");
+        ComputePass {
+            encoder: self,
+            pipeline_bound: false,
+        }
+    }
+
+    /// レイトレーシングパスを開始する。
+    pub fn begin_ray_tracing_pass(&mut self, label: Option<&str>) -> RayTracingPass<'_> {
+        tracing::trace!(?label, "begin ray tracing pass");
+        RayTracingPass {
+            encoder: self,
+            pipeline_bound: false,
+        }
+    }
+
+    /// 明示的バリアを挿入する。
+    pub fn barrier(&mut self, barriers: &[ResourceBarrier<'_>]) {
+        let mut buffers = Vec::new();
+        let mut textures = Vec::new();
+        for barrier in barriers {
+            match barrier {
+                ResourceBarrier::Buffer { buffer, before, after } => {
+                    buffers.push((
+                        buffer.raw(),
+                        BarrierUsage {
+                            src: before.lower(),
+                            dst: after.lower(),
+                        },
+                    ));
+                    self.hold(buffer.keepalive());
+                }
+                ResourceBarrier::Texture { texture, before, after } => {
+                    textures.push((
+                        texture.raw(),
+                        BarrierUsage {
+                            src: before.lower(),
+                            dst: after.lower(),
+                        },
+                    ));
+                    self.hold(texture.keepalive());
+                }
+            }
+        }
+        if !buffers.is_empty() || !textures.is_empty() {
+            self.push(GpuCommand::ResourceBarrier { buffers, textures });
+        }
+    }
+
+    /// バッファ間コピー。
+    pub fn copy_buffer_to_buffer(&mut self, src: &Buffer, src_offset: u64, dst: &Buffer, dst_offset: u64, size: u64) {
+        let in_range = src
+            .check_range(src_offset, size)
+            .and_then(|()| dst.check_range(dst_offset, size));
+        if !self.check(in_range) {
+            return;
+        }
+        if size == 0 {
+            self.fail_validation("copy_buffer_to_buffer size must be non-zero");
+            return;
+        }
+        self.hold(src.keepalive());
+        self.hold(dst.keepalive());
+        self.push(GpuCommand::CopyBuffer {
+            src: src.raw(),
+            src_offset,
+            dst: dst.raw(),
+            dst_offset,
+            size,
+        });
+    }
+
+    /// 密詰めバッファからテクスチャ矩形へコピー。
+    pub fn copy_buffer_to_texture(&mut self, src: &Buffer, src_offset: u64, dst: &Texture, region: &TextureDataLayout) {
+        let valid = dst
+            .check_region(region)
+            .and_then(|()| src.check_range(src_offset, dst.region_bytes(region)));
+        if !self.check(valid) {
+            return;
+        }
+        self.hold(src.keepalive());
+        self.hold(dst.keepalive());
+        self.push(GpuCommand::CopyBufferToTexture {
+            src: src.raw(),
+            src_offset,
+            src_row_pitch: 0,
+            dst: dst.raw(),
+            x: region.x,
+            y: region.y,
+            width: region.width,
+            height: region.height,
+        });
+    }
+
+    /// テクスチャ間コピー。同一テクスチャ内コピーは不可。
+    pub fn copy_texture_to_texture(&mut self, src: &Texture, dst: &Texture, region: &TextureCopyRegion) {
+        let src_rect = TextureDataLayout {
+            x: region.src_x,
+            y: region.src_y,
+            width: region.width,
+            height: region.height,
+        };
+        let dst_rect = TextureDataLayout {
+            x: region.dst_x,
+            y: region.dst_y,
+            width: region.width,
+            height: region.height,
+        };
+        let valid = src.check_region(&src_rect).and_then(|()| dst.check_region(&dst_rect));
+        if !self.check(valid) {
+            return;
+        }
+        if src.raw() == dst.raw() {
+            self.fail_validation("copy_texture_to_texture requires distinct textures");
+            return;
+        }
+        if src.format() != dst.format() {
+            self.fail_validation("copy_texture_to_texture requires equal formats");
+            return;
+        }
+        self.hold(src.keepalive());
+        self.hold(dst.keepalive());
+        self.push(GpuCommand::CopyTextureRegion {
+            src: src.raw(),
+            dst: dst.raw(),
+            src_x: region.src_x,
+            src_y: region.src_y,
+            dst_x: region.dst_x,
+            dst_y: region.dst_y,
+            width: region.width,
+            height: region.height,
+        });
+    }
+
+    /// 完了済みレンダーターゲットをテクスチャへコピー。寸法と形式は一致が必要。
+    #[cfg(feature = "graphics")]
+    pub fn copy_render_target_to_texture(&mut self, src: &super::pipeline::RenderTarget, dst: &Texture) {
+        if src.width() != dst.width() || src.height() != dst.height() || src.format() != dst.format() {
+            self.fail_validation("copy_render_target_to_texture requires equal extent and format");
+            return;
+        }
+        self.hold(src.keepalive());
+        self.hold(dst.keepalive());
+        self.push(GpuCommand::CopyRenderTarget {
+            src: src.raw(),
+            dst: dst.raw(),
+        });
+    }
+
+    /// テクスチャからホスト可視ステージングへのコピーを記録する（`ReadbackRing` 用）。
+    pub(crate) fn copy_texture_to_staging(
+        &mut self,
+        src: &Texture,
+        staging: u64,
+        layout: crate::texture::TextureCopyFootprint,
+    ) {
+        self.hold(src.keepalive());
+        self.push(GpuCommand::CopyTextureToReadback {
+            src: src.raw(),
+            dst: staging,
+            layout,
+        });
+    }
+
+    /// 記録を終了する。
+    ///
+    /// # Errors
+    /// 記録中に不正が検出された場合、最初の 1 件を返す。
+    pub fn finish(self) -> Result<CommandBuffer> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(CommandBuffer {
+                runtime: self.runtime,
+                commands: self.commands,
+                _keepalive: self.keepalive,
+            }),
+        }
+    }
+}
+
+/// コンピュートパス。
+pub struct ComputePass<'a> {
+    encoder: &'a mut CommandEncoder,
+    pipeline_bound: bool,
+}
+
+impl ComputePass<'_> {
+    /// パイプラインを設定する。
+    pub fn set_pipeline(&mut self, pipeline: &ComputePipeline) {
+        self.encoder.hold(pipeline.keepalive());
+        self.encoder.push(GpuCommand::SetPipeline(pipeline.raw()));
+        self.pipeline_bound = true;
+    }
+
+    /// push constants（user words）を設定する。`BindlessId::get` の値や即値を渡す。
+    ///
+    /// 空スライスは何も記録しない。直前の設定は次の設定まで維持される。
+    pub fn set_push_constants(&mut self, words: &[u32]) {
+        if !self.pipeline_bound {
+            self.encoder.fail_validation("set_push_constants before set_pipeline");
+            return;
+        }
+        self.encoder.bind_words(words);
+    }
+
+    /// ワークグループ数を直接指定してディスパッチする。
+    pub fn dispatch_workgroups(&mut self, x: u32, y: u32, z: u32) {
+        if !self.pipeline_bound {
+            self.encoder.fail_validation("dispatch_workgroups before set_pipeline");
+            return;
+        }
+        self.encoder.push(GpuCommand::Dispatch {
+            label: None,
+            workgroups_x: x,
+            workgroups_y: y,
+            workgroups_z: z,
+        });
+    }
+
+    /// バッファ内の 3×`u32`（x, y, z）をワークグループ数としてディスパッチする。
+    pub fn dispatch_workgroups_indirect(&mut self, buffer: &Buffer, offset: u64) {
+        if !self.pipeline_bound {
+            self.encoder
+                .fail_validation("dispatch_workgroups_indirect before set_pipeline");
+            return;
+        }
+        let in_range = buffer.check_range(offset, 12);
+        if !self.encoder.check(in_range) {
+            return;
+        }
+        self.encoder.hold(buffer.keepalive());
+        self.encoder.push(GpuCommand::DispatchIndirect {
+            label: None,
+            buffer: buffer.raw(),
+            offset,
+        });
+    }
+}
+
+/// レイトレーシングパス。
+pub struct RayTracingPass<'a> {
+    encoder: &'a mut CommandEncoder,
+    pipeline_bound: bool,
+}
+
+impl RayTracingPass<'_> {
+    /// パイプラインを設定する。
+    pub fn set_pipeline(&mut self, pipeline: &RayTracingPipeline) {
+        self.encoder.hold(pipeline.keepalive());
+        self.encoder.push(GpuCommand::SetRayTracingPipeline(pipeline.raw()));
+        self.pipeline_bound = true;
+    }
+
+    /// push constants（user words）を設定する。
+    pub fn set_push_constants(&mut self, words: &[u32]) {
+        if !self.pipeline_bound {
+            self.encoder.fail_validation("set_push_constants before set_pipeline");
+            return;
+        }
+        self.encoder.bind_words(words);
+    }
+
+    /// レイ数（ワークグループではない）を指定して `TraceRays` する。
+    pub fn trace_rays(&mut self, width: u32, height: u32, depth: u32) {
+        if !self.pipeline_bound {
+            self.encoder.fail_validation("trace_rays before set_pipeline");
+            return;
+        }
+        self.encoder.push(GpuCommand::TraceRays {
+            label: None,
+            width,
+            height,
+            depth,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{BufferDesc, Device};
+    use crate::types::{BufferFlags, BufferKind};
+
+    fn device() -> Result<Device> {
+        Ok(Device::new((*crate::test_support::mock_runtime()).clone())?.0)
+    }
+
+    fn buffer(device: &Device, size: u64) -> Result<Buffer> {
+        device.create_buffer(&BufferDesc {
+            label: None,
+            size,
+            kind: BufferKind::Scattered,
+            element_stride: Some(4),
+            flags: BufferFlags::COPY_SRC | BufferFlags::COPY_DST,
+        })
+    }
+
+    #[test]
+    fn records_in_order_and_defers_validation_errors() -> Result<()> {
+        let device = device()?;
+        let (a, b) = (buffer(&device, 64)?, buffer(&device, 64)?);
+
+        let mut encoder = device.create_command_encoder(None);
+        encoder.copy_buffer_to_buffer(&a, 0, &b, 0, 64);
+        encoder.barrier(&[ResourceBarrier::Buffer {
+            buffer: &b,
+            before: Usage {
+                access: Access::Write,
+                stage: Stage::Transfer,
+            },
+            after: Usage {
+                access: Access::Read,
+                stage: Stage::Compute,
+            },
+        }]);
+        let recorded = encoder.finish()?;
+        assert!(matches!(
+            recorded.commands.as_slice(),
+            [
+                GraphCommand::Compute(GpuCommand::CopyBuffer { size: 64, .. }),
+                GraphCommand::Compute(GpuCommand::ResourceBarrier { .. })
+            ]
+        ));
+
+        let mut invalid = device.create_command_encoder(None);
+        invalid.copy_buffer_to_buffer(&a, 32, &b, 0, 64);
+        assert!(invalid.finish().is_err());
+        Ok(())
+    }
+}

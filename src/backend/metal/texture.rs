@@ -1,7 +1,7 @@
 //! Texture management logic.
 
 use super::super::{DeviceHandle, GpuCommand, TextureHandle};
-use super::types::{MetalState, ResourceRegistry, TextureState, ARGUMENT_BUFFER_SIZE};
+use super::types::{ARGUMENT_BUFFER_SIZE, MetalState, ResourceRegistry, TextureState};
 use super::utils::format_to_mtl;
 use crate::types::{TextureFlags, TextureFormat, TextureKind};
 use ::metal as mtl;

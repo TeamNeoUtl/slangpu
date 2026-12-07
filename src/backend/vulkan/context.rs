@@ -472,11 +472,7 @@ fn contexts_on_device(state: &VulkanState, device: DeviceHandle) -> Vec<ContextH
 /// When exactly one live context exists on `device`, return it for destroy attribution.
 pub(super) fn sole_context_on_device(state: &VulkanState, device: DeviceHandle) -> Option<ContextHandle> {
     let mut on_device = contexts_on_device(state, device);
-    if on_device.len() == 1 {
-        on_device.pop()
-    } else {
-        None
-    }
+    if on_device.len() == 1 { on_device.pop() } else { None }
 }
 
 /// Context to receive a user-initiated buffer destroy when attribution is unambiguous.

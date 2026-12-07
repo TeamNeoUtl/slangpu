@@ -49,10 +49,12 @@ pub(super) fn create(bundle: VulkanGraphicsPipelineCreateBundle<'_>) -> Result<P
     let binding_descs: Vec<vk::VertexInputBindingDescription> = if raster_desc.vertex_layout.attributes.is_empty() {
         Vec::new()
     } else {
-        vec![vk::VertexInputBindingDescription::default()
-            .binding(0)
-            .stride(raster_desc.vertex_layout.stride)
-            .input_rate(vk::VertexInputRate::VERTEX)]
+        vec![
+            vk::VertexInputBindingDescription::default()
+                .binding(0)
+                .stride(raster_desc.vertex_layout.stride)
+                .input_rate(vk::VertexInputRate::VERTEX),
+        ]
     };
 
     let attribute_descs: Vec<_> = raster_desc
@@ -191,10 +193,12 @@ pub(super) fn create_with_depth(bundle: VulkanGraphicsPipelineCreateBundle<'_>) 
     let binding_descs: Vec<vk::VertexInputBindingDescription> = if raster_desc.vertex_layout.attributes.is_empty() {
         Vec::new()
     } else {
-        vec![vk::VertexInputBindingDescription::default()
-            .binding(0)
-            .stride(raster_desc.vertex_layout.stride)
-            .input_rate(vk::VertexInputRate::VERTEX)]
+        vec![
+            vk::VertexInputBindingDescription::default()
+                .binding(0)
+                .stride(raster_desc.vertex_layout.stride)
+                .input_rate(vk::VertexInputRate::VERTEX),
+        ]
     };
 
     let attribute_descs: Vec<_> = raster_desc

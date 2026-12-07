@@ -2,12 +2,12 @@
 
 use super::pso_cache;
 use super::types::{self, DxgiAdapterInfo, LogicalDevice};
-use super::{utils, DeviceHandle, Dx12State};
+use super::{DeviceHandle, Dx12State, utils};
 use crate::backend::{AdapterInfo, BackendType};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
-use windows::core::Interface;
 use windows::Win32::Graphics::{Direct3D::*, Direct3D12::*, Dxgi::*};
+use windows::core::Interface;
 
 /// Query enhanced barriers support and upgrade the device to [`ID3D12Device10`].
 fn device_with_enhanced_barriers(device: ID3D12Device) -> Result<ID3D12Device10> {

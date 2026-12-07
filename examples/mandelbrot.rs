@@ -5,9 +5,9 @@
 //! Run with: `cargo run --example mandelbrot`
 
 use ngpu::{
-    shaders, Buffer, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease, LeaseRenderTarget,
-    MemoryExchange, NodeAccess, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme,
-    ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction,
+    Buffer, BufferKind, Color, DepositTarget, DepositTransaction, Instance, Lease, LeaseRenderTarget, MemoryExchange,
+    NodeAccess, RenderPipeline, RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule,
+    SurfaceConfig, SurfaceExchange, TargetLoad, Texture, TextureFormat, Transaction, shaders,
 };
 use std::sync::Arc;
 use winit::{

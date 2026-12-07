@@ -10,11 +10,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use super::virtual_main::{
-    find_all_entries, flatten_bindless_params, mesh_payload_type, mesh_vertices_type, stage_input_payload_type,
-    EntryDef, Param, ParamKind, Stage,
+    EntryDef, Param, ParamKind, Stage, find_all_entries, flatten_bindless_params, mesh_payload_type,
+    mesh_vertices_type, stage_input_payload_type,
 };
 use crate::backend::shared::MAX_DISPATCH_RESOURCES;
 use crate::types::{ResourceAccess, ResourceCategory, VertexBufferLayout, VertexFormat};

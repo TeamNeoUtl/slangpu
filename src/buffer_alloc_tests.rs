@@ -140,7 +140,7 @@ mod buffer_alloc_tests {
     #[cfg(all(target_os = "macos", feature = "metal"))]
     #[test]
     fn device_capabilities_metal_reports_constant_resize() {
-        use crate::{types::BufferResizeCost, BackendType};
+        use crate::{BackendType, types::BufferResizeCost};
         let device = SerialGpuRuntime::preferring(crate::DeviceType::IntegratedGpu);
         let _ctx = device.create_context().expect("context");
         assert_eq!(device.backend_type(), BackendType::Metal);
@@ -160,7 +160,7 @@ mod buffer_alloc_tests {
     #[cfg(feature = "vulkan")]
     #[test]
     fn device_capabilities_vulkan_reports_pagebind_when_sparse() {
-        use crate::{types::BufferResizeCost, BackendType};
+        use crate::{BackendType, types::BufferResizeCost};
         let device = SerialGpuRuntime::preferring(crate::DeviceType::DiscreteGpu);
         if device.backend_type() != BackendType::Vulkan {
             return;
@@ -175,7 +175,7 @@ mod buffer_alloc_tests {
     #[cfg(feature = "dx12")]
     #[test]
     fn device_capabilities_dx12_reports_pagebind_when_reserved_supported() {
-        use crate::{types::BufferResizeCost, BackendType};
+        use crate::{BackendType, types::BufferResizeCost};
         let device = SerialGpuRuntime::preferring(crate::DeviceType::DiscreteGpu);
         if device.backend_type() != BackendType::Dx12 {
             return;

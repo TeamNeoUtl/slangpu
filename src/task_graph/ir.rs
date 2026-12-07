@@ -66,11 +66,7 @@ pub enum NodeAccessUnion {
 
 impl NodeAccessUnion {
     pub fn widen(self, access: NodeAccess) -> Self {
-        if access.writes() {
-            Self::Write
-        } else {
-            self
-        }
+        if access.writes() { Self::Write } else { self }
     }
     pub fn writes(self) -> bool {
         matches!(self, Self::Write)

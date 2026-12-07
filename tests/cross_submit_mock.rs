@@ -603,8 +603,8 @@ fn topology_kind_change_on_existing_scheme_dirties_peers() {
 
 #[test]
 fn retained_resubmit_carries_reuse_epochs_and_deferred_host_writes() {
-    use ngpu::types::BufferFlags;
     use ngpu::Buffer;
+    use ngpu::types::BufferFlags;
 
     let device = mock_runtime();
     let ctx = mock_ctx(&device);

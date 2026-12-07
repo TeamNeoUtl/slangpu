@@ -478,7 +478,7 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
     /// Per-parcel cross-submit tracking: a scheme that reads field B must not be
     /// topology-dirtied when another scheme repeatedly writes disjoint field A.
     fn partitioned_buffer_disjoint_ranges_no_cross_submit_hazard(device: &Runtime) {
-        use ngpu::{field, Init};
+        use ngpu::{Init, field};
 
         let ctx = submission_context(device);
         let inc_shader = ShaderModule::from_slang(device, INC_SHADER).expect("shader");
@@ -521,8 +521,8 @@ void cs_main(BufRO<uint> src, Scattered<uint> dst, ThreadId id) {
             return;
         }
 
-        use ngpu::types::BufferFlags;
         use ngpu::Buffer;
+        use ngpu::types::BufferFlags;
 
         let ctx = submission_context(device);
         let pool = &device;

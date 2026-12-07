@@ -23,19 +23,19 @@ use crate::render_target::RenderTarget;
 use crate::retained_pool::StampedParcel;
 #[cfg(feature = "graphics")]
 use crate::swapchain_pool::{AcquiredPresent, PresentLease, SwapchainPool};
-use crate::task_graph::cross_submit::{NetAccess, ResourceKey, ResourceKeyMap};
 #[cfg(feature = "graphics")]
 use crate::task_graph::DeferredPresentAcquire;
 use crate::task_graph::IrSubmitState;
+#[cfg(feature = "graphics")]
+use crate::task_graph::PRESENT_LEASE_SLOT_PLACEHOLDER;
 #[cfg(feature = "graphics")]
 use crate::task_graph::ResolvedPresentSlot;
 use crate::task_graph::ResourceId;
 #[cfg(feature = "graphics")]
 use crate::task_graph::ShaderResourceSlot;
-#[cfg(feature = "graphics")]
-use crate::task_graph::PRESENT_LEASE_SLOT_PLACEHOLDER;
+use crate::task_graph::cross_submit::{NetAccess, ResourceKey, ResourceKeyMap};
 use crate::task_graph::{DispatchDim, GraphIR, GroupInfo, NodeAccess, NodeKind, ResourceBinding, TaskNode};
-use crate::temporary::{Temporary, TemporaryDecl, TemporaryStorage, TemporaryUse, TEMPORARY_SLOT_PLACEHOLDER};
+use crate::temporary::{TEMPORARY_SLOT_PLACEHOLDER, Temporary, TemporaryDecl, TemporaryStorage, TemporaryUse};
 use crate::timeline::TimelineValue;
 #[cfg(feature = "graphics")]
 use crate::timeline::{PromiseResolver, TimelinePromise};
@@ -3933,6 +3933,7 @@ impl<'a> SchemeRenderPassBuilder<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BufferKind;
     use crate::backend::mock::MockBackend;
     use crate::compute::ComputePipeline;
     use crate::runtime::Runtime;
@@ -3941,7 +3942,6 @@ mod tests {
     use crate::task_graph::NodeKind;
     use crate::types::BufferFlags;
     use crate::types::ResourceAccess;
-    use crate::BufferKind;
     use crate::{DepositTarget, MemoryExchange};
     use std::sync::Arc;
 
@@ -6838,10 +6838,10 @@ void cs_main(Filter samp, DirectSpatial<float4> dst, ThreadId id) {
     #[cfg(feature = "graphics")]
     #[test]
     fn out_image_fine_write_and_present_copy_share_ledger_identity() {
-        use crate::task_graph::cross_submit::{
-            compute_cross_submit_sync, net_access_per_resource, ResourceKey, ResourceKeyMap,
-        };
         use crate::task_graph::ResourceId;
+        use crate::task_graph::cross_submit::{
+            ResourceKey, ResourceKeyMap, compute_cross_submit_sync, net_access_per_resource,
+        };
 
         let device = mock_runtime();
         let (ctx, spool) = mock_swapchain_pool(&device);

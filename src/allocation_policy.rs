@@ -15,7 +15,7 @@ use anyhow::Result;
 
 use crate::buffer::Allocation;
 use crate::texture::TextureBacking;
-use crate::vram_allocator::{bytesize, ParcelType};
+use crate::vram_allocator::{ParcelType, bytesize};
 
 /// Request about to be handed to the backend allocator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

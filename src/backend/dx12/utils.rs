@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use windows::Win32::{
     Foundation::{CloseHandle, WAIT_OBJECT_0},
     Graphics::Direct3D12::{ID3D12CommandList, ID3D12CommandQueue, ID3D12Fence},
-    System::Threading::{CreateEventA, WaitForSingleObject, INFINITE},
+    System::Threading::{CreateEventA, INFINITE, WaitForSingleObject},
 };
 
 use crate::types::{

@@ -1,7 +1,7 @@
 #[path = "../examples/digital_clock_shared.rs"]
 mod digital_clock_shared;
 
-use digital_clock_shared::{generate_clock_vertices, TimeData};
+use digital_clock_shared::{TimeData, generate_clock_vertices};
 use ngpu::Color;
 
 #[test]

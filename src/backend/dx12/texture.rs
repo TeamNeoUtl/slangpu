@@ -6,8 +6,8 @@ use super::utils::{execute_command_lists_and_signal_device, format_to_dxgi, wait
 use super::{BufferHandle, DeviceHandle, TextureHandle};
 use crate::types::{TextureFlags, TextureFormat, TextureKind};
 use anyhow::{Context, Result};
-use windows::core::Interface;
 use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
+use windows::core::Interface;
 
 /// Which resource provides the pixel data for a staged texture upload.
 pub(super) enum TextureUploadSource {

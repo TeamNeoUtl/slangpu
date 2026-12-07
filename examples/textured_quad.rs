@@ -6,10 +6,10 @@
 //! Run with: cargo run --example `textured_quad`
 
 use ngpu::{
-    types::{AddressMode, FilterMode, SamplerDesc, TextureFlags, TextureFormat, TextureKind},
     Buffer, BufferKind, Color, Instance, Lease, LeaseRenderTarget, NodeAccess, Parcel, RenderPipeline,
     RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Sampler, Scheme, ShaderBinding, ShaderModule,
     SurfaceConfig, SurfaceExchange, TargetLoad, Texture, Transaction, Vertex2DUv,
+    types::{AddressMode, FilterMode, SamplerDesc, TextureFlags, TextureFormat, TextureKind},
 };
 use std::sync::Arc;
 use std::time::Instant;

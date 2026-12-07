@@ -29,7 +29,7 @@
 
 use super::barriers;
 use super::texture;
-use super::types::{FrameSync, LogicalDevice, SendSyncHandle, SurfaceState, MAX_FRAMES_IN_FLIGHT};
+use super::types::{FrameSync, LogicalDevice, MAX_FRAMES_IN_FLIGHT, SendSyncHandle, SurfaceState};
 use super::utils::{
     depth_format_to_dxgi, dxgi_to_format, execute_command_lists_and_signal_device, execute_with_waits_and_signal_device,
 };
@@ -39,16 +39,16 @@ use crate::types::{DepthFormat, TextureFlags, TextureFormat, TextureKind};
 use anyhow::{Context, Result};
 use raw_window_handle::RawWindowHandle;
 use windows::{
-    core::Interface,
     Win32::{
         Foundation::{CloseHandle, HWND, RECT},
         Graphics::{
             Direct3D12::*,
             Dxgi::{Common::*, *},
         },
-        System::Threading::{CreateEventA, WaitForSingleObject, INFINITE},
+        System::Threading::{CreateEventA, INFINITE, WaitForSingleObject},
         UI::WindowsAndMessaging::GetClientRect,
     },
+    core::Interface,
 };
 
 /// Create a surface from a window handle.

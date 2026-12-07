@@ -5,7 +5,7 @@
 #![allow(non_upper_case_globals)]
 
 #[cfg(target_os = "macos")]
-pub use cocoa::base::{id, nil, NO, YES};
+pub use cocoa::base::{NO, YES, id, nil};
 
 #[cfg(target_os = "ios")]
 pub type id = *mut objc::runtime::Object;

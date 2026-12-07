@@ -763,7 +763,7 @@ mod tests {
 
     #[test]
     fn parcel_ready_empty_and_snapshot_dedupe() {
-        use crate::timeline::{mark_reference, ReferenceTable};
+        use crate::timeline::{ReferenceTable, mark_reference};
 
         let device = test_device();
         let ctx = device.create_context().unwrap();
