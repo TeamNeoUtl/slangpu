@@ -1,14 +1,15 @@
 //! Solid cube example - 3D filled cube with painter's algorithm.
 //!
-//! Demonstrates indexed rendering with 3D transformation via retained scheme.
+//! Indexed rendering of a CPU-projected cube; vertices and indices are rewritten each frame.
 //!
-//! Run with: cargo run --example `solid_cube`
+//! Run with: cargo run --example solid_cube --features examples
 
+use ngpu::api::{
+    Buffer, BufferDesc, Device, Queue, RenderPassDesc, RenderPipeline, RenderPipelineDesc, ShaderDesc,
+};
 use ngpu::{
-    Buffer, BufferFlags, BufferKind, Color, DepositTarget, DepositTransaction, IndexFormat, Instance, Lease,
-    LeaseRenderTarget, MemoryExchange, NodeAccess, PrimitiveTopology, RenderPipeline, RenderPipelineDesc,
-    RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange, TargetLoad,
-    Texture, TextureFormat, Transaction, Vertex2D,
+    BufferFlags, BufferKind, Color, IndexFormat, Instance, PrimitiveTopology, RequestAdapterOptions, RuntimeDescriptor,
+    TargetLoad, Vertex2D, shader::builtins,
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -20,7 +21,43 @@ use winit::{
     window::{Window, WindowId},
 };
 mod common;
-use common::CaptureDump;
+use common::Output;
+
+const BACKGROUND: Color = Color {
+    r: 0.02,
+    g: 0.02,
+    b: 0.05,
+    a: 1.0,
+};
+const FACE_COUNT: usize = 6;
+const VERTICES_PER_FACE: usize = 4;
+const INDICES_PER_FACE: usize = 6;
+const MAX_CUBE_VERTICES: usize = FACE_COUNT * VERTICES_PER_FACE;
+const MAX_CUBE_INDICES: usize = FACE_COUNT * INDICES_PER_FACE;
+const CAMERA_DISTANCE: f32 = 4.0;
+const FIELD_OF_VIEW: f32 = 2.0;
+
+const fn face_color(r: f32, g: f32, b: f32) -> Color {
+    Color { r, g, b, a: 1.0 }
+}
+
+const FACE_COLORS: [Color; FACE_COUNT] = [
+    face_color(1.0, 0.3, 0.3),
+    face_color(0.3, 1.0, 0.3),
+    face_color(0.3, 0.3, 1.0),
+    face_color(1.0, 1.0, 0.3),
+    face_color(1.0, 0.3, 1.0),
+    face_color(0.3, 1.0, 1.0),
+];
+
+const FACES: [[[f32; 3]; VERTICES_PER_FACE]; FACE_COUNT] = [
+    [[-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]],
+    [[1.0, -1.0, 1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [1.0, 1.0, 1.0]],
+    [[-1.0, -1.0, 1.0], [-1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, 1.0, 1.0]],
+    [[1.0, -1.0, -1.0], [1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, -1.0]],
+    [[-1.0, 1.0, -1.0], [1.0, 1.0, -1.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]],
+    [[-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, -1.0, -1.0], [-1.0, -1.0, -1.0]],
+];
 
 #[derive(Clone, Copy)]
 struct Vertex3D {
@@ -28,80 +65,12 @@ struct Vertex3D {
     color: Color,
 }
 
-fn generate_cube_vertices() -> Vec<Vertex3D> {
-    let face_colors = [
-        Color {
-            r: 1.0,
-            g: 0.3,
-            b: 0.3,
-            a: 1.0,
-        },
-        Color {
-            r: 0.3,
-            g: 1.0,
-            b: 0.3,
-            a: 1.0,
-        },
-        Color {
-            r: 0.3,
-            g: 0.3,
-            b: 1.0,
-            a: 1.0,
-        },
-        Color {
-            r: 1.0,
-            g: 1.0,
-            b: 0.3,
-            a: 1.0,
-        },
-        Color {
-            r: 1.0,
-            g: 0.3,
-            b: 1.0,
-            a: 1.0,
-        },
-        Color {
-            r: 0.3,
-            g: 1.0,
-            b: 1.0,
-            a: 1.0,
-        },
-    ];
-
-    let faces: [[[f32; 3]; 4]; 6] = [
-        [
-            [-1.0, -1.0, -1.0],
-            [1.0, -1.0, -1.0],
-            [1.0, 1.0, -1.0],
-            [-1.0, 1.0, -1.0],
-        ],
-        [[1.0, -1.0, 1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [1.0, 1.0, 1.0]],
-        [
-            [-1.0, -1.0, 1.0],
-            [-1.0, -1.0, -1.0],
-            [-1.0, 1.0, -1.0],
-            [-1.0, 1.0, 1.0],
-        ],
-        [[1.0, -1.0, -1.0], [1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, -1.0]],
-        [[-1.0, 1.0, -1.0], [1.0, 1.0, -1.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]],
-        [
-            [-1.0, -1.0, 1.0],
-            [1.0, -1.0, 1.0],
-            [1.0, -1.0, -1.0],
-            [-1.0, -1.0, -1.0],
-        ],
-    ];
-
-    let mut vertices = Vec::new();
-    for (face_idx, face) in faces.iter().enumerate() {
-        for &pos in face {
-            vertices.push(Vertex3D {
-                position: pos,
-                color: face_colors[face_idx],
-            });
-        }
-    }
-    vertices
+fn cube_vertices() -> Vec<Vertex3D> {
+    FACES
+        .iter()
+        .zip(FACE_COLORS)
+        .flat_map(|(face, color)| face.iter().map(move |&position| Vertex3D { position, color }))
+        .collect()
 }
 
 fn rotate_y(p: [f32; 3], angle: f32) -> [f32; 3] {
@@ -114,35 +83,55 @@ fn rotate_x(p: [f32; 3], angle: f32) -> [f32; 3] {
     [p[0], p[2].mul_add(-s, p[1] * c), p[2].mul_add(c, p[1] * s)]
 }
 
-fn project(p: [f32; 3], fov: f32) -> [f32; 2] {
-    let z = p[2] + 4.0;
-    let scale = fov / z;
+fn project(p: [f32; 3]) -> [f32; 2] {
+    let scale = FIELD_OF_VIEW / (p[2] + CAMERA_DISTANCE);
     [p[0] * scale, p[1] * scale]
 }
 
-const MAX_CUBE_VERTICES: usize = 24;
-const MAX_CUBE_INDICES: usize = 36;
+/// Projected vertices and indices with faces ordered far to near.
+fn build_frame(source: &[Vertex3D], time: f32) -> anyhow::Result<(Vec<Vertex2D>, Vec<u16>)> {
+    let rotated: Vec<[f32; 3]> = source
+        .iter()
+        .map(|v| rotate_x(rotate_y(v.position, time), time * 0.7))
+        .collect();
+    let mut faces: Vec<(&[[f32; 3]], &[Vertex3D], f32)> = rotated
+        .chunks_exact(VERTICES_PER_FACE)
+        .zip(source.chunks_exact(VERTICES_PER_FACE))
+        .map(|(points, vertices)| {
+            let depth = points.iter().map(|p| p[2]).sum::<f32>() / VERTICES_PER_FACE as f32;
+            (points, vertices, depth)
+        })
+        .collect();
+    faces.sort_by(|a, b| b.2.total_cmp(&a.2));
+
+    let mut vertices = Vec::with_capacity(MAX_CUBE_VERTICES);
+    let mut indices = Vec::with_capacity(MAX_CUBE_INDICES);
+    for (slot, (points, face, _)) in faces.iter().enumerate() {
+        let base = u16::try_from(slot * VERTICES_PER_FACE)?;
+        for (point, vertex) in points.iter().zip(face.iter()) {
+            let [x, y] = project(*point);
+            vertices.push(Vertex2D::new(x, y, vertex.color));
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    Ok((vertices, indices))
+}
+
+struct Gpu {
+    device: Device,
+    queue: Queue,
+    output: Output,
+    pipeline: RenderPipeline,
+    vertex_buffer: Buffer,
+    index_buffer: Buffer,
+}
 
 struct App {
     instance: Instance,
-    ctx: Option<ngpu::Context>,
-    device: Option<Arc<ngpu::Runtime>>,
-    pipeline: Option<RenderPipeline>,
-    shader: Option<ShaderModule>,
-    vertex_parcel: Option<Buffer>,
-    index_parcel: Option<Buffer>,
-    upload_scheme: Option<Scheme>,
-    vertex_deposit: Option<DepositTransaction>,
-    index_deposit: Option<DepositTransaction>,
+    gpu: Option<Gpu>,
     window: Option<Arc<Window>>,
-    surface: Option<SurfaceExchange>,
-    present: Option<Transaction>,
-    capture: Option<CaptureDump>,
-    readback: Option<Texture>,
-    scene_rt: Option<Lease<LeaseRenderTarget>>,
-    scheme: Option<Scheme>,
+    cube: Vec<Vertex3D>,
     start_time: Instant,
-    cube_vertices: Vec<Vertex3D>,
     frame_count: u64,
 }
 
@@ -150,160 +139,62 @@ impl App {
     fn new() -> anyhow::Result<Self> {
         Ok(Self {
             instance: Instance::new()?,
-            ctx: None,
-            device: None,
-            pipeline: None,
-            shader: None,
+            gpu: None,
             window: None,
-            surface: None,
-            present: None,
-            capture: None,
-            readback: None,
-            scene_rt: None,
-            scheme: None,
+            cube: cube_vertices(),
             start_time: Instant::now(),
-            vertex_parcel: None,
-            index_parcel: None,
-            upload_scheme: None,
-            vertex_deposit: None,
-            index_deposit: None,
-            cube_vertices: generate_cube_vertices(),
             frame_count: 0,
         })
     }
 
-    fn create_pipeline(
-        device: &ngpu::Runtime,
-        shader: &ShaderModule,
-        format: TextureFormat,
-    ) -> anyhow::Result<RenderPipeline> {
-        common::render_pipeline(
-            device,
-            shader,
-            format,
-            RenderPipelineDesc {
-                vertex_layout: Vertex2D::layout(),
-                topology: PrimitiveTopology::TriangleList,
-                ..Default::default()
-            },
-        )
-    }
-
-    fn record_pass(
-        scheme: &mut Scheme,
-        pipeline: &RenderPipeline,
-        vertex_parcel: &Buffer,
-        index_parcel: &Buffer,
-        scene_rt: &Lease<LeaseRenderTarget>,
-    ) {
-        let mut pass = scheme.render_pass(
-            "solid_cube",
-            scene_rt,
-            TargetLoad::Clear(Color {
-                r: 0.02,
-                g: 0.02,
-                b: 0.05,
-                a: 1.0,
-            }),
-        );
-        pass.with_parcel(vertex_parcel, NodeAccess::Read);
-        pass.with_parcel(index_parcel, NodeAccess::Read);
-
-        pass.set_pipeline(pipeline);
-        pass.set_vertex_buffer(0, vertex_parcel);
-        pass.set_index_buffer(index_parcel, IndexFormat::Uint16);
-        pass.draw_indexed(0..MAX_CUBE_INDICES as u32, 0, 0..1);
-        pass.finish();
-    }
-
-    fn bind_frame(
-        scheme: &mut Scheme,
-        scene_rt: &Lease<LeaseRenderTarget>,
-        surface: Option<&SurfaceExchange>,
-        readback: Option<&Texture>,
-    ) -> anyhow::Result<Option<Transaction>> {
-        if let Some(surface) = surface {
-            let present = surface.bind_render_target(scheme, scene_rt)?;
-            Ok(Some(present))
-        } else {
-            let readback = readback.expect("capture readback");
-            scheme.copy_to_texture(scene_rt, readback)?;
-
-            Ok(None)
-        }
-    }
-
     fn init_gpu(&mut self, window: Option<&Window>) -> anyhow::Result<()> {
-        let device = Arc::new(
-            self.instance
-                .request_adapter(&RequestAdapterOptions::default())?
-                .request_runtime(&RuntimeDescriptor::default())?,
-        );
-        let ctx = device.create_context()?;
-
-        let (surface, capture, readback, format, width, height) = if let Some(window) = window {
-            let surface = SurfaceExchange::new(&ctx, window, SurfaceConfig::default())?;
-            let format = surface.format();
-            let (width, height) = surface.size();
-            (Some(surface), None, None, format, width, height)
-        } else {
-            let capture = CaptureDump::from_env()?;
-            let (width, height) = capture.size();
-            let readback = common::capture_readback(&device, width, height)?;
-            (
-                None,
-                Some(capture),
-                Some(readback),
-                CaptureDump::format(),
-                width,
-                height,
-            )
+        let runtime = self
+            .instance
+            .request_adapter(&RequestAdapterOptions::default())?
+            .request_runtime(&RuntimeDescriptor::default())?;
+        let (device, queue) = Device::new(runtime)?;
+        let output = match window {
+            Some(window) => Output::window(&device, &queue, window)?,
+            None => Output::capture(&device, &queue)?,
         };
 
-        let shader = ShaderModule::from_slang(&device, ngpu::shader::builtins::VERTEX_COLOR_2D)?;
-        let pipeline = Self::create_pipeline(&device, &shader, format)?;
+        let shader = device.create_shader(&ShaderDesc {
+            label: Some("vertex_color_2d"),
+            source: builtins::VERTEX_COLOR_2D,
+            gpu_types: &[],
+        })?;
+        let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+            vertex: &shader,
+            fragment: &shader,
+            vertex_layout: Vertex2D::layout(),
+            topology: PrimitiveTopology::TriangleList,
+            target_format: output.format(),
+            depth_stencil: None,
+        })?;
 
-        let vertex_parcel = device.acquire_buffer_sized::<Vertex2D>(
-            MAX_CUBE_VERTICES as u64,
-            BufferKind::Scattered,
-            BufferFlags::empty(),
-        )?;
-        let index_parcel =
-            device.acquire_buffer_sized::<u16>(MAX_CUBE_INDICES as u64, BufferKind::Scattered, BufferFlags::empty())?;
+        let vertex_buffer = device.create_buffer(&BufferDesc {
+            label: Some("solid_cube_vertices"),
+            size: (MAX_CUBE_VERTICES * size_of::<Vertex2D>()) as u64,
+            kind: BufferKind::Scattered,
+            element_stride: u32::try_from(size_of::<Vertex2D>()).ok(),
+            flags: BufferFlags::empty(),
+        })?;
+        let index_buffer = device.create_buffer(&BufferDesc {
+            label: Some("solid_cube_indices"),
+            size: (MAX_CUBE_INDICES * size_of::<u16>()) as u64,
+            kind: BufferKind::Scattered,
+            element_stride: u32::try_from(size_of::<u16>()).ok(),
+            flags: BufferFlags::empty(),
+        })?;
 
-        let mut scheme = Scheme::new(&ctx);
-        let scene_rt = ctx.lease_render_target(width.max(1), height.max(1), format, None)?;
-        Self::record_pass(&mut scheme, &pipeline, &vertex_parcel, &index_parcel, &scene_rt);
-        let present = Self::bind_frame(&mut scheme, &scene_rt, surface.as_ref(), readback.as_ref())?;
-
-        self.ctx = Some(ctx);
-        let ctx = self.ctx.as_ref().unwrap();
-        self.device = Some(device);
-        self.shader = Some(shader);
-        self.pipeline = Some(pipeline);
-        self.vertex_parcel = Some(vertex_parcel);
-        self.index_parcel = Some(index_parcel);
-        let vertex_parcel = self.vertex_parcel.as_ref().unwrap();
-        let index_parcel = self.index_parcel.as_ref().unwrap();
-        let mut upload_scheme = Scheme::new(ctx);
-        let memory = MemoryExchange::new(ctx);
-        let vertex_deposit = memory.bind_deposit(
-            &mut upload_scheme,
-            DepositTarget::buffer(vertex_parcel, vertex_parcel.byte_size()),
-        )?;
-        let index_deposit = memory.bind_deposit(
-            &mut upload_scheme,
-            DepositTarget::buffer(index_parcel, index_parcel.byte_size()),
-        )?;
-        self.upload_scheme = Some(upload_scheme);
-        self.vertex_deposit = Some(vertex_deposit);
-        self.index_deposit = Some(index_deposit);
-        self.surface = surface;
-        self.present = present;
-        self.capture = capture;
-        self.readback = readback;
-        self.scene_rt = Some(scene_rt);
-        self.scheme = Some(scheme);
+        self.gpu = Some(Gpu {
+            device,
+            queue,
+            output,
+            pipeline,
+            vertex_buffer,
+            index_buffer,
+        });
         Ok(())
     }
 
@@ -314,110 +205,49 @@ impl App {
                 return Ok(());
             }
         }
+        let Some(gpu) = self.gpu.as_mut() else {
+            return Ok(());
+        };
 
-        let time = self
-            .capture
-            .as_ref()
-            .map_or_else(|| self.start_time.elapsed().as_secs_f32(), CaptureDump::time);
+        let time = gpu
+            .output
+            .capture_time()
+            .unwrap_or_else(|| self.start_time.elapsed().as_secs_f32());
+        let (vertices, indices) = build_frame(&self.cube, time)?;
+        gpu.queue
+            .write_buffer(&gpu.vertex_buffer, 0, bytemuck::cast_slice(&vertices))?;
+        gpu.queue
+            .write_buffer(&gpu.index_buffer, 0, bytemuck::cast_slice(&indices))?;
 
-        let rotated_3d: Vec<[f32; 3]> = self
-            .cube_vertices
-            .iter()
-            .map(|v| rotate_x(rotate_y(v.position, time), time * 0.7))
-            .collect();
-
-        let mut face_depths: Vec<(usize, f32)> = (0..6)
-            .map(|face_idx| {
-                let base = face_idx * 4;
-                let avg_z =
-                    (rotated_3d[base][2] + rotated_3d[base + 1][2] + rotated_3d[base + 2][2] + rotated_3d[base + 3][2])
-                        / 4.0;
-                (face_idx, avg_z)
-            })
-            .collect();
-        face_depths.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-
-        let mut vertices = Vec::with_capacity(24);
-        let mut sorted_indices = Vec::with_capacity(36);
-
-        for (new_base, (face_idx, _)) in face_depths.iter().enumerate() {
-            let old_base = face_idx * 4;
-            let new_base = (new_base * 4) as u16;
-
-            for i in 0..4 {
-                let projected = project(rotated_3d[old_base + i], 2.0);
-                vertices.push(Vertex2D::new(
-                    projected[0],
-                    projected[1],
-                    self.cube_vertices[old_base + i].color,
-                ));
-            }
-
-            sorted_indices.extend_from_slice(&[
-                new_base,
-                new_base + 1,
-                new_base + 2,
-                new_base,
-                new_base + 2,
-                new_base + 3,
-            ]);
+        let mut encoder = gpu.device.create_command_encoder(Some("solid_cube"));
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDesc {
+                label: Some("solid_cube"),
+                target: gpu.output.target(),
+                load: TargetLoad::Clear(BACKGROUND),
+                depth_clear: None,
+            });
+            pass.set_pipeline(&gpu.pipeline);
+            pass.set_vertex_buffer(0, &gpu.vertex_buffer, 0);
+            pass.set_index_buffer(&gpu.index_buffer, 0, IndexFormat::Uint16);
+            pass.draw_indexed(0..u32::try_from(indices.len())?, 0, 0..1);
         }
-
-        let upload = self.upload_scheme.as_mut().unwrap();
-        (self.vertex_deposit.as_ref().unwrap() << vertices.as_slice())?;
-        (self.index_deposit.as_ref().unwrap() << sorted_indices.as_slice())?;
-        upload.submit()?;
-
-        let scheme = self.scheme.as_mut().unwrap();
-        let mut submission = scheme.submit()?;
-        if let Some(present) = &self.present {
-            (&mut submission >> present).take()?;
-        } else {
-            let pixels = (&mut submission >> self.readback.as_ref().unwrap())
-                .take::<u8>()?
-                .to_vec();
-            self.capture.as_mut().unwrap().write_rgba(&pixels)?;
-        }
+        gpu.output.present(&gpu.queue, encoder)?;
         self.frame_count += 1;
         Ok(())
     }
 
     fn capture_done(&self) -> bool {
-        self.capture.as_ref().is_none_or(CaptureDump::finished)
+        self.gpu.as_ref().is_none_or(|gpu| gpu.output.finished())
     }
 
     fn handle_resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
         if new_size.width == 0 || new_size.height == 0 {
             return;
         }
-        let Some(surface) = self.surface.as_mut() else {
-            return;
-        };
-        let _ = surface.resize(new_size.width, new_size.height);
-        let format = surface.format();
-        let (width, height) = surface.size();
-        if let (Some(ctx), Some(device), Some(shader), Some(vb), Some(ib)) = (
-            self.ctx.as_ref(),
-            self.device.as_ref(),
-            self.shader.as_ref(),
-            self.vertex_parcel.as_ref(),
-            self.index_parcel.as_ref(),
-        ) {
-            if let Ok(pipeline) = Self::create_pipeline(device, shader, format) {
-                self.pipeline = Some(pipeline);
-                if let Some(pipeline) = self.pipeline.as_ref() {
-                    let mut scheme = Scheme::new(ctx);
-                    if let Ok(rt) = ctx.lease_render_target(width.max(1), height.max(1), format, None) {
-                        Self::record_pass(&mut scheme, pipeline, vb, ib, &rt);
-                        if let Ok(present) =
-                            Self::bind_frame(&mut scheme, &rt, self.surface.as_ref(), self.readback.as_ref())
-                        {
-                            self.present = present;
-                            self.scheme = Some(scheme);
-                            self.scene_rt = Some(rt);
-                        }
-                    }
-                }
+        if let Some(gpu) = self.gpu.as_mut() {
+            if let Err(e) = gpu.output.resize(&gpu.device, new_size.width, new_size.height) {
+                tracing::error!("Failed to resize output: {e}");
             }
         }
     }
@@ -440,27 +270,35 @@ impl Drop for App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_none() {
-            let window = Arc::new(
-                event_loop
-                    .create_window(common::hidden_window("Ngpu - Solid Cube (Scheme + Present)", 800, 800))
-                    .unwrap(),
-            );
-            self.window = Some(window.clone());
-            self.init_gpu(Some(window.as_ref())).unwrap();
-            if let Err(e) = self.render_frame() {
-                tracing::error!("First frame error: {e}");
-            }
-            common::reveal_window(&window);
-            window.request_redraw();
+        if self.window.is_some() {
+            return;
         }
+        let window = match event_loop.create_window(common::hidden_window("Ngpu - Solid Cube", 800, 800)) {
+            Ok(window) => Arc::new(window),
+            Err(e) => {
+                tracing::error!("Window creation failed: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
+        self.window = Some(window.clone());
+        if let Err(e) = self.init_gpu(Some(window.as_ref())) {
+            tracing::error!("GPU init failed: {e}");
+            event_loop.exit();
+            return;
+        }
+        if let Err(e) = self.render_frame() {
+            tracing::error!("First frame error: {e}");
+        }
+        common::reveal_window(&window);
+        window.request_redraw();
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         common::exit_if_timed_out(event_loop, self.start_time);
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
@@ -470,9 +308,11 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 if let Err(e) = self.render_frame() {
-                    tracing::error!("Render error: {}", e);
+                    tracing::error!("Render error: {e}");
                 }
-                self.window.as_ref().unwrap().request_redraw();
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
             }
             WindowEvent::Resized(new_size) => {
                 self.handle_resize(new_size);
@@ -502,7 +342,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Ngpu Solid Cube Example (Scheme + Present) - Press Escape to exit");
+    println!("Ngpu Solid Cube Example - Press Escape to exit");
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop.run_app(&mut App::new()?)?;

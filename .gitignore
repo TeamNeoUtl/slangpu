@@ -12,6 +12,7 @@ Cargo.lock
 
 # no idea
 .DS_Store
+project_context_*.json
 
 # Documentation build output
 /docs/book/
@@ -34,4 +35,3 @@ __pycache__/
 *.pyd
 *.whl
 .pytest_cache/
-

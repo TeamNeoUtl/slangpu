@@ -34,8 +34,6 @@ public float3 gamma_correct(float3 color, float gamma) {
     return pow(color, float3(1.0 / gamma, 1.0 / gamma, 1.0 / gamma));
 }
 
-
-
 /// リミテッドレンジのサンプル (Y, Cb, Cr) を Y:[0,1], Cb/Cr:[-0.5,0.5] へ正規化する。
 public float3 ngpu_limited_range_to_ycbcr(float3 yuv, uint bits)
 {

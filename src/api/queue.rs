@@ -1,7 +1,7 @@
 //! 提出とホスト書き込み。
 
 use super::Result;
-use super::encoder::CommandBuffer;
+use super::encoder::{CommandBuffer, CommandEncoder};
 use super::resource::{Buffer, Texture, TextureDataLayout, lock_backend};
 use crate::backend::{GpuCommand, GraphCommand};
 use crate::context::Context;
@@ -132,6 +132,45 @@ impl Queue {
         }
         let mut backend = lock_backend(self.context.runtime())?;
         Ok(backend.write_texture_region(texture.raw(), region.x, region.y, region.width, region.height, data)?)
+    }
+
+    /// `offset` から `out.len()` バイトを読み戻す。提出の完了まで待つブロッキング呼び出し。
+    ///
+    /// 直前のコンピュート書き込みとの順序付けは、バックエンドの `CopyBuffer` 内バリアが担う。
+    /// 呼び出しごとにステージングを確保・解放する。毎フレームの読み戻しには不向き。
+    ///
+    /// # Errors
+    /// 範囲外、またはバックエンドが確保・提出・待機・読み出しに失敗した場合。
+    pub fn read_buffer(&self, buffer: &Buffer, offset: u64, out: &mut [u8]) -> Result<()> {
+        let size = u64::try_from(out.len()).map_err(|error| NgpuError::Backend(error.into()))?;
+        if size == 0 {
+            return Ok(());
+        }
+        buffer.check_range(offset, size)?;
+        let runtime = self.context.runtime();
+        let staging = lock_backend(runtime)?.alloc_readback_buffer(runtime.inner.handle, size)?;
+        let read = self.copy_and_read(buffer, offset, staging, out);
+        if let Ok(mut backend) = lock_backend(runtime) {
+            backend.free_readback_buffer(staging);
+        }
+        read
+    }
+
+    fn copy_and_read(&self, buffer: &Buffer, offset: u64, staging: u64, out: &mut [u8]) -> Result<()> {
+        let size = u64::try_from(out.len()).map_err(|error| NgpuError::Backend(error.into()))?;
+        let mut encoder = CommandEncoder::new(self.context.runtime(), Some("read_buffer"));
+        encoder.copy_buffer_to_staging(buffer, offset, staging, size);
+        let index = self.submit([encoder.finish()?])?;
+        self.poll(Maintain::WaitForSubmission(index))?;
+        let backend = lock_backend(self.context.runtime())?;
+        Ok(backend.read_readback_buffer(staging, out)?)
+    }
+
+    /// このキューのコンテキストが保持する遅延破棄の待ち件数（テスト用）。
+    #[doc(hidden)]
+    #[must_use]
+    pub fn deferred_deletion_pending_count(&self) -> usize {
+        self.context.deferred_deletion_pending_count()
     }
 
     /// `index` までの提出が GPU で完了したか。

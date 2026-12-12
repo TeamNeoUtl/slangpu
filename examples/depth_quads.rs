@@ -1,17 +1,19 @@
 //! Depth quads example - two fullscreen quads whose depths cross periodically.
 //!
-//! Depth-tested rendering via an offscreen context-leased render target with a depth attachment
-//! (`Context::lease_render_target` with depth), then copy-to-present through a retained scheme.
+//! Depth-tested rendering into an offscreen target with a depth attachment,
+//! copied to the window (or capture) output.
 //!
-//! Run with: cargo run --example `depth_quads`
+//! Run with: cargo run --example depth_quads --features examples
 
+use ngpu::api::{
+    Buffer, BufferInitDesc, Device, Queue, RenderPassDesc, RenderPipeline, RenderPipelineDesc, ShaderDesc,
+};
 use ngpu::{
-    Buffer, BufferFlags, BufferKind, Color, CompareFunction, DepositTarget, DepositTransaction, DepthFormat,
-    DepthStencilState, Instance, Lease, LeaseRenderTarget, MemoryExchange, NodeAccess, RenderPipeline,
-    RenderPipelineDesc, RequestAdapterOptions, RuntimeDescriptor, Scheme, ShaderModule, SurfaceConfig, SurfaceExchange,
-    TargetLoad, Texture, TextureFormat, Transaction, VertexBufferLayout,
+    BufferFlags, BufferKind, Color, CompareFunction, DepthFormat, DepthStencilState, Instance, PrimitiveTopology,
+    RequestAdapterOptions, RuntimeDescriptor, TargetLoad,
 };
 use std::sync::Arc;
+use std::time::Instant;
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -20,7 +22,7 @@ use winit::{
     window::{Window, WindowId},
 };
 mod common;
-use common::CaptureDump;
+use common::Output;
 
 ngpu::gpu_struct! {
     struct DepthVertex {
@@ -29,197 +31,99 @@ ngpu::gpu_struct! {
     }
 }
 
-impl DepthVertex {
-    const fn new(x: f32, y: f32, z: f32, r: f32, g: f32, b: f32) -> Self {
-        Self {
-            position: [x, y, z],
-            color: [r, g, b, 1.0],
-        }
-    }
-}
+const QUAD_VERTEX_COUNT: u32 = 6;
+const WARM: [f32; 3] = [0.95, 0.35, 0.1];
+const COOL: [f32; 3] = [0.1, 0.6, 0.95];
+const DEPTH_FORMAT: DepthFormat = DepthFormat::Depth32Float;
 
-fn depth_vertex_layout() -> VertexBufferLayout {
-    DepthVertex::GPU_TYPE
-        .vertex_buffer_layout()
-        .expect("depth vertex layout")
-}
-
-#[expect(clippy::too_many_arguments)]
-const fn quad_verts(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, r: f32, g: f32, b: f32) -> [DepthVertex; 6] {
-    let tl = DepthVertex::new(x0, y1, z, r, g, b);
-    let bl = DepthVertex::new(x0, y0, z, r, g, b);
-    let br = DepthVertex::new(x1, y0, z, r, g, b);
-    let tr = DepthVertex::new(x1, y1, z, r, g, b);
+/// Fullscreen quad at depth `z` as two triangles.
+const fn fullscreen_quad(z: f32, [r, g, b]: [f32; 3]) -> [DepthVertex; 6] {
+    let vertex = |x: f32, y: f32| DepthVertex {
+        position: [x, y, z],
+        color: [r, g, b, 1.0],
+    };
+    let (tl, bl, br, tr) = (vertex(-1.0, 1.0), vertex(-1.0, -1.0), vertex(1.0, -1.0), vertex(1.0, 1.0));
     [tl, bl, br, tl, br, tr]
+}
+
+struct Gpu {
+    device: Device,
+    queue: Queue,
+    output: Output,
+    pipeline: RenderPipeline,
+    warm: Buffer,
+    cool: Buffer,
 }
 
 struct App {
     instance: Instance,
-    ctx: Option<ngpu::Context>,
-    device: Option<Arc<ngpu::Runtime>>,
-    pipeline: Option<RenderPipeline>,
-    shader: Option<ShaderModule>,
-    warm_parcel: Option<Buffer>,
-    cool_parcel: Option<Buffer>,
-    warm_deposit: Option<DepositTransaction>,
-    cool_deposit: Option<DepositTransaction>,
-    surface: Option<SurfaceExchange>,
-    present: Option<Transaction>,
-    capture: Option<CaptureDump>,
-    readback: Option<Texture>,
-    scene_rt: Option<Lease<LeaseRenderTarget>>,
-    scheme: Option<Scheme>,
+    gpu: Option<Gpu>,
     window: Option<Arc<Window>>,
     frame_count: u64,
-    start_time: std::time::Instant,
+    start_time: Instant,
 }
 
 impl App {
     fn new() -> anyhow::Result<Self> {
         Ok(Self {
             instance: Instance::new()?,
-            ctx: None,
-            device: None,
-            pipeline: None,
-            shader: None,
-            warm_parcel: None,
-            cool_parcel: None,
-            warm_deposit: None,
-            cool_deposit: None,
-            surface: None,
-            present: None,
-            capture: None,
-            readback: None,
-            scene_rt: None,
-            scheme: None,
+            gpu: None,
             window: None,
             frame_count: 0,
-            start_time: std::time::Instant::now(),
+            start_time: Instant::now(),
         })
     }
 
-    fn create_pipeline(
-        device: &ngpu::Runtime,
-        shader: &ShaderModule,
-        format: TextureFormat,
-    ) -> anyhow::Result<RenderPipeline> {
-        common::render_pipeline(
-            device,
-            shader,
-            format,
-            RenderPipelineDesc {
-                vertex_layout: depth_vertex_layout(),
-                depth_stencil: Some(DepthStencilState {
-                    format: DepthFormat::Depth32Float,
-                    depth_write_enabled: true,
-                    depth_compare: CompareFunction::Less,
-                }),
-                ..Default::default()
-            },
-        )
-    }
-
-    fn record_pass(
-        scheme: &mut Scheme,
-        pipeline: &RenderPipeline,
-        warm_parcel: &Buffer,
-        cool_parcel: &Buffer,
-        scene_rt: &Lease<LeaseRenderTarget>,
-    ) {
-        let mut pass = scheme.render_pass("depth_quads", scene_rt, TargetLoad::Clear(Color::BLACK));
-        pass.with_parcel(warm_parcel, NodeAccess::Read);
-        pass.with_parcel(cool_parcel, NodeAccess::Read);
-        pass.clear_depth(1.0);
-        pass.set_pipeline(pipeline);
-        pass.set_vertex_buffer(0, warm_parcel);
-        pass.draw(0..6, 0..1);
-        pass.set_vertex_buffer(0, cool_parcel);
-        pass.draw(0..6, 0..1);
-        pass.finish();
-    }
-
-    fn bind_uploads(
-        ctx: &ngpu::Context,
-        scheme: &mut Scheme,
-        warm_parcel: &Buffer,
-        cool_parcel: &Buffer,
-    ) -> anyhow::Result<(DepositTransaction, DepositTransaction)> {
-        let memory = MemoryExchange::new(ctx);
-        let warm_deposit = memory.bind_deposit(scheme, DepositTarget::buffer(warm_parcel, warm_parcel.byte_size()))?;
-        let cool_deposit = memory.bind_deposit(scheme, DepositTarget::buffer(cool_parcel, cool_parcel.byte_size()))?;
-        Ok((warm_deposit, cool_deposit))
-    }
-
-    fn bind_frame(
-        scheme: &mut Scheme,
-        scene_rt: &Lease<LeaseRenderTarget>,
-        surface: Option<&SurfaceExchange>,
-        readback: Option<&Texture>,
-    ) -> anyhow::Result<Option<Transaction>> {
-        if let Some(surface) = surface {
-            let present = surface.bind_render_target(scheme, scene_rt)?;
-            Ok(Some(present))
-        } else {
-            let readback = readback.expect("capture readback");
-            scheme.copy_to_texture(scene_rt, readback)?;
-
-            Ok(None)
-        }
+    fn quad_buffer(device: &Device, label: &str, z: f32, color: [f32; 3]) -> anyhow::Result<Buffer> {
+        Ok(device.create_buffer_init(&BufferInitDesc {
+            label: Some(label),
+            contents: bytemuck::cast_slice(&fullscreen_quad(z, color)),
+            kind: BufferKind::Scattered,
+            element_stride: u32::try_from(size_of::<DepthVertex>()).ok(),
+            flags: BufferFlags::empty(),
+        })?)
     }
 
     fn init_gpu(&mut self, window: Option<&Window>) -> anyhow::Result<()> {
-        let device = Arc::new(
-            self.instance
-                .request_adapter(&RequestAdapterOptions::default())?
-                .request_runtime(&RuntimeDescriptor::default())?,
-        );
-        let ctx = device.create_context()?;
+        let runtime = self
+            .instance
+            .request_adapter(&RequestAdapterOptions::default())?
+            .request_runtime(&RuntimeDescriptor::default())?;
+        let (device, queue) = Device::new(runtime)?;
+        let output = match window {
+            Some(window) => Output::window(&device, &queue, window)?,
+            None => Output::capture(&device, &queue)?,
+        }
+        .with_depth(&device, DEPTH_FORMAT)?;
 
-        let (surface, capture, readback, format, width, height) = if let Some(window) = window {
-            let surface = SurfaceExchange::new(&ctx, window, SurfaceConfig::default())?;
-            let format = surface.format();
-            let (width, height) = surface.size();
-            (Some(surface), None, None, format, width, height)
-        } else {
-            let capture = CaptureDump::from_env()?;
-            let (width, height) = capture.size();
-            let readback = common::capture_readback(&device, width, height)?;
-            (
-                None,
-                Some(capture),
-                Some(readback),
-                CaptureDump::format(),
-                width,
-                height,
-            )
-        };
+        let shader = device.create_shader(&ShaderDesc {
+            label: Some("depth_test"),
+            source: include_str!("../shaders/depth_test.slang"),
+            gpu_types: &[],
+        })?;
+        let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+            vertex: &shader,
+            fragment: &shader,
+            vertex_layout: DepthVertex::GPU_TYPE.vertex_buffer_layout()?,
+            topology: PrimitiveTopology::TriangleList,
+            target_format: output.format(),
+            depth_stencil: Some(DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: CompareFunction::Less,
+            }),
+        })?;
 
-        let shader = ShaderModule::from_slang(&device, include_str!("../shaders/depth_test.slang"))?;
-        let pipeline = Self::create_pipeline(&device, &shader, format)?;
-
-        let warm_parcel = device.acquire_buffer_sized::<DepthVertex>(6, BufferKind::Scattered, BufferFlags::empty())?;
-        let cool_parcel = device.acquire_buffer_sized::<DepthVertex>(6, BufferKind::Scattered, BufferFlags::empty())?;
-
-        let mut scheme = Scheme::new(&ctx);
-        let scene_rt = ctx.lease_render_target(width.max(1), height.max(1), format, Some(DepthFormat::Depth32Float))?;
-        let (warm_deposit, cool_deposit) = Self::bind_uploads(&ctx, &mut scheme, &warm_parcel, &cool_parcel)?;
-        Self::record_pass(&mut scheme, &pipeline, &warm_parcel, &cool_parcel, &scene_rt);
-        let present = Self::bind_frame(&mut scheme, &scene_rt, surface.as_ref(), readback.as_ref())?;
-
-        self.ctx = Some(ctx);
-        self.device = Some(device);
-        self.shader = Some(shader);
-        self.pipeline = Some(pipeline);
-        self.warm_parcel = Some(warm_parcel);
-        self.cool_parcel = Some(cool_parcel);
-        self.warm_deposit = Some(warm_deposit);
-        self.cool_deposit = Some(cool_deposit);
-        self.surface = surface;
-        self.present = present;
-        self.capture = capture;
-        self.readback = readback;
-        self.scene_rt = Some(scene_rt);
-        self.scheme = Some(scheme);
+        let warm = Self::quad_buffer(&device, "depth_quads_warm", 0.5, WARM)?;
+        let cool = Self::quad_buffer(&device, "depth_quads_cool", 0.5, COOL)?;
+        self.gpu = Some(Gpu {
+            device,
+            queue,
+            output,
+            pipeline,
+            warm,
+            cool,
+        });
         Ok(())
     }
 
@@ -230,81 +134,55 @@ impl App {
                 return Ok(());
             }
         }
+        let Some(gpu) = self.gpu.as_mut() else {
+            return Ok(());
+        };
 
         let t = self.frame_count as f32 * 0.04;
         let warm_z = t.sin().mul_add(0.4, 0.5);
         let cool_z = t.mul_add(1.3, 1.0).sin().mul_add(0.4, 0.5);
-
-        let warm_verts = quad_verts(-1.0, -1.0, 1.0, 1.0, warm_z, 0.95, 0.35, 0.1);
-        let cool_verts = quad_verts(-1.0, -1.0, 1.0, 1.0, cool_z, 0.1, 0.6, 0.95);
-
-        let winner = if warm_z < cool_z { "WARM wins" } else { "COOL wins" };
         if let Some(window) = &self.window {
+            let winner = if warm_z < cool_z { "WARM wins" } else { "COOL wins" };
             window.set_title(&format!(
                 "Depth Quads  |  warm z={warm_z:.3}  cool z={cool_z:.3}  →  {winner}"
             ));
         }
 
-        (self.warm_deposit.as_ref().unwrap() << warm_verts.as_slice())?;
-        (self.cool_deposit.as_ref().unwrap() << cool_verts.as_slice())?;
+        gpu.queue
+            .write_buffer(&gpu.warm, 0, bytemuck::cast_slice(&fullscreen_quad(warm_z, WARM)))?;
+        gpu.queue
+            .write_buffer(&gpu.cool, 0, bytemuck::cast_slice(&fullscreen_quad(cool_z, COOL)))?;
 
-        let scheme = self.scheme.as_mut().unwrap();
-        let mut submission = scheme.submit()?;
-        if let Some(present) = &self.present {
-            (&mut submission >> present).take()?;
-        } else {
-            let pixels = (&mut submission >> self.readback.as_ref().unwrap())
-                .take::<u8>()?
-                .to_vec();
-            self.capture.as_mut().unwrap().write_rgba(&pixels)?;
+        let mut encoder = gpu.device.create_command_encoder(Some("depth_quads"));
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDesc {
+                label: Some("depth_quads"),
+                target: gpu.output.target(),
+                load: TargetLoad::Clear(Color::BLACK),
+                depth_clear: Some(1.0),
+            });
+            pass.set_pipeline(&gpu.pipeline);
+            for quad in [&gpu.warm, &gpu.cool] {
+                pass.set_vertex_buffer(0, quad, 0);
+                pass.draw(0..QUAD_VERTEX_COUNT, 0..1);
+            }
         }
-
+        gpu.output.present(&gpu.queue, encoder)?;
         self.frame_count += 1;
         Ok(())
     }
 
     fn capture_done(&self) -> bool {
-        self.capture.as_ref().is_none_or(CaptureDump::finished)
+        self.gpu.as_ref().is_none_or(|gpu| gpu.output.finished())
     }
 
     fn handle_resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
         if new_size.width == 0 || new_size.height == 0 {
             return;
         }
-        let Some(surface) = self.surface.as_mut() else {
-            return;
-        };
-        let _ = surface.resize(new_size.width, new_size.height);
-        let format = surface.format();
-        let (width, height) = surface.size();
-        if let (Some(ctx), Some(device), Some(shader), Some(warm), Some(cool)) = (
-            self.ctx.as_ref(),
-            self.device.as_ref(),
-            self.shader.as_ref(),
-            self.warm_parcel.as_ref(),
-            self.cool_parcel.as_ref(),
-        ) {
-            if let Ok(pipeline) = Self::create_pipeline(device, shader, format) {
-                self.pipeline = Some(pipeline);
-                if let Some(pipeline) = self.pipeline.as_ref() {
-                    let mut scheme = Scheme::new(ctx);
-                    if let Ok(rt) =
-                        ctx.lease_render_target(width.max(1), height.max(1), format, Some(DepthFormat::Depth32Float))
-                    {
-                        if let Ok((warm_deposit, cool_deposit)) = Self::bind_uploads(ctx, &mut scheme, warm, cool) {
-                            Self::record_pass(&mut scheme, pipeline, warm, cool, &rt);
-                            if let Ok(present) =
-                                Self::bind_frame(&mut scheme, &rt, self.surface.as_ref(), self.readback.as_ref())
-                            {
-                                self.warm_deposit = Some(warm_deposit);
-                                self.cool_deposit = Some(cool_deposit);
-                                self.present = present;
-                                self.scheme = Some(scheme);
-                                self.scene_rt = Some(rt);
-                            }
-                        }
-                    }
-                }
+        if let Some(gpu) = self.gpu.as_mut() {
+            if let Err(e) = gpu.output.resize(&gpu.device, new_size.width, new_size.height) {
+                tracing::error!("Failed to resize output: {e}");
             }
         }
     }
@@ -327,20 +205,28 @@ impl Drop for App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_none() {
-            let window = Arc::new(
-                event_loop
-                    .create_window(common::hidden_window("Ngpu - Depth Quads (Scheme + Present)", 900, 600))
-                    .unwrap(),
-            );
-            self.window = Some(window.clone());
-            self.init_gpu(Some(window.as_ref())).unwrap();
-            if let Err(e) = self.render_frame() {
-                tracing::error!("First frame error: {e}");
-            }
-            common::reveal_window(&window);
-            window.request_redraw();
+        if self.window.is_some() {
+            return;
         }
+        let window = match event_loop.create_window(common::hidden_window("Ngpu - Depth Quads", 900, 600)) {
+            Ok(window) => Arc::new(window),
+            Err(e) => {
+                tracing::error!("Window creation failed: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
+        self.window = Some(window.clone());
+        if let Err(e) = self.init_gpu(Some(window.as_ref())) {
+            tracing::error!("GPU init failed: {e}");
+            event_loop.exit();
+            return;
+        }
+        if let Err(e) = self.render_frame() {
+            tracing::error!("First frame error: {e}");
+        }
+        common::reveal_window(&window);
+        window.request_redraw();
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -357,7 +243,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 if let Err(e) = self.render_frame() {
-                    tracing::error!("Render error: {}", e);
+                    tracing::error!("Render error: {e}");
                 }
                 if let Some(window) = &self.window {
                     window.request_redraw();
@@ -391,7 +277,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Ngpu Depth Quads Example (Scheme + Present)");
+    println!("Ngpu Depth Quads Example");
     println!("Press Escape or close window to exit.\n");
 
     let event_loop = EventLoop::new()?;

@@ -14,7 +14,7 @@ use ngpu::api::{
     TextureCopyRegion, TextureDesc,
 };
 use ngpu::readback::ReadbackRing;
-use ngpu::{SurfaceConfig, TextureFlags, TextureFormat, TextureKind};
+use ngpu::{DepthFormat, SurfaceConfig, TextureFlags, TextureFormat, TextureKind};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -237,25 +237,39 @@ enum Source<'a> {
 pub struct Output {
     sink: Sink,
     target: RenderTarget,
+    depth: Option<DepthFormat>,
 }
 
 impl Output {
-    fn target_for(device: &Device, format: TextureFormat, (width, height): (u32, u32)) -> anyhow::Result<RenderTarget> {
+    fn target_for(
+        device: &Device,
+        format: TextureFormat,
+        (width, height): (u32, u32),
+        depth: Option<DepthFormat>,
+    ) -> anyhow::Result<RenderTarget> {
         Ok(device.create_render_target(&RenderTargetDesc {
             width: width.max(1),
             height: height.max(1),
             format,
-            depth: None,
+            depth,
         })?)
+    }
+
+    /// Recreate the offscreen target with a depth attachment; kept across [`Self::resize`].
+    pub fn with_depth(mut self, device: &Device, depth: DepthFormat) -> anyhow::Result<Self> {
+        self.depth = Some(depth);
+        self.target = Self::target_for(device, self.target.format(), self.size(), self.depth)?;
+        Ok(self)
     }
 
     /// Window output; `queue` must be the queue that submits its frames.
     pub fn window(device: &Device, queue: &Queue, window: &Window) -> anyhow::Result<Self> {
         let surface = Surface::new(device, queue, window, SurfaceConfig::default())?;
-        let target = Self::target_for(device, surface.format()?, surface.size()?)?;
+        let target = Self::target_for(device, surface.format()?, surface.size()?, None)?;
         Ok(Self {
             sink: Sink::Window(surface),
             target,
+            depth: None,
         })
     }
 
@@ -274,7 +288,7 @@ impl Output {
         })?;
         let ring = ReadbackRing::new(device, queue, width, height, format)?;
         let pixels = vec![0; ring.byte_len()?];
-        let target = Self::target_for(device, format, (width, height))?;
+        let target = Self::target_for(device, format, (width, height), None)?;
         Ok(Self {
             sink: Sink::Capture(Box::new(Capture {
                 dump,
@@ -283,6 +297,7 @@ impl Output {
                 pixels,
             })),
             target,
+            depth: None,
         })
     }
 
@@ -325,7 +340,7 @@ impl Output {
     pub fn resize(&mut self, device: &Device, width: u32, height: u32) -> anyhow::Result<()> {
         if let Sink::Window(surface) = &self.sink {
             surface.resize(width, height)?;
-            self.target = Self::target_for(device, self.target.format(), surface.size()?)?;
+            self.target = Self::target_for(device, self.target.format(), surface.size()?, self.depth)?;
         }
         Ok(())
     }

@@ -338,6 +338,20 @@ impl CommandEncoder {
         });
     }
 
+    /// バッファ範囲からホスト可視ステージングへのコピーを記録する（`Queue::read_buffer` 用）。
+    ///
+    /// 範囲検証は呼び出し側が済ませる。
+    pub(super) fn copy_buffer_to_staging(&mut self, src: &Buffer, src_offset: u64, staging: u64, size: u64) {
+        self.hold(src.keepalive());
+        self.push(GpuCommand::CopyBuffer {
+            src: src.raw(),
+            src_offset,
+            dst: staging,
+            dst_offset: 0,
+            size,
+        });
+    }
+
     /// 記録を終了する。
     ///
     /// # Errors
